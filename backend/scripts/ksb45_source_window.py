@@ -6,7 +6,7 @@ import os
 
 class SourceWindow:
     def __init__(self, paths):
-        self.paths=sorted({str(path.resolve()) for path in paths})
+        self.paths=sorted({os.path.abspath(path) for path in paths})
         self.handles=[]
 
     def __enter__(self):

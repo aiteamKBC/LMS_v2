@@ -19,7 +19,8 @@ from django.conf import settings
 db={"ENGINE":"django.db.backends.postgresql","NAME":config["dbname"],"USER":config["user"],
     "PASSWORD":config["password"],"HOST":config["host"],"PORT":config["port"]}
 settings.configure(SECRET_KEY="synthetic-install-only",USE_TZ=True,TIME_ZONE="UTC",
-    INSTALLED_APPS=["engagement_api"],DATABASES={"default":dict(db),"enrolment":dict(db)},
+    INSTALLED_APPS=["read_models","learner_api","coach_api","login","engagement_api"],
+    DATABASES={"default":dict(db),"enrolment":dict(db)},
     KBC_SHARED_REWARDS_READY=False)
 config.clear();db.clear()
 import django

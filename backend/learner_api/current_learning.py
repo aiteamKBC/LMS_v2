@@ -179,21 +179,6 @@ def merge_attempts(records, attempts):
                 'reporting_month': at.strftime('%Y-%m'), 'reporting_started_at': at}]
             result.extend(matches)
             by_route.setdefault(ref,[]).append(len(result)-1)
-        for p in matches:
-            p['completed'] = bool(p.get('completed', p.get('accepted')) or attempt['completed'])
-            if catalogue_kind == 'quiz' and attempt['completed'] is True:
-                # Keep scoped passing evidence separate from accepted study time.
-                # The original failed attempt and its hours remain unchanged.
-                routes = [list(value) for value in p.get('_completed_quiz_routes', [])]
-                key = [route['source_course_ref'], route['source_activity_id']]
-                if key not in routes:
-                    routes.append(key)
-                p['_completed_quiz_routes'] = routes
-            if attempt.get('best_percent') is not None:
-                maximum = p.get('total_score')
-                old = float(p['achieved_score']) / float(maximum) * 100 if maximum and p.get('achieved_score') is not None else None
-                p['achieved_score'] = max(float(attempt['best_percent']), old) if old is not None else float(attempt['best_percent'])
-                p['total_score'] = 100
         measured = measured_attempt_record(attempt, route, has_accepted_history=any(
             p.get('accepted') is True and p.get('actual_seconds') is not None for p in matches))
         if measured and not any(str(p['id']) == measured['id'] for p in result):
@@ -211,6 +196,24 @@ def merge_attempts(records, attempts):
             # Additional time for an existing activity is evidence, not another
             # activity in programme/recorded-course completion denominators.
             result.append(measured)
+            matches.append(measured)
+        # Project completion evidence onto new timing rows on the first merge,
+        # just as a repeated merge does when it finds their lineage.
+        for p in matches:
+            p['completed'] = bool(p.get('completed', p.get('accepted')) or attempt['completed'])
+            if catalogue_kind == 'quiz' and attempt['completed'] is True:
+                # Keep scoped passing evidence separate from accepted study time.
+                # The original failed attempt and its hours remain unchanged.
+                routes = [list(value) for value in p.get('_completed_quiz_routes', [])]
+                key = [route['source_course_ref'], route['source_activity_id']]
+                if key not in routes:
+                    routes.append(key)
+                p['_completed_quiz_routes'] = routes
+            if attempt.get('best_percent') is not None:
+                maximum = p.get('total_score')
+                old = float(p['achieved_score']) / float(maximum) * 100 if maximum and p.get('achieved_score') is not None else None
+                p['achieved_score'] = max(float(attempt['best_percent']), old) if old is not None else float(attempt['best_percent'])
+                p['total_score'] = 100
     return [record for record in result if str(record['id']) not in superseded]
 
 

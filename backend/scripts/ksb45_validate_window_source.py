@@ -15,6 +15,7 @@ CHANGED=[
     'frontend/src/pages/workspace/learner/page.tsx',
     'frontend/src/pages/workspace/learner/tabs/DashboardWeeklyTab.tsx',
 ]
+VALIDATED_HEAD='40b7ba832bedb3a46f7e8670c71f951c00f897b2'
 
 
 def main():
@@ -23,8 +24,8 @@ def main():
         gate=json.loads(gate_path.read_text())
         scope=['backend/learner_api','backend/curriculum_api','backend/coach_api','backend/old_otjh',
                'backend/config','backend/audit_api','backend/manual_audit_api','frontend/src','frontend/package.json']
-        known=hashlib.sha256(subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT))
-        known.update(subprocess.check_output(['git','diff','--binary','HEAD','--',*scope,
+        known=hashlib.sha256(subprocess.check_output(['git','rev-parse',VALIDATED_HEAD],cwd=ROOT))
+        known.update(subprocess.check_output(['git','diff','--binary',VALIDATED_HEAD,'--',*scope,
             *[':!'+p for p in CHANGED]],cwd=ROOT))
         paths=subprocess.check_output(['git','ls-files','--others','--exclude-standard','-z','--',*scope],cwd=ROOT).decode().split('\0')
         for name in sorted(p for p in paths if p.endswith(('.py','.ts','.tsx'))):
@@ -49,8 +50,10 @@ def main():
         (PACKAGE/'regression-gate-before-dashboard.json').write_text(json.dumps(gate,indent=2))
         gate['suites'].append({'suite':'dashboard-current-source','passed':tests['numPassedTests'],
             'log':'backend/reports/historical-ksb-dashboard-current-tests.json'})
-        gate.update(application_sha256=current,passed=sum(r['passed'] for r in gate['suites']),
-            preserved_source_proof={'previous_digest':known.hexdigest(),'changed_files':CHANGED},
+        gate.update(result='PASS',application_sha256=current,passed=sum(r['passed'] for r in gate['suites']),
+            preserved_source_proof={'previous_digest':known.hexdigest(),'validated_head':VALIDATED_HEAD,
+                'current_head':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT).decode().strip(),
+                'changed_files':CHANGED},
             frontend_typecheck='PASS',correction_execution='AWAITING_FRESH_WINDOW')
         for path in (gate_path,ROOT/'backend/reports/historical-ksb-reconciled-regression-results.json'):
             path.write_text(json.dumps(gate,indent=2)+'\n')

@@ -10,7 +10,7 @@ import uuid
 import types
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT=Path(__file__).resolve().parent
 config_path=os.environ.get("KBC_REWARDS_TEST_CONNECTION_FILE")
@@ -24,7 +24,8 @@ sys.path.insert(0,str(source))
 from django.conf import settings
 settings.configure(
  SECRET_KEY="synthetic-rewards-test-only",DEBUG=False,USE_TZ=True,TIME_ZONE="UTC",
- INSTALLED_APPS=["engagement_api"],DEFAULT_AUTO_FIELD="django.db.models.BigAutoField",
+ INSTALLED_APPS=["read_models","learner_api","coach_api","login","engagement_api"],
+ DEFAULT_AUTO_FIELD="django.db.models.BigAutoField",
  DATABASES={"default":{"ENGINE":"django.db.backends.postgresql","NAME":cfg["dbname"],"USER":cfg["user"],
  "PASSWORD":cfg["password"],"HOST":cfg["host"],"PORT":cfg["port"],"CONN_MAX_AGE":0}},
  KBC_SHARED_REWARDS_READY=True)
@@ -78,7 +79,7 @@ class PostgreSQLRewardsTests(unittest.TestCase):
         self.now=timezone.now()
         sql('INSERT INTO "Engagement".shared_reward_config(module_id,enabled,starts_at) VALUES(%s,true,%s)',
             [r.PILOT_MODULE,self.now-timedelta(days=2)])
-        sql('INSERT INTO "Learner".learners VALUES(991,501,\'active\',\'Synthetic Learner\'),(992,502,\'active\',\'Other Learner\')')
+        sql('INSERT INTO "Learner".learners(id,enrolment_id,lifecycle_status,full_name) VALUES(991,501,\'active\',\'Synthetic Learner\'),(992,502,\'active\',\'Other Learner\')')
         for key in (r.HOUR_RULE,r.QUIZ_RULE,r.BONUS_RULE):
             PointsRule.objects.create(key=key,name=key,description="Synthetic",points=0,category="Learning",
                 frequency="Per verified event",trigger=key,active=True)
@@ -177,8 +178,10 @@ class PostgreSQLRewardsTests(unittest.TestCase):
         self.assertEqual(sql('SELECT count(*) FROM "Engagement".shared_reward_outbox')[0][0],1)
         self.assertEqual(r.reconcile_progress(pid)["status"],"waiting_review")
         self.assertEqual(sql('SELECT count(*) FROM "Engagement".shared_reward_acceptances')[0][0],0)
-        sql('''UPDATE "Learner".learning_reflection_submissions SET status='accepted'
-          WHERE learner_id='501' AND activity_id='PMP-AUDIO-1' AND progress_entry_id=%s''',[pid])
+        accepted=sql('''UPDATE "Learner".learning_reflection_submissions SET status='accepted'
+          WHERE learner_id=991 AND activity_id='PMP-AUDIO-1' AND progress_entry_id=%s
+          RETURNING learner_id,legacy_enrolment_id''',[pid])
+        self.assertEqual(accepted,[(991,'501')])
         self.assertEqual(r.reconcile_progress(pid)["status"],"done")
 
     def test_grant_failure_rolls_back_acceptance_and_recovers_without_legacy_stack(self):
@@ -307,6 +310,38 @@ class PostgreSQLRewardsTests(unittest.TestCase):
             award_for_progress("501","Synthetic",{"attempt":1,"passed":True,"kind":"quiz","quizId":77},progress_id=pid)
         self.assertEqual(points_summary("501")["earned"],7)
         self.assertEqual(r.summary(learner_id="501")["study"]["acceptedStudySeconds"],0)
+
+    def test_saved_reward_resolution_preserves_profile_snapshot_and_retry_credit(self):
+        source_row=types.SimpleNamespace(pk=501,learner_type="apprenticeship")
+        sources,profiles=Mock(),Mock()
+        sources.all_learners.filter.return_value.first.return_value=source_row
+        profiles.objects.filter.return_value.exists.return_value=True
+        component={**self.component,"type":"quiz","quizMeta":{"quizId":77}}
+        snapshot={"completed_hours":879}
+
+        def detail(source,pk,*,compact=False,read_only=False):
+            # Emulate the detail reader's documented persistence side effect.
+            # A reward lookup must leave this disputed stored total untouched.
+            if not read_only:
+                snapshot["completed_hours"]=74.5
+            return {"components":[component]}
+
+        models=types.ModuleType("learner_api.models")
+        models.EnrolmentUser,models.LearnerProfile=sources,profiles
+        reader=types.ModuleType("learner_api.learner_detail")
+        reader.build_learner_detail=Mock(side_effect=detail)
+        pid=self.progress(self.tracking("readonly-web","quiz",77),0,7,10)
+        before=sql('SELECT to_jsonb(l) FROM "Learner".learners l ORDER BY id')
+        with patch.dict(sys.modules,{"learner_api.models":models,"learner_api.learner_detail":reader}):
+            first=saved.reconcile_saved_progress(pid)
+            repeated=saved.reconcile_saved_progress(pid)
+        self.assertEqual(first["status"],"done")
+        self.assertTrue(repeated["duplicate"])
+        self.assertEqual(snapshot["completed_hours"],879)
+        self.assertEqual(sql('SELECT to_jsonb(l) FROM "Learner".learners l ORDER BY id'),before)
+        self.assertEqual(points_summary("501")["earned"],7)
+        reader.build_learner_detail.assert_called_once_with(source_row,501,compact=True,read_only=True)
+        profiles.objects.filter.assert_called_once_with(pk=991,enrolment_id=501,lifecycle_status="active")
 
     def test_browser_review_queues_actual_progress_and_accepts_only_that_attempt(self):
         t=self.tracking("web-review","quiz",77);pid=self.progress(t,0,10,10)

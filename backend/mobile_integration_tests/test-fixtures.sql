@@ -1,4 +1,5 @@
-CREATE SCHEMA "Engagement"; CREATE SCHEMA "Learner";
+CREATE SCHEMA "Engagement"; CREATE SCHEMA "Learner"; CREATE SCHEMA curriculum;
+CREATE TABLE curriculum.programmes(programme_id text PRIMARY KEY,name text NOT NULL);
 CREATE TABLE "Engagement".points_rules(
  id bigserial PRIMARY KEY,name varchar(255) NOT NULL,description text NOT NULL,points integer NOT NULL,
  category varchar(100) NOT NULL,frequency varchar(100) NOT NULL,trigger varchar(255) NOT NULL,
@@ -21,14 +22,15 @@ CREATE TABLE "Engagement".voucher_claims(
  delivery_detail varchar(255),delivery_instructions text);
 CREATE TABLE "Engagement".events(id bigserial PRIMARY KEY);
 CREATE TABLE "Engagement".event_bookings(id bigserial PRIMARY KEY,event_id bigint NOT NULL,learner_id text NOT NULL,status text NOT NULL);
-CREATE TABLE "Learner".learners(id bigint PRIMARY KEY,enrolment_id bigint NOT NULL,lifecycle_status text NOT NULL,full_name text NOT NULL);
+CREATE TABLE "Learner".learners(id bigint PRIMARY KEY,enrolment_id bigint NOT NULL,lifecycle_status text NOT NULL,full_name text NOT NULL,
+ learner_type text NOT NULL DEFAULT 'apprenticeship',programme_id text REFERENCES curriculum.programmes(programme_id));
 CREATE TABLE "Learner".learner_progress_entries(
  id bigserial PRIMARY KEY,learner_id bigint NOT NULL REFERENCES "Learner".learners(id),entry_order integer NOT NULL,
  kind text NOT NULL,quiz_ref text,component_ref text,module_ref text,verified_seconds integer,
  time_tracking_source text,time_tracking_session_ref text UNIQUE,started_at timestamptz,submitted_at timestamptz,
  achieved_score numeric(12,2),total_score numeric(12,2));
 CREATE TABLE "Learner".learning_reflection_submissions(
- id text PRIMARY KEY DEFAULT gen_random_uuid()::text,learner_id text NOT NULL,activity_id text NOT NULL,
+ id text PRIMARY KEY DEFAULT gen_random_uuid()::text,learner_id bigint NOT NULL,legacy_enrolment_id text,activity_id text NOT NULL,
  progress_entry_id bigint,status text NOT NULL,submitted_at timestamptz NOT NULL DEFAULT now(),
  learner_kind text NOT NULL DEFAULT 'apprenticeship',learner_name text NOT NULL DEFAULT '',
  programme_name text NOT NULL DEFAULT '',activity_type text NOT NULL DEFAULT 'component',

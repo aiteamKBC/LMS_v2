@@ -13,7 +13,8 @@ def _resolve_component(row):
     if source is None or not LearnerProfile.objects.filter(
         pk=row["learner_id"],enrolment_id=source.pk,lifecycle_status="active").exists():
         return None
-    detail=build_learner_detail(source,source.pk,compact=True)
+    # Reward eligibility must not refresh profile hours or heal learner records.
+    detail=build_learner_detail(source,source.pk,compact=True,read_only=True)
     if any(isinstance(detail.get(k),dict) and detail[k].get("blocked") is True
            for k in ("accessGate","learningAccess")):
         return None
@@ -38,8 +39,7 @@ def _resolve_component(row):
 
 def _reconcile_saved_progress(progress_id,expected_learner=None):
     r._active()
-    # Read/resolve before the wallet transaction because the maintained detail
-    # service may use the enrolment connection to hydrate canonical snapshots.
+    # Resolve through the read-only detail service before the wallet transaction.
     with connections[r.DB].cursor() as cursor:
         cursor.execute('''SELECT p.*,l.enrolment_id,l.full_name FROM "Learner".learner_progress_entries p
           JOIN "Learner".learners l ON l.id=p.learner_id

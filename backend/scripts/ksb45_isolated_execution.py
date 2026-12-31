@@ -23,13 +23,18 @@ def source_paths():
     names=subprocess.check_output(['git','ls-files','--cached','--others','--exclude-standard','-z',
         '--','backend','frontend/src','frontend/package.json'],cwd=ROOT).decode().split('\0')
     paths={ROOT/name for name in names if name and Path(name).suffix in
-        {'.py','.ts','.tsx','.js','.jsx','.json','.sql','.toml'} and (ROOT/name).is_file()}
+        {'.py','.ts','.tsx','.js','.jsx','.json','.sql','.toml'}
+        and not name.startswith('backend/reports/') and (ROOT/name).is_file()}
     paths.update(PACKAGE/name for name in ('prepared-cache-plan.private.json','reconciled-baseline.json',
         'compensated-baseline.json','reconciled-regression-gate.json','chart-feedback-amendment-proof.private.json',
         'chart-revision-transaction-trace.private.json','chart-triggers-live.private.json'))
     for manifest in ('reconciled-baseline.json','compensated-baseline.json'):
         paths.update(PACKAGE/name for name in json.loads((PACKAGE/manifest).read_text())['files'])
     paths.add(Path(json.loads(PROOF.read_text())['source_preimage']))
+    for name in ('.git/index.lock','.git/HEAD.lock','.git/refs/heads/dev.lock'):
+        require(not (ROOT/name).exists(),'An active Git write prevents the source window')
+    paths.update(ROOT/name for name in ('.git/HEAD','.git/index','.git/refs/heads/dev','.git/packed-refs')
+                 if (ROOT/name).is_file())
     return paths
 
 
@@ -41,7 +46,7 @@ def verify_feedback(db,proof):
             'The independently amended reflection changed')
 
 
-def attributed_baseline(c,db):
+def attributed_baseline(c,db,*,reading_chart_change=None):
     proof=json.loads(PROOF.read_text())
     require(proof['changed_fields']==['coach_feedback','full_submission'] and
             proof['previous_feedback_matches_preimage'] and proof['same_transaction_as_revision'],
@@ -69,6 +74,25 @@ def attributed_baseline(c,db):
     actual_chart=db.execute('SELECT * FROM "Coach".chart_input_revision ORDER BY learner_id').fetchall()
     original=json.loads((PACKAGE/'fresh-reconciled-v2-records.private.json').read_text())['all_chart']
     expected=[{**row,'revision':row['revision']+(1 if row['learner_id']==owner else 0)} for row in original]
+    if reading_chart_change is not None:
+        change=reading_chart_change
+        require(set(change)=={'before','after','transaction_id','progress_id'},
+                'Incomplete native-reading chart attribution')
+        prior,current=change['before'],change['after']
+        require(set(prior)==set(current)=={'learner_id','revision'} and
+                prior['learner_id']==current['learner_id'] and prior['learner_id'] not in c.ids and
+                current['revision']>prior['revision'] and expected.count(prior)==1,
+                'Unexpected native-reading chart scope')
+        evidence=db.execute('''SELECT p.learner_id,p.source_system,p.actual_basis,p.accepted,p.deleted_at,
+            p.xmin::text progress_transaction,r.xmin::text chart_transaction
+            FROM "Learner".learner_progress_entries p JOIN "Coach".chart_input_revision r ON r.learner_id=p.learner_id
+            WHERE p.id=%s''',[change['progress_id']]).fetchone()
+        require(evidence and evidence['learner_id']==current['learner_id'] and
+                evidence['source_system']=='studio_weekly_reading' and evidence['actual_basis']=='signed_weekly_reading' and
+                evidence['accepted'] is True and evidence['deleted_at'] is None and
+                evidence['progress_transaction']==evidence['chart_transaction']==change['transaction_id'],
+                'Chart change is not in the verified native-reading transaction')
+        expected=[current if row==prior else row for row in expected]
     require(actual_chart==expected,'Chart revisions differ beyond the attributed amendment')
     snapshot=c.snapshot(db)
     require(normalized(snapshot[0])==c.original,'Target learner baseline changed')
@@ -91,13 +115,14 @@ def attributed_baseline(c,db):
     return snapshot,proof
 
 
-def run(execute):
+def run(execute,baseline_only=False):
     c=Correction(PACKAGE)
     committed=False
     barrier=None
     with SourceWindow(source_paths()) as source_window:
         print('Source write window acquired:',len(source_window.paths),'files; reads remain available',flush=True)
-        c.check_regressions()
+        if not baseline_only:
+            c.check_regressions()
         code=digest(c)
         with connect() as discovery:
             tables=c.window_tables(discovery)
@@ -110,6 +135,10 @@ def run(execute):
                 require(c.window_tables(db)==tables,'Source table population changed')
                 print('Continuous Dev write window acquired:',len(tables),'tables',flush=True)
                 before,proof=attributed_baseline(c,db)
+                if baseline_only:
+                    db.rollback()
+                    print('Attributed 35-check baseline captured; no correction writes; regression gate remains blocked',flush=True)
+                    return
                 backups=c.backups(db)
                 c.check_readers(db,before[0])
                 c.write_evidence('rehearsal-before',before)
@@ -160,11 +189,16 @@ def run(execute):
                 require(digest(c)==code,'Validated source or plan changed before commit')
                 barrier=VerificationBarrier(tables)
                 barrier.queue(db)
-                waiters=db.execute('''SELECT count(*) n FROM pg_locks WHERE NOT granted
-                    AND locktype='relation' AND pid<>%s AND relation IN
+                waiters=db.execute('''SELECT l.pid,l.mode,l.relation::regclass::text relation,
+                    a.application_name,a.backend_type,a.state,a.xact_start,a.query_start,
+                    a.wait_event_type,a.wait_event,md5(a.query) query_fingerprint
+                    FROM pg_locks l LEFT JOIN pg_stat_activity a ON a.pid=l.pid WHERE NOT l.granted
+                    AND l.locktype='relation' AND l.pid<>%s AND l.relation IN
                     (SELECT relation FROM pg_locks WHERE pid=pg_backend_pid() AND mode='ShareRowExclusiveLock')''',
-                    [barrier.pid]).fetchone()['n']
-                require(waiters==0,'Another writer is queued; no commit in an overlapping window')
+                    [barrier.pid]).fetchall()
+                (PACKAGE/'precommit-competing-writers.private.json').write_text(
+                    json.dumps(waiters,default=str,indent=2))
+                require(not waiters,'Another writer is queued; no commit in an overlapping window')
                 db.commit()
                 committed=True
                 barrier.wait()
@@ -232,5 +266,8 @@ def run(execute):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--execute',action='store_true')
-    run(parser.parse_args().execute)
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument('--execute',action='store_true')
+    mode.add_argument('--baseline-only',action='store_true',help='Read-only baseline capture; cannot run a correction')
+    args=parser.parse_args()
+    run(args.execute,args.baseline_only)

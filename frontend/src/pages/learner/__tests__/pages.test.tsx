@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { lectureFixture, lectureProgressFixture } from '@/test/lectureProgressFixture';
+import { lectureFixture, lectureProgressFixture, lectureSummaryFixture } from '@/test/lectureProgressFixture';
 import { dashboardHeaderFixture } from '@/test/dashboardHeaderFixture';
 import type { LegacyDashboardHeader } from '@/test/dashboardHeaderFixture';
 import { Component, type ReactNode, type ComponentType } from 'react';
@@ -88,6 +88,13 @@ function tabResponse(url: string, value: unknown, field: string) {
 }
 
 function payload(url: string): unknown {
+  if (/\/free-courses\/[^/]+\/[^/]+\/$/.test(url)) return { freeCourses: [] };
+  if (url.includes('/overall-otjh/')) return { status: 'ready', actual_hours: 0,
+    known_actual_hours: 0, known_actual_seconds: '0', programme_actual_hours: 0,
+    historical_free_course_hours: 0, months: [] };
+  if (url.includes('/student-activity/')) return { learner_name: 'Test learner', count: 0,
+    unique_activity_count: 0, module_count: 0, completed_count: 0, actual_total: null,
+    planned_total: null, mapped_count: 0, planned_mapped_count: 0, activities: [], subjects: [] };
   if (/\/monthly-submission\/[^/]+\/[^/]+\/dates\/$/.test(url)) return { activity_dates: {} };
   if (/\/monthly-submission\/[^/]+\/[^/]+\/$/.test(url)) return {
     learner: { id: '125', name: 'Test learner' }, components: [], componentMarkingStatus: {}, videoProgress: [], componentProgress: [],
@@ -125,6 +132,9 @@ function payload(url: string): unknown {
   if (url.includes('/reflection/extra-activities/')) return { activities: [] };
   if (url.includes('/working-hours/holidays/')) return { holidays: [] };
   if (url.includes('/review-history/')) return { learnerId: 125, category: 'progress-review', reviews: [] };
+  if (/\/attendance\/[^/]+\/[^/]+\/progress\/$/.test(url)) return lectureSummaryFixture({
+    ...lectureProgressFixture(), lectures: [], modules: [],
+  });
   if (url.includes('/attendance/') && url.includes('/lectures/')) return {
     lectures: [], modules: [], summary: null, recentActivity: [],
     totals: { total: 0, attended: 0, absent: 0, covered: 0, upcoming: 0, attendanceRate: null },
@@ -410,18 +420,20 @@ describe('learner loading and recovery', () => {
   ])('shows whole-programme lecture counts and rate without a fixed target ($caption)', async ({ present, sessions, fail, rate }) => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('/attendance/') && url.includes('/lectures/')) return new Response(JSON.stringify(fail
+      if (/\/attendance\/[^/]+\/[^/]+\/progress\/$/.test(url)) return new Response(JSON.stringify(fail
         ? { error: 'Attendance unavailable' }
-        : { ...lectureProgressFixture(), lectures: Array.from({ length: sessions ?? 0 }, (_, index) =>
-          lectureFixture(String(index), index < (present ?? 0) ? 'completed' : 'upcoming')) }), { status: fail ? 503 : 200 });
+        : lectureSummaryFixture({ ...lectureProgressFixture(), lectures: Array.from({ length: sessions ?? 0 }, (_, index) =>
+          lectureFixture(String(index), index < (present ?? 0) ? 'completed' : 'upcoming')) })), { status: fail ? 503 : 200 });
       return new Response(JSON.stringify(payload(url)));
     }));
     const Page = (await modules['/src/pages/workspace/learner/page.tsx']()).default;
     render(<MemoryRouter><ToastProvider><Page /></ToastProvider></MemoryRouter>);
     fireEvent.click(await screen.findByRole('tab', { name: 'Overview' }));
-    if (fail) await screen.findByText(/Lecture progress could not refresh/, {}, { timeout: 10_000 });
-    const card = within(await screen.findByRole('link', { name: 'Open Lecture progress' }));
-    expect(await card.findByText(present == null || sessions == null ? 'Lecture progress unavailable' : `${present} / ${sessions} lectures attended`, { selector: 'p' })).toBeVisible();
+    if (fail) await screen.findByText(/Attendance could not refresh/, {}, { timeout: 10_000 });
+    const link = await screen.findByRole('link', { name: 'Open Attendance' });
+    expect(link).toHaveAttribute('href', '/learner/attendance/commercial/125');
+    const card = within(link);
+    expect(await card.findByText(present == null || sessions == null ? 'Attendance unavailable' : `${present} / ${sessions} lectures attended`, { selector: 'p' })).toBeVisible();
     expect(card.getByText('Attended').nextElementSibling).toHaveTextContent(present == null ? '—' : String(present));
     expect(card.getByText('Whole programme lectures').nextElementSibling).toHaveTextContent(sessions == null ? '—' : String(sessions));
     expect(card.queryByText('Target')).not.toBeInTheDocument();
@@ -795,7 +807,7 @@ describe('learner loading and recovery', () => {
     expect(count(/\/dashboard\/.*\/header\//)).toBe(1);
     expect(count(/\/dashboard\/.*\/weekly\//)).toBe(1);
     expect(requests().filter(url => /learner-detail|overview-week|training-plan-dashboard|student-activity|subject-covers|monthly-logs|\/metrics\//.test(url))).toEqual([]);
-    expect(requests().filter(url => /\/attendance\//.test(url))).toEqual(['/learner_api/attendance/commercial/125/lectures/']);
+    expect(requests().filter(url => /\/attendance\//.test(url))).toEqual(['/learner_api/attendance/commercial/125/progress/']);
     expect(screen.queryByTestId('page-crash')).not.toBeInTheDocument();
   });
 

@@ -1,73 +1,230 @@
 {
   "result": "PASS",
-  "application_sha256": "e66931e5cbbae109d4a99c34001eeb10294e173325c5b2881d2c3a48d81ecf27",
-  "passed": 956,
+  "application_sha256": "795b9cb51b570bfd1dc255140a12a7a72a582ab5dfa2d35d6919a41814839549",
+  "passed": 1121,
+  "started_at": "2026-12-31T14:30:28.740395+00:00",
   "suites": [
     {
       "suite": "feature",
       "passed": 198,
-      "log": "backend\\reports\\historical-ksb-reconciled-feature.log"
+      "command": [
+        "D:\\LMS_v2\\backend\\.venv\\Scripts\\python.exe",
+        "backend/scripts/test_ksb_closure_no_db.py",
+        "learner_api.test_ksb_definition_links_no_db",
+        "learner_api.test_canonical_ksb_domain_no_db",
+        "learner_api.test_reflection_ksb_review_no_db",
+        "learner_api.test_reflection_writers_no_db",
+        "learner_api.test_monthly_submission_no_db",
+        "learner_api.test_dashboard_monthly_no_db",
+        "learner_api.test_dashboard_training_no_db",
+        "learner_api.test_monthly_actual_cache_no_db",
+        "learner_api.test_new_db_learner_writes_no_db",
+        "learner_api.tests_module_shift_progress",
+        "learner_api.tests_monthly_actuals",
+        "learner_api.test_lecture_attendance_source_no_db"
+      ],
+      "cwd": "D:\\LMS_v2",
+      "log": "backend/reports/historical-ksb-final-feature.log",
+      "result": "PASS"
+    },
+    {
+      "suite": "current_learning_timing",
+      "passed": 49,
+      "command": [
+        "D:\\LMS_v2\\backend\\.venv\\Scripts\\python.exe",
+        "backend/scripts/test_ksb_closure_no_db.py",
+        "learner_api.tests_subject_timing_no_db",
+        "learner_api.test_current_learning_no_db"
+      ],
+      "cwd": "D:\\LMS_v2",
+      "log": "backend/reports/historical-ksb-final-current_learning_timing.log",
+      "result": "PASS"
     },
     {
       "suite": "consumers",
       "passed": 148,
-      "log": "backend\\reports\\historical-ksb-reconciled-consumers.log"
-    },
-    {
-      "suite": "canonical_ksb_source",
-      "passed": 38,
-      "log": "backend\\reports\\historical-ksb-reconciled-canonical_ksb_source.log"
-    },
-    {
-      "suite": "teams",
-      "passed": 125,
-      "log": "backend\\reports\\historical-ksb-reconciled-teams.log"
-    },
-    {
-      "suite": "frontend",
-      "passed": 183,
-      "log": "backend\\reports\\historical-ksb-reconciled-frontend.log"
+      "command": [
+        "D:\\LMS_v2\\backend\\.venv\\Scripts\\python.exe",
+        "backend/scripts/test_ksb_closure_no_db.py"
+      ],
+      "cwd": "D:\\LMS_v2",
+      "log": "backend/reports/historical-ksb-final-consumers.log",
+      "result": "PASS"
     },
     {
       "suite": "parallel",
       "passed": 130,
-      "log": "backend\\reports\\historical-ksb-reconciled-parallel.log"
+      "command": [
+        "D:\\LMS_v2\\backend\\.venv\\Scripts\\python.exe",
+        "backend/scripts/test_ksb_closure_no_db.py",
+        "learner_api.tests_parallel_attendance",
+        "learner_api.tests_attendance_lectures",
+        "learner_api.test_lecture_reflection_time_no_db"
+      ],
+      "cwd": "D:\\LMS_v2",
+      "log": "backend/reports/historical-ksb-final-parallel.log",
+      "result": "PASS"
+    },
+    {
+      "suite": "canonical_ksb_source",
+      "passed": 38,
+      "command": [
+        "D:\\LMS_v2\\backend\\.venv\\Scripts\\python.exe",
+        "backend/scripts/test_canonical_ksb_source_postgres.py"
+      ],
+      "cwd": "D:\\LMS_v2",
+      "log": "backend/reports/historical-ksb-final-canonical_ksb_source.log",
+      "result": "PASS"
     },
     {
       "suite": "required_attendance",
       "passed": 16,
-      "log": "backend\\reports\\historical-ksb-reconciled-required_attendance.log"
+      "command": [
+        "D:\\LMS_v2\\backend\\.venv\\Scripts\\python.exe",
+        "backend/scripts/test_required_attendance_postgres.py"
+      ],
+      "cwd": "D:\\LMS_v2",
+      "log": "backend/reports/historical-ksb-final-required_attendance.log",
+      "result": "PASS"
     },
     {
       "suite": "monthly_log_status",
       "passed": 20,
-      "log": "backend\\reports\\historical-ksb-reconciled-monthly_log_status.log"
+      "command": [
+        "D:\\LMS_v2\\backend\\.venv\\Scripts\\python.exe",
+        "backend/scripts/test_monthly_log_status_postgres.py"
+      ],
+      "cwd": "D:\\LMS_v2",
+      "log": "backend/reports/historical-ksb-final-monthly_log_status.log",
+      "result": "PASS"
     },
     {
       "suite": "monthly_actual_invalidation",
       "passed": 38,
-      "log": "backend\\reports\\historical-ksb-reconciled-monthly_actual_invalidation.log"
+      "command": [
+        "D:\\LMS_v2\\backend\\.venv\\Scripts\\python.exe",
+        "backend/scripts/test_monthly_actual_invalidation_postgres.py"
+      ],
+      "cwd": "D:\\LMS_v2",
+      "log": "backend/reports/historical-ksb-final-monthly_actual_invalidation.log",
+      "result": "PASS"
     },
     {
       "suite": "reflection_progress_link",
       "passed": 48,
-      "log": "backend\\reports\\historical-ksb-reconciled-reflection_progress_link.log"
+      "command": [
+        "D:\\LMS_v2\\backend\\.venv\\Scripts\\python.exe",
+        "backend/scripts/test_reflection_progress_link_postgres.py"
+      ],
+      "cwd": "D:\\LMS_v2",
+      "log": "backend/reports/historical-ksb-final-reflection_progress_link.log",
+      "result": "PASS"
     },
     {
-      "suite": "window-postgres",
+      "suite": "ksb45_window",
       "passed": 4,
-      "log": "backend/reports/historical-ksb-continuous-window-postgres.log"
+      "command": [
+        "D:\\LMS_v2\\backend\\.venv\\Scripts\\python.exe",
+        "backend/scripts/test_ksb45_window_postgres.py"
+      ],
+      "cwd": "D:\\LMS_v2",
+      "log": "backend/reports/historical-ksb-final-ksb45_window.log",
+      "result": "PASS"
     },
     {
-      "suite": "cache-verifier",
+      "suite": "teams_backend",
+      "passed": 125,
+      "command": [
+        "D:\\LMS_v2\\backend\\.venv\\Scripts\\python.exe",
+        "backend/scripts/test_notification_teams_postgres.py",
+        "--report",
+        "backend/reports/historical-ksb-final-teams-details.json"
+      ],
+      "cwd": "D:\\LMS_v2",
+      "log": "backend/reports/historical-ksb-final-teams_backend.log",
+      "result": "PASS"
+    },
+    {
+      "suite": "cache_verifier",
       "passed": 6,
-      "log": "backend/reports/historical-ksb-cache-verifier-tests.log"
+      "command": [
+        "D:\\LMS_v2\\backend\\.venv\\Scripts\\python.exe",
+        "backend/scripts/test_ksb45_cache_verification.py"
+      ],
+      "cwd": "D:\\LMS_v2",
+      "log": "backend/reports/historical-ksb-final-cache_verifier.log",
+      "result": "PASS"
     },
     {
-      "suite": "source-window",
+      "suite": "source_window",
       "passed": 2,
-      "log": "backend/reports/historical-ksb-source-window-tests.log"
+      "command": [
+        "D:\\LMS_v2\\backend\\.venv\\Scripts\\python.exe",
+        "backend/scripts/test_ksb45_source_window.py"
+      ],
+      "cwd": "D:\\LMS_v2",
+      "log": "backend/reports/historical-ksb-final-source_window.log",
+      "result": "PASS"
+    },
+    {
+      "suite": "teams_frontend",
+      "passed": 183,
+      "command": [
+        "npm.cmd",
+        "--prefix",
+        "frontend",
+        "run",
+        "test:teams"
+      ],
+      "cwd": "D:\\LMS_v2",
+      "log": "backend/reports/historical-ksb-final-teams_frontend.log",
+      "result": "PASS"
+    },
+    {
+      "suite": "dashboard",
+      "passed": 116,
+      "command": [
+        "node",
+        "node_modules/vitest/vitest.mjs",
+        "run",
+        "src/pages/learner/__tests__/pages.test.tsx",
+        "src/pages/workspace/learner/__tests__/DashboardWeeklyTab.test.tsx",
+        "--reporter=json",
+        "--outputFile=../backend/reports/historical-ksb-final-dashboard.json"
+      ],
+      "cwd": "D:\\LMS_v2\\frontend",
+      "log": "backend/reports/historical-ksb-final-dashboard.log",
+      "result": "PASS"
+    },
+    {
+      "suite": "typecheck",
+      "passed": 0,
+      "command": [
+        "npm.cmd",
+        "run",
+        "type-check"
+      ],
+      "cwd": "D:\\LMS_v2\\frontend",
+      "log": "backend/reports/historical-ksb-final-typecheck.log",
+      "result": "PASS"
+    },
+    {
+      "suite": "lint",
+      "passed": 0,
+      "command": [
+        "node",
+        "node_modules/eslint/bin/eslint.js",
+        "src/pages/learner/__tests__/pages.test.tsx",
+        "--report-unused-disable-directives",
+        "--max-warnings",
+        "0"
+      ],
+      "cwd": "D:\\LMS_v2\\frontend",
+      "log": "backend/reports/historical-ksb-final-lint.log",
+      "result": "PASS"
     }
   ],
-  "correction_execution": "REVERSED; LATEST REHEARSAL BLOCKED BEFORE WRITES"
+  "correction_execution": "AWAITING_FRESH_WINDOW",
+  "completed_at": "2026-12-31T14:39:46.475357+00:00",
+  "frontend_typecheck": "PASS"
 }

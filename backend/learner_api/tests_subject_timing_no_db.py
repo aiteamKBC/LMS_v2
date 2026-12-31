@@ -198,6 +198,23 @@ class TimedAttemptStoreTests(unittest.TestCase):
 
 
 class LegacyHoursProjectionTests(unittest.TestCase):
+    def test_new_timed_quiz_projects_completion_and_score_on_first_merge(self):
+        timing = {'version': 1, 'verifiedSeconds': 60, 'submittedAt': START.isoformat()}
+        attempt = {'group_id': 50, 'activity_id': 60, 'catalogue_kind': 'quiz',
+                   'submitted_at': START, 'completed': True, 'best_percent': 80,
+                   'timed_attempts': [{'id': 'saved', 'completed': True, 'timing': timing}]}
+        merge = adapter()['merge_attempts']
+        projected = merge([], [attempt])
+        timed = next(row for row in projected if row.get('actual_seconds') == 60)
+        self.assertEqual(timed['_completed_quiz_routes'], [['50', 'quiz:60']])
+        self.assertEqual(timed['achieved_score'], 80)
+        self.assertEqual(timed['total_score'], 100)
+        self.assertTrue(timed['completed'])
+        self.assertTrue(timed['accepted'])
+        self.assertEqual(timed['source_payload']['studyTime'], timing)
+        self.assertEqual(merge(projected, [attempt]), projected)
+        self.assertEqual(sum(row.get('actual_seconds') or 0 for row in projected), 60)
+
     def test_manual_duration_matches_dashboard_and_monthly_hours_without_counting_failed_retries(self):
         timing = {'version': 1, 'verifiedSeconds': 60, 'selectedSeconds': 1800,
                   'timeEntrySource': 'input', 'submittedAt': START.isoformat()}
