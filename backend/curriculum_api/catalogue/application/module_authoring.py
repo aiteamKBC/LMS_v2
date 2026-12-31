@@ -3,6 +3,7 @@
 Named capabilities are supplied by the existing composition seam during migration.
 No application settings, legacy views or provider runtime is imported here.
 """
+from curriculum_api.catalogue.domain.content_values import components_with_changed_mappings
 from curriculum_api.weekly_schedule import merged_week_boundary_mode
 
 
@@ -603,15 +604,17 @@ def save_module_authoring_structure(
                 module_row=saved_module_row,
                 source_cache=mapping_source_cache,
             ))
-        if write_changed_only:
-            write_changed_authoring_rows(
-                module_catalogue_id, week_payloads, component_payloads, mapping_payloads, stored_components_by_id,
-                stored_rows=stored_rows if light else None,
-            )
-        else:
-            authoring_bulk_upsert(AUTHORING_WEEKS_TABLE, ['id'], week_payloads)
-            authoring_bulk_upsert(AUTHORING_COMPONENTS_TABLE, ['id'], component_payloads)
-            authoring_bulk_upsert(AUTHORING_KSB_MAPPINGS_TABLE, ['id'], mapping_payloads)
+        # Mappings are written last, so what they look up is this save's own rows.
+        with ksb_mapping_placement.shared_lookups(mapping_payloads):
+            if write_changed_only:
+                write_changed_authoring_rows(
+                    module_catalogue_id, week_payloads, component_payloads, mapping_payloads, stored_components_by_id,
+                    stored_rows=stored_rows if light else None,
+                )
+            else:
+                authoring_bulk_upsert(AUTHORING_WEEKS_TABLE, ['id'], week_payloads)
+                authoring_bulk_upsert(AUTHORING_COMPONENTS_TABLE, ['id'], component_payloads)
+                authoring_bulk_upsert(AUTHORING_KSB_MAPPINGS_TABLE, ['id'], mapping_payloads)
         if (has_explicit_weeks and not is_free_course and not is_programme_deleted
                 and not teams_shared_source_module_id and not stored_teams_share):
             # A removed live session leaves teaching; its invitation is never cancelled.
@@ -619,13 +622,20 @@ def save_module_authoring_structure(
         # Learner progress carries a snapshot of each component's KSBs. A light
         # save re-syncs only the components whose mappings it changed: the rest
         # already match, and each one costs a read of learner progress.
-        changed_mapping_components = [
-            component['id']
-            for component in component_payloads
-            if not light or authoring_comparable('ksb_mappings', component.get('ksb_mappings')) != authoring_comparable(
-                'ksb_mappings', (stored_components_by_id.get(component['id']) or {}).get('ksb_mappings'))
-            or not authoring_row_is_active(stored_components_by_id.get(component['id']) or {})
-        ]
+        # The mapping rows are what is compared. A component row that still holds a
+        # copy of its mappings has that copy compared too.
+        remapped_components = components_with_changed_mappings(
+            [row for row in stored_rows.get(AUTHORING_KSB_MAPPINGS_TABLE) or [] if authoring_row_is_active(row)],
+            mapping_payloads,
+        ) if light else set()
+
+        def mappings_changed(component):
+            stored = stored_components_by_id.get(component['id']) or {}
+            if not light or not authoring_row_is_active(stored) or component['id'] in remapped_components:
+                return True
+            return 'ksb_mappings' in stored and authoring_comparable(
+                'ksb_mappings', component.get('ksb_mappings')) != authoring_comparable('ksb_mappings', stored['ksb_mappings'])
+        changed_mapping_components = [component['id'] for component in component_payloads if mappings_changed(component)]
         persisted_mappings = ksb_mapping_placement.component_items(changed_mapping_components)
         sync_progress_ksbs({component_id: persisted_mappings.get(component_id, [])
                             for component_id in changed_mapping_components}, actor='curriculum-module-save')
@@ -666,16 +676,19 @@ def save_module_authoring_structure(
     # A light save that moved none of them leaves both alone -- they are written
     # for every group and cohort of the programme, so running them for a
     # component edit is what made saves of unrelated modules queue.
+    # The normalised modules table stores the parents' ids and not their names. A
+    # name it does not hold cannot have changed: compared as blank, it looked
+    # changed on every save.
     lineage_changed = (not light) or any(
-        clean_str(before) != clean_str(after) for before, after in (
-            (existing_module_row.get('programme_id'), programme_id),
-            (existing_module_row.get('programme_name'), programme_name),
-            (existing_module_row.get('cohort_id'), cohort_id),
-            (existing_module_row.get('cohort_name'), cohort_name),
-            (existing_module_row.get('group_id'), group_id),
-            (existing_module_row.get('group_name'), group_name),
-            (existing_module_row.get('title'), (saved_module_row or {}).get('title')),
-        )
+        clean_str(existing_module_row.get(column)) != clean_str(after) for column, after in (
+            ('programme_id', programme_id),
+            ('programme_name', programme_name),
+            ('cohort_id', cohort_id),
+            ('cohort_name', cohort_name),
+            ('group_id', group_id),
+            ('group_name', group_name),
+            ('title', (saved_module_row or {}).get('title')),
+        ) if column in existing_module_row or not column.endswith('_name')
     ) or archive_state.row_inactive(existing_module_row) != bool(is_programme_deleted)
     if group_id and lineage_changed and not fetch_group_row(group_id):
         # Only a group that does not exist yet is written from here: the legacy

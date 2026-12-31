@@ -367,9 +367,9 @@
     "coverage": "test_canonical_merge_no_db; test_ksb_mapping_writes_no_db; test_reconciled_behavior_no_db"
   },
   "writer:ksb_mapping_placement.py:standard_ksb_id_for": {
-    "sha256": "49f2f9b9cb6e9c445f0e8154431e9e20b6a898e90b471628d07cb518f5a3e112",
-    "reason": "Read owner relocation; exact-version standard resolution and cross-component mapping ID protection.",
-    "coverage": "test_canonical_merge_no_db; test_ksb_mapping_writes_no_db; test_reconciled_behavior_no_db"
+    "sha256": "120d8f206f91c92d8eab8400dff27db939ae386c617d352b59b4c05a29decf7e",
+    "reason": "Read owner relocation; exact-version standard resolution and cross-component mapping ID protection. One module save now shares its lookups across the batch; the refusals are unchanged.",
+    "coverage": "test_canonical_merge_no_db; test_ksb_mapping_writes_no_db; test_reconciled_behavior_no_db; test_module_save_query_count_no_db"
   },
   "writer:ksb_mapping_placement.py:reuse_mapping_rows": {
     "sha256": "90dec4c92a262e84a66d1752a4bd4c1ee1510b260513d77d4f3560c0e1981c55",
