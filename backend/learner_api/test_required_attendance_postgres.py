@@ -104,7 +104,14 @@ class RequiredAttendancePostgresTests(unittest.TestCase):
         self.replace('learner_api.canonical_learning.metrics', return_value=self.metrics)
         self.replace('learner_api.module_progress.canonical_module_progress',
                      return_value=[{'completed': 1, 'total': 2}])
+        # Home now gets catalogue counts through this canonical reader. The
+        # attendance contract still uses synthetic LMS inputs and real KBC SQL.
+        self.replace('learner_api.learning_progress.read_learning_progress', return_value={
+            'activities': {'completed': 1, 'total': 2},
+            'moduleTotals': {'completed': 0, 'total': 1}, 'freeCourses': None,
+        })
         self.replace('learner_api.monthly_actuals.monthly_snapshot', return_value=None)
+        self.replace('learner_api.home_free_courses.actual_hours', return_value=0)
         self.replace('learner_api.attendance._live_register_rows', return_value=self.live)
         self.replace('learner_api.attendance.fetch_verified_teams_attendance_rows', return_value=[])
         self.replace('learner_api.attendance_lectures.read_native_occurrences', return_value=self.scheduled)
@@ -189,6 +196,7 @@ class RequiredAttendancePostgresTests(unittest.TestCase):
 
     def test_mobile_without_programme_start_keeps_parity_and_skips_kbc_only_for_credits(self):
         from learner_api.mobile_progress import measured_time
+        self.owner['start_date'] = None
         self.dates.return_value = (None, None, 'learner')
         home = overview_week.read_week(self.source, home_kind='commercial')
         original = {**home, 'source': 'lms', 'moduleId': 'M1',

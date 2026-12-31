@@ -1,0 +1,14 @@
+{
+  "mode": "unchanged HEAD KSB application modules; repaired identical fixtures",
+  "head": "40b7ba832bedb3a46f7e8670c71f951c00f897b2",
+  "baseline_sources": {
+    "learner_api.ksb_domain": "6476465e39fa09daa583fa359246e0a7a7ccc630591452d4bd2c46ea9b0f4aeb",
+    "learner_api.ksb_definition_links": "ae1fa58a0cf0c126d40f661a632d0b652037a4711469f308b30f518243e9b233",
+    "learner_api.ksb_progress": "0d051ad037e484b7a312615a94f815c1ab71038f2360a7454b94b003931a719b",
+    "learner_api.journal_ksbs": "b25f2b4ae9b7df9cca068beaa4c4d045f455788d540c493fab82d61d5a2b4d9b"
+  },
+  "tests": 125,
+  "failures": [],
+  "errors": [],
+  "skipped": []
+}

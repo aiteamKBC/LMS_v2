@@ -27,6 +27,32 @@ def summary(october, november):
 
 
 class MonthlyActualPayloadTests(SimpleTestCase):
+    def test_current_payload_round_trips_reader_and_expires_without_rewriting_hours(self):
+        from . import monthly_actuals, journal_sources
+        computed = datetime(2026, 12, 31, 9, tzinfo=timezone.utc)
+        expires = datetime(2026, 12, 31, 10, tzinfo=timezone.utc)
+        live = {**summary(5,2.5), 'cache_complete':True,
+                'cache_valid_until':expires.isoformat(), 'unallocated_activities':[]}
+        payloads=cache.build_payloads(live,live,computed_at=computed)
+        rows=[{'report_month':month,'target_hours':8,'actual_seconds_total':p['seconds'],
+               'actual_updated_at':computed,'actual_summary':p['summary']} for month,p in payloads.items()]
+        self.assertEqual({r['actual_summary']['version'] for r in rows},{monthly_actuals.VERSION})
+        self.assertEqual(sum('unallocated' in r['actual_summary'] for r in rows),1)
+        with patch.object(monthly_actuals,'storage_available',return_value=True), \
+             patch.object(monthly_actuals,'selected_targets',return_value=rows), \
+             journal_sources.standard_monthly_reads():
+            snapshot=monthly_actuals.snapshot({'id':1},now=computed)
+            self.assertEqual(snapshot['training_plan_totals'],live['training_plan_totals'])
+            self.assertEqual(snapshot['months']['2026-10']['actual_hours'],5)
+            self.assertIsNone(monthly_actuals.snapshot({'id':1},now=expires))
+            rows[0]['actual_summary']['version']=1
+            self.assertIsNone(monthly_actuals.snapshot({'id':1},now=computed))
+
+    def test_unknown_completeness_is_never_promoted_to_a_valid_snapshot(self):
+        payloads=cache.build_payloads(summary(5,2.5),summary(5,2.5),
+                                    computed_at=datetime.now(timezone.utc))
+        self.assertTrue(all(not p['summary']['complete'] for p in payloads.values()))
+
     def test_uses_canonical_month_states_without_recalculating_hours(self):
         computed = datetime(2026, 11, 22, 12, tzinfo=timezone.utc)
         result = cache.build_payloads(summary(15.50388888888889, 7.5),

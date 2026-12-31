@@ -1,0 +1,11 @@
+{
+  "scope_pairs_verified": 45,
+  "achieved": 73331,
+  "total": 75097,
+  "accepted_seconds": 80669036,
+  "integrity_rows": 30,
+  "learner_baseline_differences": 0,
+  "integrity_differences": [],
+  "rehearsal": false,
+  "database_writes": false
+}

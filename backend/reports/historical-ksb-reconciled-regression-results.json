@@ -1,0 +1,73 @@
+{
+  "result": "PASS",
+  "application_sha256": "e66931e5cbbae109d4a99c34001eeb10294e173325c5b2881d2c3a48d81ecf27",
+  "passed": 956,
+  "suites": [
+    {
+      "suite": "feature",
+      "passed": 198,
+      "log": "backend\\reports\\historical-ksb-reconciled-feature.log"
+    },
+    {
+      "suite": "consumers",
+      "passed": 148,
+      "log": "backend\\reports\\historical-ksb-reconciled-consumers.log"
+    },
+    {
+      "suite": "canonical_ksb_source",
+      "passed": 38,
+      "log": "backend\\reports\\historical-ksb-reconciled-canonical_ksb_source.log"
+    },
+    {
+      "suite": "teams",
+      "passed": 125,
+      "log": "backend\\reports\\historical-ksb-reconciled-teams.log"
+    },
+    {
+      "suite": "frontend",
+      "passed": 183,
+      "log": "backend\\reports\\historical-ksb-reconciled-frontend.log"
+    },
+    {
+      "suite": "parallel",
+      "passed": 130,
+      "log": "backend\\reports\\historical-ksb-reconciled-parallel.log"
+    },
+    {
+      "suite": "required_attendance",
+      "passed": 16,
+      "log": "backend\\reports\\historical-ksb-reconciled-required_attendance.log"
+    },
+    {
+      "suite": "monthly_log_status",
+      "passed": 20,
+      "log": "backend\\reports\\historical-ksb-reconciled-monthly_log_status.log"
+    },
+    {
+      "suite": "monthly_actual_invalidation",
+      "passed": 38,
+      "log": "backend\\reports\\historical-ksb-reconciled-monthly_actual_invalidation.log"
+    },
+    {
+      "suite": "reflection_progress_link",
+      "passed": 48,
+      "log": "backend\\reports\\historical-ksb-reconciled-reflection_progress_link.log"
+    },
+    {
+      "suite": "window-postgres",
+      "passed": 4,
+      "log": "backend/reports/historical-ksb-continuous-window-postgres.log"
+    },
+    {
+      "suite": "cache-verifier",
+      "passed": 6,
+      "log": "backend/reports/historical-ksb-cache-verifier-tests.log"
+    },
+    {
+      "suite": "source-window",
+      "passed": 2,
+      "log": "backend/reports/historical-ksb-source-window-tests.log"
+    }
+  ],
+  "correction_execution": "REVERSED; LATEST REHEARSAL BLOCKED BEFORE WRITES"
+}

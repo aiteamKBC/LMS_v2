@@ -1,0 +1,56 @@
+{
+  "total_passed": 941,
+  "results": [
+    {
+      "suite": "feature",
+      "passed": 195,
+      "log": "backend\\reports\\historical-ksb-phase3-feature.log"
+    },
+    {
+      "suite": "all-consumers",
+      "passed": 148,
+      "log": "backend\\reports\\historical-ksb-phase3-all-consumers.log"
+    },
+    {
+      "suite": "postgres",
+      "passed": 38,
+      "log": "backend\\reports\\historical-ksb-phase3-postgres.log"
+    },
+    {
+      "suite": "teams",
+      "passed": 125,
+      "log": "backend\\reports\\historical-ksb-phase3-teams.log"
+    },
+    {
+      "suite": "frontend",
+      "passed": 183,
+      "log": "backend\\reports\\historical-ksb-phase3-frontend.log"
+    },
+    {
+      "suite": "parallel-attendance",
+      "passed": 130,
+      "log": "backend\\reports\\historical-ksb-phase3-parallel-attendance.log"
+    },
+    {
+      "suite": "attendance",
+      "passed": 16,
+      "log": "backend\\reports\\historical-ksb-phase3-attendance.log"
+    },
+    {
+      "suite": "monthly-status",
+      "passed": 20,
+      "log": "backend\\reports\\historical-ksb-phase3-monthly-status.log"
+    },
+    {
+      "suite": "monthly-cache",
+      "passed": 38,
+      "log": "backend\\reports\\historical-ksb-phase3-monthly-cache.log"
+    },
+    {
+      "suite": "acceptance-retry",
+      "passed": 48,
+      "log": "backend\\reports\\historical-ksb-phase3-acceptance-retry.log"
+    }
+  ],
+  "overall_correction_status": "BLOCKED"
+}

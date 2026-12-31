@@ -7,6 +7,29 @@ rules and deduplicate their own activity or standard coverage population.
 """
 
 
+def equivalent_definition_condition(left, right):
+    """Exact official equivalence, never a code-only or fuzzy text match.
+
+    Arguments are internal SQL aliases. EXISTS consumers retain one row per
+    stored mapping and never replace its historical identity or metadata.
+    """
+    return f'''{left}.standard_ref={right}.standard_ref
+        AND {left}.ksb_code={right}.ksb_code
+        AND {left}.ksb_description={right}.ksb_description
+        AND {left}.ksb_type={right}.ksb_type
+        AND nullif(btrim({left}.ksb_description),'') IS NOT NULL
+        AND nullif(btrim({left}.ksb_type),'') IS NOT NULL'''
+
+
+def version_definition_condition(definition, version):
+    return f'''{definition}.standard_ref={version}.standard_ref
+        AND ({definition}.standard_version={version}.standard_version OR EXISTS (
+            SELECT 1 FROM curriculum.ksb_standard_definitions equivalent
+            WHERE equivalent.standard_ref={version}.standard_ref
+              AND equivalent.standard_version={version}.standard_version
+              AND {equivalent_definition_condition(definition, 'equivalent')}))'''
+
+
 def pin_learner_standard(cursor, learner_id):
     """Pin once, under the owner row lock; definitions are never synthesized."""
     cursor.execute('''SELECT l.standard_ref,l.standard_version,p.standard_ref,p.standard_version
@@ -39,8 +62,7 @@ def learner_definition_condition(definition_alias, learner_id_sql):
           ON ksb_version.standard_ref=coalesce(ksb_owner.standard_ref,ksb_programme.standard_ref)
          AND ksb_version.standard_version=coalesce(ksb_owner.standard_version,ksb_programme.standard_version)
         WHERE ksb_owner.id={learner_id_sql}
-          AND {definition_alias}.standard_ref=ksb_version.standard_ref
-          AND {definition_alias}.standard_version=ksb_version.standard_version
+          AND {version_definition_condition(definition_alias, 'ksb_version')}
           AND (ksb_owner.standard_ref IS NULL OR ksb_programme.standard_ref IS NULL
                OR ksb_owner.standard_ref=ksb_programme.standard_ref))'''
 
@@ -51,7 +73,9 @@ def official_progress_relation(*, progress_relation=None):
     A learner pin wins over the programme version. A conflicting programme
     reference is ineligible; another version of the same standard remains pinned.
     Without a learner pin the programme's exact registered pair is used. Missing
-    pairs never resolve by code, title, or latest-version heuristics.
+    pairs never resolve by code, title, or latest-version heuristics. Another
+    version is eligible only through exact official definition equivalence;
+    the returned ID/version remain the stored historical identity.
 
     ``progress_relation='canonical'`` is reserved for a caller-owned CTE that
     has already applied the mandatory learner and deleted-row predicates.  It
@@ -89,7 +113,7 @@ def official_progress_relation(*, progress_relation=None):
           ON version.standard_ref=coalesce(owner.standard_ref,programme.standard_ref)
          AND version.standard_version=coalesce(owner.standard_version,programme.standard_version)
         JOIN curriculum.ksb_standard_definitions d ON d.id=entry.standard_ksb_id
-          AND d.standard_ref=version.standard_ref AND d.standard_version=version.standard_version
+          AND {version_definition_condition('d', 'version')}
         WHERE (owner.standard_ref IS NULL OR programme.standard_ref IS NULL
                OR owner.standard_ref=programme.standard_ref))'''
     if progress_relation is None:
@@ -112,7 +136,7 @@ def official_progress_relation(*, progress_relation=None):
           ON version.standard_ref=coalesce(owner.standard_ref,programme.standard_ref)
          AND version.standard_version=coalesce(owner.standard_version,programme.standard_version)
         JOIN curriculum.ksb_standard_definitions d ON d.id=k.standard_ksb_id
-          AND d.standard_ref=version.standard_ref AND d.standard_version=version.standard_version
+          AND {version_definition_condition('d', 'version')}
         WHERE k.is_excluded=false AND k.mapping_status='verified'
           {deleted}
           AND entry.free_course_ref IS NULL
@@ -128,7 +152,7 @@ def official_evidenced_codes_sql():
     the pinned-standard and verified-mapping eligibility rules. The caller must
     scope ``canonical`` to accepted, non-deleted main-programme progress.
     """
-    return '''SELECT entry.learner_id,d.ksb_code
+    return f'''SELECT entry.learner_id,d.ksb_code
         FROM canonical entry
         JOIN "Learner".ksb_learner_progress k ON k.progress_id=entry.id
         JOIN "Learner".learners owner ON owner.id=entry.learner_id
@@ -137,7 +161,7 @@ def official_evidenced_codes_sql():
           ON version.standard_ref=coalesce(owner.standard_ref,programme.standard_ref)
          AND version.standard_version=coalesce(owner.standard_version,programme.standard_version)
         JOIN curriculum.ksb_standard_definitions d ON d.id=k.standard_ksb_id
-          AND d.standard_ref=version.standard_ref AND d.standard_version=version.standard_version
+          AND {version_definition_condition('d', 'version')}
         WHERE k.is_excluded=false AND k.mapping_status='verified'
           AND entry.free_course_ref IS NULL AND entry.free_component_ref IS NULL
           AND (owner.standard_ref IS NULL OR programme.standard_ref IS NULL

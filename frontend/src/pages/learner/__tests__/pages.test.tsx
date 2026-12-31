@@ -247,7 +247,7 @@ function NavigationDestination() {
 }
 
 describe('learner loading and recovery', () => {
-  it.each(['commercial', 'apprenticeship'])('shows an explicit empty current-module card for %s learners', async kind => {
+  it.each(['commercial', 'apprenticeship'])('keeps weekly learning available with an empty current-module card for %s learners', async kind => {
     viewer.kind = kind; rememberLearner(kind, '125');
     vi.stubGlobal('fetch', vi.fn(async (input: Parameters<typeof globalThis.fetch>[0]) => {
       const url = String(input);
@@ -261,8 +261,10 @@ describe('learner loading and recovery', () => {
     const hero = within(await screen.findByLabelText('Learner programme'));
     expect(await hero.findByText('No current module')).toBeVisible();
     expect(hero.getByRole('link', { name: 'View all' })).toBeVisible();
-    expect(await screen.findByText(/Weekly learning will appear when your next module starts/)).toBeVisible();
-    expect(vi.mocked(fetch).mock.calls.some(([url]) => /\/dashboard\/.*\/weekly\//.test(String(url)))).toBe(false);
+    expect(await screen.findByRole('region', { name: 'Weekly learning plan' })).toBeVisible();
+    expect(await screen.findByText('Your weekly plan will appear here')).toBeVisible();
+    expect(screen.queryByText(/Weekly learning will appear when your next module starts/)).not.toBeInTheDocument();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => /\/dashboard\/.*\/weekly\//.test(String(url)))).toBe(true);
   });
 
   it('uses the learner start date and SSOT planned end date in the learner programme header', async () => {

@@ -518,8 +518,6 @@ export default function LearnerOverview() {
         </div>}
         <DashboardTabs kind={learnerKind} learnerId={id} plan={dashboardPlan} programmeStartDate={programmeStartDate} programmeEndDate={programmeEndDate}
           initialWeeklyModuleId={initialWeeklyModuleId}
-          currentWeeklyModules={{ modules: headerRead.data?.modules, loading: headerRead.loading,
-            error: headerRead.error, refresh: headerRead.refresh }}
           canOpenRewards={!reviewingLearner} real={real || undefined} canSeeNavItem={canSeeNavItem} pageError={loadError} onTabOpen={openTab}
           tabData={tabData} monthlyDataEnabled={dashboardDataEnabled}
           metrics={{ attendanceValue, attendanceSummary, attendanceTotalValue, attendancePercent, otjActualValue, otjSummary: `${otjActualHours?.toFixed(2) ?? EMPTY_VALUE} / ${otjTargetHours?.toFixed(2) ?? EMPTY_VALUE} h`,

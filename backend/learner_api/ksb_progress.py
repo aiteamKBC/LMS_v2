@@ -94,6 +94,31 @@ def calculate_ksb_progress(learner_profile, detail, progress):
             'expectedPercent': 100,
         }
 
+    # Shared curriculum retains its authored version. Verify foreign IDs against
+    # official rows, never against payload descriptions or matching codes alone.
+    authored_ids = set()
+    for component in detail.get('components') or []:
+        if not isinstance(component, dict):
+            continue
+        for mapping in component.get('ksbMappings') or component.get('ksbs') or []:
+            if not isinstance(mapping, dict):
+                continue
+            identity = mapping.get('standardKsbId', mapping.get('standard_ksb_id'))
+            if (str(identity) not in required_ids and str(identity).isdigit()
+                    and mapping.get('standardRef') == getattr(learner_profile, 'standard_ref', None)
+                    and mapping.get('standardVersion')
+                    and mapping['standardVersion'] != getattr(learner_profile, 'standard_version', None)):
+                authored_ids.add(int(identity))
+    if authored_ids:
+        from django.db import connections
+        from .ksb_definition_links import equivalent_definition_ids
+        using = getattr(getattr(learner_profile, '_state', None), 'db', None) or 'enrolment'
+        with connections[using].cursor() as cursor:
+            pairs = equivalent_definition_ids(cursor, [int(i) for i in required_ids], authored_ids)
+        for target, equivalents in pairs.items():
+            for identity in equivalents:
+                required_ids[str(identity)] = required_ids[str(target)]
+
     achieved_identities = achieved_component_identities(progress)
     completed_codes = set()
     for component in detail.get('components') or []:

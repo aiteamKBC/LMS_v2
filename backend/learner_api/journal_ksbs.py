@@ -4,7 +4,7 @@ The caller owns the transaction. Finalization uses the installed guard's lock
 namespace; progress and journal changes either both commit or both roll back.
 """
 import json
-from .ksb_definition_links import assigned_definition_ids
+from .ksb_definition_links import assigned_definition_ids, attach_definition_ids
 
 
 def fill_missing_snapshot(cursor, row_id, aptem_id, mappings, *, actor, learner_id=None):
@@ -62,6 +62,7 @@ def fill_missing_snapshot(cursor, row_id, aptem_id, mappings, *, actor, learner_
         if code:
             normalized.append({**item, 'ksb_code': code})
     resolved = assigned_definition_ids(cursor,[learner_id],normalized)
+    linked = attach_definition_ids(normalized, learner_id, resolved)
     if progress_id is not None:
         cursor.execute('''SELECT id FROM "Learner".learner_progress_entries
             WHERE id=%s AND learner_id=%s AND deleted_at IS NULL FOR UPDATE''', [progress_id,learner_id])
@@ -72,19 +73,17 @@ def fill_missing_snapshot(cursor, row_id, aptem_id, mappings, *, actor, learner_
         existing = cursor.fetchall()
         codes = {str(code).strip().upper() for _, code in existing}
         position = max((position for position,_ in existing),default=-1)+1
-        for item in normalized:
+        for item, original in zip(linked, normalized):
             code = item['ksb_code']
             if code in codes:
                 continue  # Preserve exclusions, unresolved identities and historical snapshots.
-            definition = resolved.get((int(learner_id),code))
-            supplied = item.get('standardKsbId',item.get('standard_ksb_id'))
-            if supplied is not None and str(supplied) != str(definition):
-                definition = None
+            definition = item['standard_ksb_id']
             cursor.execute('''INSERT INTO "Learner".ksb_learner_progress
                 (progress_id,position,ksb_code,standard_ksb_id,ksb_description,source_type,source_id,
                  classification,weight_class,legacy_definition_snapshot,is_excluded)
                 VALUES(%s,%s,%s,%s,%s,'journal',%s,'','',%s::jsonb,false)''',
-                [progress_id,position,code,definition,item.get('description',''),str(row_id),json.dumps(item)])
+                [progress_id,position,code,definition,item.get('description',''),str(row_id),
+                 json.dumps(original)])
             codes.add(code)
             position += 1
     cursor.execute('''UPDATE "Learner".learner_journal_rows SET ksb_snapshot=%s::jsonb,

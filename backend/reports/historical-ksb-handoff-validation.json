@@ -1,0 +1,8 @@
+{
+  "archive_sha256": "44db8dc4b666aa802e5223d45c141fad0ac23977687c26405f1be880e3db4cb7",
+  "manifest_files_verified": 10,
+  "unique_learner_enrolment_pairs": 45,
+  "unique_crosswalk_codes": 71,
+  "scope": "ST0845 1.1 to 1.0",
+  "database_writes": false
+}

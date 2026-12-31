@@ -1,7 +1,7 @@
-"""Read canonical historical attendance for the programme lecture summary."""
+"""Read the authoritative attendance register for the programme summary."""
 from django.db import connections
 
-from .attendance import _normalize_kbc_attendance_row, combined_attendance_rows
+from .attendance import _normalize_kbc_attendance_row, combined_attendance_rows, kbc_attendance_rows
 from .attendance_lectures import lecture_register as project_register
 from .student_activity_access import student_activity_available
 from .training_plan_dashboard import rows as dict_rows
@@ -34,8 +34,9 @@ def historical_rows(source):
 
 
 def lecture_register(source):
-    # Supply existing evidence to the shared projector. It still owns native
-    # schedules, mirror deduplication, saved corrections and recovery rules.
-    # teams_only avoids the old external public.kbc_attendance connection.
-    records = historical_rows(source) + combined_attendance_rows(source, teams_only=True)
+    # Home and Attendance must use the same live historical register. The
+    # canonical import is a separate snapshot used by historical hour readers;
+    # stale/retired snapshot rows must not change this programme lecture count.
+    # The existing Aptem-only reader preserves ownership and propagates errors.
+    records = kbc_attendance_rows(source) + combined_attendance_rows(source, teams_only=True)
     return project_register(source, records=records)

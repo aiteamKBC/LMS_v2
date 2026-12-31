@@ -202,6 +202,84 @@ def run(config):
             rows = self.db.execute(f'SELECT progress_id,position,ksb_code FROM {official_progress_relation()} k ORDER BY 1,2').fetchall()
             self.assertEqual(rows,[(1,1,'K1'),(1,2,'K1'),(2,1,'K1'),(3,1,'K1'),(5,1,'K1')])
 
+        def equivalent_fixture(self):
+            self.progress_fixture()
+            self.install_month_locks()
+            self.db.execute("UPDATE curriculum.ksb_standard_definitions SET ksb_description='Canonical knowledge' WHERE id=4")
+
+        def test_equivalent_versions_read_without_duplicate_points_or_identity_rewrites(self):
+            from learner_api.ksb_domain import official_evidenced_codes_sql, learner_definition_condition
+            self.equivalent_fixture()
+            before = self.db.execute('SELECT * FROM "Learner".ksb_learner_progress ORDER BY progress_id,position').fetchall()
+            self.assertEqual(self.db.execute(point_counts_sql(), [1]).fetchall(),
+                             [('K1','Canonical knowledge',3,1,2)])
+            self.assertEqual(self.db.execute(point_counts_sql(), [2]).fetchall(),
+                             [('K1','Canonical knowledge',1,1,1)])
+            self.assertEqual(self.db.execute(f'''WITH canonical AS (
+                SELECT * FROM "Learner".learner_progress_entries
+                WHERE learner_id=1 AND accepted AND deleted_at IS NULL)
+                {official_evidenced_codes_sql()}''').fetchall(), [(1,'K1')])
+            self.assertEqual(self.db.execute(f'''SELECT d.id FROM curriculum.ksb_standard_definitions d
+                WHERE {learner_definition_condition('d','1')} ORDER BY d.id''').fetchall(),
+                [(1,), (2,), (3,), (4,), (5,)])
+            self.assertEqual(before, self.db.execute('SELECT * FROM "Learner".ksb_learner_progress ORDER BY progress_id,position').fetchall())
+
+        def test_new_activity_versions_resolve_bidirectionally_and_preserve_metadata(self):
+            from learner_api.ksb_definition_links import assigned_definition_ids, attach_definition_ids
+            self.equivalent_fixture()
+            for kind in ('assignment','quiz','reading','attendance','reflection'):
+                for learner, authored, expected in ((1,4,2), (2,2,4)):
+                    with self.subTest(kind=kind, learner=learner), self.db.cursor() as cursor:
+                        item = {'code':'K1','standardKsbId':authored,'source_type':kind,
+                                'source_id':'synthetic','weight':2.5,'weight_class':'hard'}
+                        assigned = assigned_definition_ids(cursor,[learner],[item])
+                        linked = attach_definition_ids([item],learner,assigned)[0]
+                        self.assertEqual(linked['standard_ksb_id'],expected)
+                        self.assertEqual({key:linked[key] for key in item},item)
+                        self.assertEqual(attach_definition_ids([item],learner,assigned,existing=[linked])[0],linked)
+
+        def test_equivalence_rejects_changed_reference_code_description_and_type(self):
+            from learner_api.ksb_definition_links import assigned_definition_ids, attach_definition_ids
+            from psycopg import sql
+            self.equivalent_fixture()
+            for column, value in (('standard_ref','ST9999'),('ksb_code','K9'),
+                                  ('ksb_description','Changed meaning'),('ksb_type','skill'),
+                                  ('ksb_description','')):
+                with self.subTest(column=column,value=value), self.db.transaction(force_rollback=True):
+                    self.db.execute(sql.SQL('UPDATE curriculum.ksb_standard_definitions SET {}=%s WHERE id=4').format(sql.Identifier(column)),[value])
+                    with self.db.cursor() as cursor:
+                        item = {'code':'K1','standardKsbId':4}
+                        assigned = assigned_definition_ids(cursor,[1],[item])
+                        self.assertIsNone(attach_definition_ids([item],1,assigned)[0]['standard_ksb_id'])
+                    self.assertEqual(self.db.execute(f'SELECT count(*) FROM {official_progress_relation()} k WHERE progress_id=1 AND position=5').fetchone()[0],0)
+
+        def test_equivalent_explicit_mapping_keeps_historical_identity_and_exclusion(self):
+            from learner_api.ksb_definition_links import assigned_definition_ids, attach_definition_ids
+            self.equivalent_fixture()
+            item = {'code':'K1','standardKsbId':4,'source_type':'reading','source_id':'S1','weight':3,'weight_class':'hard'}
+            old = {**item,'standard_ksb_id':4,'is_excluded':True,'exclusion_reason':'approved',
+                   'legacy_definition_snapshot':{'original':True}}
+            with self.db.cursor() as cursor:
+                assigned = assigned_definition_ids(cursor,[1],[item])
+            linked = attach_definition_ids([item],1,assigned,existing=[old])[0]
+            self.assertEqual(linked['standard_ksb_id'],4)
+            for field in ('weight','weight_class','source_type','source_id','is_excluded','exclusion_reason','legacy_definition_snapshot'):
+                self.assertEqual(linked[field],old[field])
+            renamed = {**item,'source_id':'new-label'}
+            linked = attach_definition_ids([renamed],1,assigned,existing=[old])[0]
+            self.assertTrue(linked['is_excluded'])
+            self.assertEqual(linked['exclusion_reason'],'approved')
+
+        def test_third_equivalent_historical_identity_is_not_replaced_by_authored_version(self):
+            from learner_api.ksb_definition_links import assigned_definition_ids, attach_definition_ids
+            self.equivalent_fixture()
+            self.db.execute("INSERT INTO curriculum.ksb_standard_definitions VALUES (6,'K1','Canonical knowledge','knowledge','ST0612','0.9')")
+            item = {'code':'K1','standardKsbId':4,'source_id':'same-source'}
+            with self.db.cursor() as cursor:
+                assigned = assigned_definition_ids(cursor,[1],[item])
+            linked = attach_definition_ids([item],1,assigned,existing=[{**item,'standard_ksb_id':6}])[0]
+            self.assertEqual(linked['standard_ksb_id'],6)
+
         def test_points_preserve_acceptance_completion_distinction_without_duplicates(self):
             self.progress_fixture()
             self.install_month_locks()
@@ -294,6 +372,50 @@ def run(config):
             with self.db.transaction(), self.db.cursor() as cursor:
                 self.assertIsNone(fill_missing_snapshot(cursor,10,101,[{'code':'K1'}],actor='retry'))
 
+        def test_historical_journal_new_credit_retries_and_rollback(self):
+            from learner_api.journal_ksbs import fill_missing_snapshot
+            self.journal_fixture()
+            self.db.execute("UPDATE curriculum.ksb_standard_definitions SET ksb_description='Canonical knowledge' WHERE id=4")
+            self.db.execute('DELETE FROM "Learner".ksb_learner_progress WHERE progress_id=1')
+            baseline = self.db.execute('SELECT * FROM "Learner".learner_journal_rows').fetchall()
+            with self.db.transaction(force_rollback=True), self.db.cursor() as cursor:
+                item = {'code':'K1','standardKsbId':4,'description':'Canonical knowledge'}
+                fill_missing_snapshot(cursor,10,101,[item],actor='synthetic')
+                self.assertIsNone(fill_missing_snapshot(cursor,10,101,[item],actor='retry'))
+                self.assertEqual(self.db.execute('SELECT standard_ksb_id,legacy_definition_snapshot FROM "Learner".ksb_learner_progress WHERE progress_id=1').fetchall(), [(2,{**item,'ksb_code':'K1'})])
+            self.assertEqual(self.db.execute('SELECT * FROM "Learner".learner_journal_rows').fetchall(),baseline)
+            self.assertEqual(self.db.execute('SELECT count(*) FROM "Learner".ksb_learner_progress WHERE progress_id=1').fetchone()[0],0)
+
+        def test_historical_curriculum_sync_protects_signed_finalized_and_other_learners(self):
+            from types import SimpleNamespace
+            from unittest.mock import patch
+            from curriculum_api import learner_ksb_sync
+            self.journal_fixture()
+            self.db.execute("UPDATE curriculum.ksb_standard_definitions SET ksb_description='Canonical knowledge' WHERE id=4")
+            self.db.execute('''ALTER TABLE "Learner".learner_progress_entries
+                ADD COLUMN curriculum_component_ref text, ADD COLUMN curriculum_component_fk text,
+                ADD COLUMN component_ref text;
+                UPDATE "Learner".learner_progress_entries SET component_ref='C1' WHERE id IN (1,2,3);
+                UPDATE "Learner".learner_progress_entries SET reporting_month='2026-10' WHERE id=2;
+                UPDATE "Learner".learner_progress_entries SET reporting_month='2026-09' WHERE id=3;
+                INSERT INTO "Learner".learner_monthly_signatures VALUES (1,'2026-10',true);
+                INSERT INTO "Learner".manual_month_finalization_events VALUES (1,1,'2026-09','finalized');
+                CREATE TABLE "Learner".learner_activity_revisions(learner_id bigint,progress_id bigint,
+                    report_month text,source_system text,source_ref text,change_kind text,
+                    before_snapshot jsonb,after_snapshot jsonb,actor text);''')
+            untouched = self.db.execute('SELECT * FROM "Learner".ksb_learner_progress WHERE progress_id<>1 ORDER BY progress_id,position').fetchall()
+            progress = self.db.execute('SELECT * FROM "Learner".learner_progress_entries ORDER BY id').fetchall()
+            mapping = {'C1':[{'code':'K1','standardKsbId':4,'weight':2,'weightClass':'hard','sourceType':'standard','sourceId':'historical-lineage'}]}
+            local = SimpleNamespace(vendor='postgresql',cursor=self.db.cursor)
+            with patch.object(learner_ksb_sync,'connection',local), patch('learner_api.progress_cache.bump_learners'):
+                with self.db.transaction():
+                    self.assertEqual(learner_ksb_sync.sync_progress_ksbs(mapping)['progress_rows'],1)
+                    self.assertEqual(learner_ksb_sync.sync_progress_ksbs(mapping)['progress_rows'],0)
+            self.assertEqual(self.db.execute('SELECT standard_ksb_id,weight,weight_class,source_id FROM "Learner".ksb_learner_progress WHERE progress_id=1').fetchall(),[(2,2,'hard','historical-lineage')])
+            self.assertEqual(self.db.execute('SELECT * FROM "Learner".ksb_learner_progress WHERE progress_id<>1 ORDER BY progress_id,position').fetchall(),untouched)
+            self.assertEqual(self.db.execute('SELECT * FROM "Learner".learner_progress_entries ORDER BY id').fetchall(),progress)
+            self.assertEqual(self.db.execute('SELECT * FROM "Learner".learner_monthly_signatures').fetchall(),[(1,'2026-10',True)])
+
         def test_activity_projection_preserves_metadata_and_separates_source_kinds_and_owners(self):
             from learner_api.journal_sources import table
             self.journal_fixture()
@@ -361,7 +483,8 @@ def run(config):
             from curriculum_api import learner_ksb_sync
             self.journal_fixture()
             self.db.execute('''ALTER TABLE "Learner".learner_progress_entries
-                    ADD COLUMN curriculum_component_ref text,ADD COLUMN component_ref text;
+                    ADD COLUMN curriculum_component_ref text,ADD COLUMN component_ref text,
+                    ADD COLUMN curriculum_component_fk text;
                 UPDATE "Learner".learner_progress_entries SET component_ref='C1' WHERE id=1;
                 CREATE TABLE "Learner".learner_activity_revisions(learner_id bigint,progress_id bigint,
                     report_month text,source_system text,source_ref text,change_kind text,
@@ -511,8 +634,10 @@ def run(config):
             self.template_fixture()
             with self.db.transaction(), self.db.cursor() as cursor:
                 replace(cursor,'T1',[{'standardKsbId':2,'weight':1}])
-            with self.assertRaises(psycopg.errors.ForeignKeyViolation), self.db.transaction():
+            with self.assertRaises((psycopg.errors.ForeignKeyViolation, psycopg.errors.RestrictViolation)) as rejected, self.db.transaction():
                 self.db.execute("DELETE FROM curriculum.week_template_components WHERE id='T1'")
+            self.assertEqual(rejected.exception.diag.constraint_name, 'fk_ksb_template_component')
+            self.assertEqual(self.db.execute("SELECT count(*) FROM curriculum.week_template_components WHERE id='T1'").fetchone()[0],1)
             self.db.execute("DELETE FROM curriculum.ksb_component_mappings WHERE template_component_id='T1'")
             self.db.execute("DELETE FROM curriculum.week_template_components WHERE id='T1'")
             self.assertEqual(self.db.execute('SELECT count(*) FROM curriculum.week_template_components').fetchone()[0],1)

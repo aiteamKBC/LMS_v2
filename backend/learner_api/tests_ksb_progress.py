@@ -26,6 +26,20 @@ def component(component_id, codes, *, quiz_id=None):
 
 
 class KsbProgressTests(SimpleTestCase):
+    def test_historical_plan_checks_official_equivalence_before_awarding_credit(self):
+        from unittest.mock import MagicMock
+        from . import ksb_definition_links
+        current = component('C1', ['K1'])
+        current['ksbMappings'][0].update(standardKsbId=101, standardRef='ST0845', standardVersion='1.1')
+        connection = MagicMock()
+        with patch('django.db.connections', {'enrolment': connection}), \
+             patch.object(ksb_definition_links, 'equivalent_definition_ids', return_value={1:{101}}) as resolve:
+            self.assertEqual(self.calculate([current], [{'componentId':'C1'}])['actual'],1)
+            resolve.assert_called_once_with(connection.cursor.return_value.__enter__.return_value, [1,2,3], {101})
+        with patch('django.db.connections', {'enrolment': connection}), \
+             patch.object(ksb_definition_links, 'equivalent_definition_ids', return_value={}):
+            self.assertEqual(self.calculate([current], [{'componentId':'C1'}])['actual'],0)
+
     def setUp(self):
         super().setUp()
         standard_lookup = patch(

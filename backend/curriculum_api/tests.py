@@ -4146,7 +4146,7 @@ class ProgrammePermanentDeleteTests(SimpleTestCase):
                 patch.object(views.calendar_holidays, 'release_cohorts',
                              lambda where, params: self.assertTrue(where and params)), \
                 composition_fixture(views, 'refuse_if_programme_owns_content', lambda plan: None), \
-                patch.object(
+                composition_fixture(
                     views, 'unhook_programme_reusables',
                     lambda plan, removed: unhooks.append(plan),
                 ), \
@@ -4196,15 +4196,15 @@ class ProgrammePermanentDeleteTests(SimpleTestCase):
             'childIds': {'moduleIds': ['MOD-1'], 'weekIds': ['WEEK-1'], 'componentIds': ['COMP-1']},
         }
         with composition_fixture(views, 'table_exists', lambda table: True), \
-                patch.object(
+                composition_fixture(
                     views, 'delete_rows',
                     lambda table, where_sql, params: order.append(('delete', table)) or [{'id': 'row'}],
                 ), \
-                patch.object(
+                composition_fixture(
                     views, 'refuse_if_programme_owns_content',
                     lambda plan: order.append(('check', None)),
                 ), \
-                patch.object(
+                composition_fixture(
                     views, 'unhook_programme_reusables',
                     lambda plan, removed: order.append(('unhook', None)),
                 ), \

@@ -15,7 +15,7 @@ from django.db.backends.base.base import BaseDatabaseWrapper
 from django.test import override_settings
 
 SUITES = [
-    'curriculum_api.test_source_activity_ksbs_no_db',
+    'curriculum_api.catalogue.tests.test_source_activity_ksbs_no_db',
     'curriculum_api.catalogue.tests.test_write_shape_no_db',
     'learner_api.test_journal_sources_no_db',
     'old_otjh.test_ksbs',

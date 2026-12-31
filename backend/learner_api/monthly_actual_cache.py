@@ -13,7 +13,7 @@ from django.db import connections, transaction
 from django.utils import timezone
 
 from . import canonical_learning as canonical
-from . import journal_sources, monthly_logs
+from . import journal_sources, monthly_logs, monthly_actuals
 from .monthly_actual_policy import eligible, MISSING
 from .finalization_locks import lock_scopes
 
@@ -55,11 +55,11 @@ def build_payloads(standard, journal, *, computed_at):
         result[month] = {
             'seconds': standard_seconds,
             'summary': {
-                'version': 1,
-                'complete': True,
+                'version': monthly_actuals.VERSION,
+                'complete': bool(standard.get('cache_complete') and journal.get('cache_complete')),
                 'seconds': standard_seconds,
                 'computed_at': computed_at.isoformat(),
-                'valid_until': None,
+                'valid_until': standard.get('cache_valid_until'),
                 'views': {
                     'standard': _view(standard_month),
                     'journal': _view(journal_month),
@@ -69,6 +69,11 @@ def build_payloads(standard, journal, *, computed_at):
                     'journal': journal.get('training_plan_totals') or {},
                 },
             },
+        }
+    if result:
+        result[min(result)]['summary']['unallocated'] = {
+            'standard': standard.get('unallocated_activities') or [],
+            'journal': journal.get('unallocated_activities') or [],
         }
     return result
 
@@ -96,13 +101,24 @@ def _summary_learner(enrolment_id, owner):
 
 
 def _canonical_summaries(enrolment_id, owner):
-    learner = _summary_learner(enrolment_id, owner)
-    options = {'include_open': True, 'include_future': True}
-    with journal_sources.standard_monthly_reads():
-        standard = monthly_logs.summary_data(learner, **options)
-    with journal_sources.learner_journal_reads():
-        journal = monthly_logs.summary_data(learner, **options)
-    return standard, journal
+    # A refresh must not use an older cached summary as its own input. Reuse
+    # the same canonical projection, completeness and expiry policy as the
+    # event refresh writer; neither reader changes source records or hours.
+    targets = {item['report_month']: float(item['target_hours'])
+               for item in monthly_actuals.selected_targets(owner) if item['target_hours'] is not None}
+    from old_otjh import repository
+    expiry = repository.query('''SELECT min(o.scheduled_end) AS valid_until
+        FROM curriculum.live_session_learner_attendance r
+        JOIN curriculum.live_session_occurrences o ON o.id=r.occurrence_id AND o.live_session_id=r.live_session_id
+        WHERE r.learner_profile_id=%s AND r.attendance_status='present' AND o.scheduled_end>%s''',
+        [owner['id'], timezone.now()])[0]['valid_until']
+    result=[]
+    for journal in (False,True):
+        states,totals,complete,_,unallocated = monthly_actuals.project(owner,targets,journal=journal)
+        result.append({'months':[{'month':month,**state} for month,state in states.items()],
+            'training_plan_totals':totals,'unallocated_activities':unallocated,
+            'cache_complete':complete,'cache_valid_until':expiry.isoformat() if expiry else None})
+    return tuple(result)
 
 
 def refresh_learner(profile_id, *, database='enrolment', target_ids=None, only_missing=True):

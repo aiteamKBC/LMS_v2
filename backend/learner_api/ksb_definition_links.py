@@ -7,6 +7,44 @@ mapping so historical progress does not silently move to a learner's current
 profile version during a rebuild.
 """
 from collections import defaultdict
+from .ksb_domain import equivalent_definition_condition
+
+
+class AssignedDefinitions(dict):
+    """Assigned IDs plus database-verified equivalents, local to one lookup."""
+
+    def __init__(self, values=()):
+        super().__init__(values)
+        self.equivalents = {}
+
+
+def equivalent_definition_ids(cursor, target_ids, authored_ids=None):
+    """Read official pairs; payload descriptions and types are never proof."""
+    if not target_ids or authored_ids is not None and not authored_ids:
+        return {}
+    authored_filter = ' AND authored.id=ANY(%s)' if authored_ids is not None else ''
+    params = [sorted(set(target_ids))]
+    if authored_ids is not None:
+        params.append(sorted(set(authored_ids)))
+    cursor.execute(f'''SELECT target.id,authored.id
+        FROM curriculum.ksb_standard_definitions target
+        JOIN curriculum.ksb_standard_definitions authored
+          ON {equivalent_definition_condition('target', 'authored')}
+        WHERE target.id=ANY(%s){authored_filter}''', params)
+    pairs = defaultdict(set)
+    for target, authored in cursor.fetchall():
+        pairs[int(target)].add(int(authored))
+    return pairs
+
+
+def resolve_explicit_definition(assigned_ids, learner_id, code, explicit_id):
+    key = (_integer(learner_id), _code(code))
+    assigned = assigned_ids.get(key)
+    explicit = _integer(explicit_id)
+    if explicit is not None and (explicit == assigned or
+            explicit in getattr(assigned_ids, 'equivalents', {}).get(key, ())):
+        return assigned
+    return None
 
 
 DEFINITION_ID_KEYS = ("standard_ksb_id", "standardKsbId", "ksb_definition_id", "ksbDefinitionId")
@@ -79,14 +117,20 @@ def assigned_definition_ids(cursor, learner_ids, mappings):
     candidates = defaultdict(set)
     for learner_id, code, definition_id in cursor.fetchall():
         candidates[(int(learner_id), _code(code))].add(int(definition_id))
-    return {key: next(iter(values)) for key, values in candidates.items() if len(values) == 1}
+    result = AssignedDefinitions({key: next(iter(values)) for key, values in candidates.items() if len(values) == 1})
+    explicit_ids = sorted({value for row in mappings for supplied, value in [_definition_value(row)]
+                           if supplied and value is not None})
+    if result and explicit_ids:
+        by_target = equivalent_definition_ids(cursor, result.values())
+        result.equivalents = {key: by_target.get(value, set()) for key, value in result.items()}
+    return result
 
 
 def attach_definition_ids(mappings, learner_id, assigned_ids, *, existing=()):
     """Copy mappings and attach a safe definition id to every row.
 
-    An explicit payload identity must equal the definition resolved through the
-    learner's assigned profile version.  Without an explicit identity, an
+    An explicit payload identity must equal or be officially equivalent to the
+    learner's assigned standard definition. Without an explicit identity, an
     unchanged stored mapping preserves its exact historical value, including
     NULL.  Only a genuinely new/changed mapping falls back to the assigned
     profile's unambiguous definition.
@@ -106,7 +150,15 @@ def attach_definition_ids(mappings, learner_id, assigned_ids, *, existing=()):
         supplied, explicit_id = _definition_value(item)
         assigned_id = assigned_ids.get((learner_id, identity[0]))
         if supplied:
-            definition_id = explicit_id if explicit_id is not None and explicit_id == assigned_id else None
+            definition_id = resolve_explicit_definition(assigned_ids, learner_id, identity[0], explicit_id)
+            matches = existing_by_position.get((_integer(item.get('position')), *identity), [])
+            if not matches:
+                matches = existing_by_identity.get(identity, [])
+            stored = {_definition_value(match)[1] for match in matches}
+            if definition_id is not None and len(stored) == 1:
+                historical = next(iter(stored))
+                if resolve_explicit_definition(assigned_ids, learner_id, identity[0], historical) is not None:
+                    definition_id = historical
         else:
             matches = existing_by_position.get((_integer(item.get("position")), *identity), [])
             if not matches:
@@ -119,7 +171,10 @@ def attach_definition_ids(mappings, learner_id, assigned_ids, *, existing=()):
         # Historical exclusions and snapshots survive a current mapping rewrite.
         matches = existing_by_identity.get(identity, [])
         if definition_id is not None:
-            canonical_matches = [old for old in existing or () if _definition_value(old)[1] == definition_id]
+            compatible_ids = {definition_id, assigned_id} | set(
+                getattr(assigned_ids, 'equivalents', {}).get((learner_id, identity[0]), ()))
+            compatible_ids.discard(None)
+            canonical_matches = [old for old in existing or () if _definition_value(old)[1] in compatible_ids]
             excluded_matches = [old for old in canonical_matches if _value(old, 'is_excluded', False)]
             # Changing source labels must not reactivate an excluded official KSB.
             if excluded_matches:

@@ -273,6 +273,39 @@ def run_tests(config,directory):
             s=self.submission(ksb_codes=json.dumps(['K1']));p=self.review(s)
             self.assertEqual(self.db.execute('SELECT standard_ksb_id,mapping_status FROM "Learner".ksb_learner_progress WHERE progress_id=%s',[p]).fetchone(),(None,'unresolved'))
 
+        def test_st0845_both_versions_accept_reaccept_and_keep_one_credit_and_hours(self):
+            from learner_api.ksb_definition_links import assigned_definition_ids, attach_definition_ids
+            self.db.execute('''ALTER TABLE curriculum.ksb_standard_definitions
+                ADD COLUMN ksb_description text DEFAULT 'Synthetic verified knowledge',
+                ADD COLUMN ksb_type text DEFAULT 'knowledge';
+                INSERT INTO curriculum.ksb_standard_versions VALUES ('ST0845','1.0'),('ST0845','1.1');
+                INSERT INTO curriculum.ksb_standard_definitions(id,standard_ref,standard_version,ksb_code)
+                VALUES(10,'ST0845','1.0','K1'),(11,'ST0845','1.1','K1');
+                UPDATE curriculum.programmes SET standard_ref='ST0845',standard_version='1.1' WHERE programme_id='P';
+                UPDATE "Learner".learners SET standard_ref='ST0845' WHERE id=10;''')
+            unaffected = self.db.execute('SELECT * FROM "Learner".learners WHERE id=20').fetchall()
+            for version, expected, authored in (('1.0',10,11),('1.1',11,10)):
+                for kind in ('assignment','quiz','reading','session','reflection'):
+                    with self.subTest(version=version,kind=kind), self.db.transaction(force_rollback=True):
+                        self.db.execute('UPDATE "Learner".learners SET standard_version=%s WHERE id=10',[version])
+                        item={'code':'K1','standardKsbId':authored,'weight':2.5,'weight_class':'hard'}
+                        with self.db.cursor() as cursor:
+                            assigned=assigned_definition_ids(cursor,[10],[item])
+                        linked=attach_definition_ids([item],10,assigned)
+                        self.assertEqual(linked[0]['standard_ksb_id'],expected)
+                        self.assertEqual((linked[0]['weight'],linked[0]['weight_class']),(2.5,'hard'))
+                        submission=self.submission(activity_type=kind,ksb_codes=json.dumps(['K1']))
+                        progress=self.review(submission)
+                        self.assertEqual(self.state(progress)[1:3],(True,4500))
+                        self.assertEqual(self.review(submission),progress)
+                        self.assertEqual(self.review(submission,'rejected'),progress)
+                        self.assertFalse(self.state(progress)[1])
+                        self.assertEqual(self.review(submission),progress)
+                        self.assertEqual(self.state(progress)[1:3],(True,4500))
+                        self.assertEqual(self.count(),1)
+                        self.assertEqual(self.db.execute('SELECT standard_ksb_id,mapping_status FROM "Learner".ksb_learner_progress WHERE progress_id=%s',[progress]).fetchall(),[(expected,'verified')])
+                        self.assertEqual(self.db.execute('SELECT * FROM "Learner".learners WHERE id=20').fetchall(),unaffected)
+
         def test_draft_or_unreviewed_work_creates_no_progress(self):
             self.submission(status='draft');self.submission(status='referred')
             self.assertEqual(self.count(),0)
@@ -364,7 +397,7 @@ def run_tests(config,directory):
             s=self.submission(activity_type='session',actual_time_hours='2.5');p=self.review(s)
             saved={'id':p,'actual_seconds':9000,'accepted':True,'reporting_month':'2026-10'}
             register={'id':'attendance:O1','actual_seconds':9000,'accepted':True,'reporting_month':'2026-10'}
-            facts={'lectures':[{'records':[saved],'occurrence_id':'O1','session_date':'2026-10-09',
+            facts={'lectures':[{'records':[saved],'occurrence_id':'O1','module_catalogue_id':'M1','session_date':'2026-10-09',
                 'start':datetime.fromisoformat('2026-10-09T08:00:00+00:00'),'end':datetime.fromisoformat('2026-10-09T10:00:00+00:00')}]}
             projected=namespace['projection']([saved,register],facts)
             self.assertEqual(sum(r['actual_seconds'] for r in projected),9000)

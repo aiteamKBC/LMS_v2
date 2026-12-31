@@ -80,8 +80,8 @@ def tests(port, directory, report=None, baseline=False):
             MigrationLoader(None).graph.validate_consistency()
             selected = {m for m in apps.get_models() if m._meta.managed and not m._meta.proxy}
             selected.update(apps.get_app_config('login').get_models())
-            from learner_api.models import StaffUser
-            selected.add(StaffUser)
+            from learner_api.models import StaffUser, Employer, EnrolmentUser
+            selected.update({StaffUser, Employer, EnrolmentUser})
             pending = list(selected)
             while pending:
                 model = pending.pop()
@@ -109,10 +109,13 @@ def tests(port, directory, report=None, baseline=False):
                     if model._meta.db_table not in seen and not exists:
                         editor.create_model(model)
                         seen.add(model._meta.db_table)
+            from ksb_calendar_test_fixture import install_calendar_fixture
+            install_calendar_fixture(connection)
             # Existing deployment DDL is used only inside this verified empty
             # disposable cluster, never through an application connection.
             with connection.cursor() as cursor:
                 cursor.execute("ALTER TABLE curriculum.programmes ADD COLUMN status text NOT NULL DEFAULT 'active', ADD COLUMN standard_ref text, ADD COLUMN standard_version text, ADD COLUMN updated_at timestamp")
+                cursor.execute((BACKEND / 'curriculum_api/coach_workspace_identity.sql').read_text(encoding='utf-8'))
                 for fixture in ('session_results_archive.sql', 'teams_calendar_create_claims.sql'):
                     cursor.execute((BACKEND / 'sql' / fixture).read_text(encoding='utf-8'))
             # The installed Staff_users.uuid has this database default. Django's
@@ -120,6 +123,11 @@ def tests(port, directory, report=None, baseline=False):
             # without changing the race suite or its assertions.
             with connection.cursor() as cursor:
                 cursor.execute('ALTER TABLE enrolment."Staff_users" ALTER COLUMN uuid SET DEFAULT gen_random_uuid(), ALTER COLUMN "Created_at" SET DEFAULT CURRENT_TIMESTAMP, ALTER COLUMN "Updated_at" SET DEFAULT CURRENT_TIMESTAMP')
+                # The canonical database permits NULL optional Review FKs.
+                # Legacy CharFields do not express that installed DDL.
+                from coach_api.models import CoachCalendarEvent
+                cursor.execute(sql.SQL('ALTER TABLE {} ALTER COLUMN review_template_id DROP NOT NULL, ALTER COLUMN review_instance_id DROP NOT NULL').format(
+                    sql.Identifier(CoachCalendarEvent._meta.db_table)))
             setup_test_environment()
             try:
                 suite = unittest.defaultTestLoader.loadTestsFromNames(SUITES)
