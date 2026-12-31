@@ -255,16 +255,33 @@ def result_rows(series, *, session_number=None, email=None, identity=False, modu
             return []
         where += ' AND id=ANY(%s)'
         params.append(ids)
-    occurrences = read('SELECT * FROM curriculum.live_session_occurrences WHERE live_session_id=%s' + where + ' ORDER BY session_number,id', params)
-    ids = [item['id'] for item in occurrences]
-    if not ids:
-        return []
-    records = read('SELECT * FROM curriculum.live_session_attendance WHERE occurrence_id=ANY(%s)', [ids])
-    register_rows = read('''SELECT occurrence_id,learner_profile_id,learner_email,learner_name,
+    occurrence_sql = 'SELECT * FROM curriculum.live_session_occurrences WHERE live_session_id=%s' + where + ' ORDER BY session_number,id'
+    register_sql = '''SELECT occurrence_id,learner_profile_id,learner_email,learner_name,
         attendance_status,recovery_status,attended_seconds,attendance_report_id,first_join_at,last_leave_at
         FROM curriculum.live_session_learner_attendance
         WHERE occurrence_id=ANY(%s) AND module_catalogue_id=%s
-        ORDER BY learner_name,learner_profile_id''', [ids, series.get('module_catalogue_id')])
+        ORDER BY learner_name,learner_profile_id'''
+    from learner_api.studio_read_context import current_studio_read, read_batch
+    batched = attendance_only and current_studio_read() is not None and connections['default'].vendor == 'postgresql'
+    if batched:
+        # Keep the exact series/occurrence boundary in each independent query.
+        # The subselect replaces the IDs formerly fetched by the first round
+        # trip; it never broadens the roster or filters out ambiguous guests.
+        selected_ids = 'SELECT id FROM curriculum.live_session_occurrences WHERE live_session_id=%s' + where
+        occurrences, records, register_rows = read_batch(connections['default'], [
+            (occurrence_sql, params),
+            ('SELECT * FROM curriculum.live_session_attendance WHERE occurrence_id IN (' + selected_ids + ')', params),
+            (register_sql.replace('occurrence_id=ANY(%s)', 'occurrence_id IN (' + selected_ids + ')'),
+             [*params, series.get('module_catalogue_id')]),
+        ])
+    else:
+        occurrences = read(occurrence_sql, params)
+    ids = [item['id'] for item in occurrences]
+    if not ids:
+        return []
+    if not batched:
+        records = read('SELECT * FROM curriculum.live_session_attendance WHERE occurrence_id=ANY(%s)', [ids])
+        register_rows = read(register_sql, [ids, series.get('module_catalogue_id')])
     context_register_rows = []
     if not module_catalogue_id and email is not None:
         shared = series.get('learner_shared_module_ids') or []

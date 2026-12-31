@@ -1,3 +1,4 @@
+import { clearLearningViewSelection } from '@/features/learning-view/session';
 import { AuthContext, useAuth, type AuthState, type RbacContextValue } from './useAuth.helpers';
 export type { AuthState, RbacContextValue } from './useAuth.helpers';
 import { createContext, useContext, useState, useCallback, useMemo, useEffect, type ReactNode } from 'react';
@@ -53,7 +54,8 @@ function stateFromAccount(account: AuthUser): AuthState {
   // that just signed in — otherwise a learner is shown whichever record was
   // last in localStorage, or the hardcoded demo learner on a fresh browser.
   // Single funnel: every sign-in, session restore and refresh lands here.
-  rememberSignedInLearner(account.subjectType, account.subjectId, account.learnerType);
+  rememberSignedInLearner(account.subjectType, account.subjectId, account.learnerType,
+    account.role === 'admin' || account.role === 'staff' ? identity : undefined);
   syncPersonalLearningAccount(account);
 
   // Same reasoning for the coach workspace: an admin's "view as coach" choice
@@ -95,6 +97,7 @@ const SIGNED_OUT: AuthState = {
 };
 
 function signedOutState(): AuthState {
+  clearLearningViewSelection();
   syncPersonalLearningAccount(null);
   rememberSignedInLearner(undefined, undefined);
   return SIGNED_OUT;
@@ -292,6 +295,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (email: string, password: string, remember = false) => {
     // Throws AuthError on failure; the caller renders err.message.
     const account = await apiLogin(email, password, remember);
+    clearLearningViewSelection();
     // Re-arm the expiry notice: this browser has a live session again.
     resetSessionExpiryNotice();
     setAuth(stateFromAccount(account));

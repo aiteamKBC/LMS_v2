@@ -12,6 +12,7 @@ import { assignmentToday, defaultAssignmentMonth, groupMonthlyAssignments, isOve
 import { useMonthlyAssignmentPlan } from './useMonthlyAssignmentPlan';
 import styles from './monthlySubmission.module.css';
 import { ExtraActivityInfo } from '@/components/feature/ExtraActivityInfo';
+import { FeedbackUpdatedLabel } from '@/components/feature/FeedbackUpdatedLabel';
 import { FormattedFeedback } from '@/components/feature/FormattedFeedback';
 
 const extraStatusLabels = { ...statusLabels, rejected: 'Rejected', escalated: 'Escalated' };
@@ -38,7 +39,11 @@ export default function MonthlySubmissionPage() {
   const selectionKey = `monthly-assignment-selection:${kind}:${id}`;
   let savedSelection: { month?: string; assignment?: string } | null = null;
   try { savedSelection = JSON.parse(sessionStorage.getItem(selectionKey) || 'null'); } catch { /* Storage may be unavailable. */ }
-  const requestedMonth = params.get('month') ?? savedSelection?.month;
+  const linkedId = params.get('assignment');
+  // A link that names only the work, such as a feedback notification, opens the month holding it.
+  const linkedMonth = linkedId ? groups.find(item => item.assignments.some(row => row.id === linkedId))?.month
+    ?? extras.activities.find(activity => activity.activityId === linkedId)?.month : undefined;
+  const requestedMonth = params.get('month') ?? linkedMonth ?? savedSelection?.month;
   const group = groups.find(item => item.month === requestedMonth)
     || (datesUnavailable ? groups.find(item => !item.month) : undefined) || defaultAssignmentMonth(groups);
   const view = params.get('view') === 'extras' ? 'extras' : params.get('view') === 'overdue' ? 'overdue' : 'month';
@@ -143,7 +148,7 @@ export default function MonthlySubmissionPage() {
                     <summary>View submitted activity</summary><div className={styles.extraProse}>{selectedExtra.answer}</div>
                   </details>
                   {selectedExtra.coachFeedback && <section className={styles.extraFeedback} aria-label="Coach feedback">
-                    <h3><CheckCircle2 size={19} aria-hidden="true" />Coach feedback</h3><FormattedFeedback value={selectedExtra.coachFeedback} className={styles.extraProse} />
+                    <h3><CheckCircle2 size={19} aria-hidden="true" />Coach feedback</h3><FeedbackUpdatedLabel at={selectedExtra.feedbackUpdatedAt} /><FormattedFeedback value={selectedExtra.coachFeedback} className={styles.extraProse} />
                   </section>}
                 </div>
                 <aside className={styles.extraMetadata} aria-label="Extra activity information">

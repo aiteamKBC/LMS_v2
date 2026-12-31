@@ -1,9 +1,18 @@
 import { learningFetch } from '@/lib/personalLearning';
 import { synchronizeTrackingClock } from '@/lib/trackingClock';
-export type TrackingActivityKind = 'quiz' | 'video' | 'component';
+import { anchorOwnedTiming, flushOwnedTiming } from '@/lib/ownedTiming';
+import { serializeTimingRequest } from '@/lib/timingRequests';
+export type TrackingActivityKind = 'quiz' | 'video' | 'component' | 'weekly_reading';
 export type TrackingCountingMode = 'active_quiz' | 'active_playback' | 'visible_page';
 
 export interface TimeTrackingSession {
+  playbackPrepared?: boolean;
+  timingProtocol?: number;
+  learnerKind?: string;
+  learnerId?: string;
+  activityKind?: TrackingActivityKind;
+  activityId?: string;
+  csrfToken?: string;
   persistent?: boolean;
   savedSeconds?: number;
   rewardTracking?: boolean;
@@ -20,14 +29,14 @@ export async function startTimeTracking(
   learnerId: string,
   countingMode: TrackingCountingMode,
 ): Promise<TimeTrackingSession> {
-  const response = await learningFetch(
+  const response = await serializeTimingRequest(kind, learnerId, () => learningFetch(
     `/learner_api/time-tracking/start/?kind=${kind}&learnerId=${encodeURIComponent(learnerId)}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
-      body: JSON.stringify({ activityKind, activityId: String(activityId), countingMode, persistent: true }),
+      body: JSON.stringify({ activityKind, activityId: String(activityId), countingMode, persistent: true, timingProtocol: 1 }),
     },
-  );
+  ));
   const text = await response.text();
   let data: (TimeTrackingSession & { error?: string }) | null = null;
   try {
@@ -39,6 +48,7 @@ export async function startTimeTracking(
     throw new Error(data?.error || `Could not start activity timing (${response.status}).`);
   }
   if (data.rewardTracking) synchronizeTrackingClock(data);
+  anchorOwnedTiming(data);
   return data;
 }
 
@@ -51,10 +61,11 @@ export async function checkpointTimeTracking(session: TimeTrackingSession, activ
   const previous = checkpoints.get(session.sessionId);
   const pending = (async () => {
     if (previous) await previous.catch(() => undefined);
-    const response = await learningFetch(`/learner_api/time-tracking/checkpoint/?kind=${encodeURIComponent(kind)}&learnerId=${encodeURIComponent(learnerId)}`, {
+    const receipt = session.timingProtocol === 1 ? await flushOwnedTiming(session) : undefined;
+    const response = await serializeTimingRequest(kind, learnerId, () => learningFetch(`/learner_api/time-tracking/checkpoint/?kind=${encodeURIComponent(kind)}&learnerId=${encodeURIComponent(learnerId)}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
       body: JSON.stringify({ trackingToken: session.trackingToken, activityKind, activityId, elapsedSeconds }),
-    });
+    }));
     const data = await response.json();
     if (!response.ok) throw Object.assign(new Error(data.error || 'Your time could not sync. Your draft is kept; retry when connected.'), { code: data.code });
     if (data.sessionId !== session.sessionId || data.trackingToken !== session.trackingToken
@@ -63,7 +74,10 @@ export async function checkpointTimeTracking(session: TimeTrackingSession, activ
         || !Number.isSafeInteger(data.elapsedMilliseconds) || data.elapsedMilliseconds < 0 || data.persistent !== true) {
       throw new Error('The LMS did not confirm your saved time. Your draft is kept.');
     }
-    const restored = { ...session, persistent: true, savedSeconds: data.savedSeconds };
+    const restored = { ...session, persistent: true, savedSeconds: data.savedSeconds,
+      ...(receipt ? { playbackPrepared: receipt.playbackPrepared === true } : {}),
+      ...(data.csrfToken ? { csrfToken: data.csrfToken } : {}) };
+    anchorOwnedTiming(restored, data.elapsedMilliseconds);
     if (restored.rewardTracking) synchronizeTrackingClock(restored, data.elapsedMilliseconds);
     return restored;
   })();

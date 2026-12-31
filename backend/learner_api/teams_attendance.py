@@ -1,9 +1,9 @@
 from collections import defaultdict
 from curriculum_api.session_results_policy import attendance_display_name, attendance_name_key, evidence_seconds
-from datetime import datetime, timezone as datetime_timezone
+from datetime import datetime, timedelta, timezone as datetime_timezone
 
 from django.db import connections, DatabaseError, router, transaction
-from django.db.models import Q
+from django.db.models import DateField, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -232,9 +232,29 @@ def _module_expected_emails(session, assigned_by_module, identity_emails=None) -
 def _local_datetime(value):
     if value is None:
         return None
-    if timezone.is_aware(value):
-        return timezone.localtime(value)
-    return value
+    # Production curriculum timestamps are UTC even when the column has no TZ.
+    if timezone.is_naive(value):
+        value = timezone.make_aware(value, datetime_timezone.utc)
+    return timezone.localtime(value)
+
+
+def _occurrence_date_filter(start_date=None, end_date=None):
+    """Inclusive business dates as UTC bounds for Production's naive columns.
+
+    Django's __date lookup assumes a timestamptz column. Applying its timezone
+    cast to timestamp-without-time-zone reverses the conversion in PostgreSQL.
+    Bound instants also preserve the 23/25-hour days at daylight-saving changes.
+    """
+    result = Q()
+    for value, exclusive, lookup in ((start_date, False, 'gte'), (end_date, True, 'lt')):
+        if value is None:
+            continue
+        day = DateField().to_python(value) + timedelta(days=int(exclusive))
+        boundary = timezone.make_aware(datetime.combine(day, datetime.min.time()),
+                                       timezone.get_current_timezone()).astimezone(datetime_timezone.utc)
+        result &= (Q(**{f'actual_start__{lookup}': boundary})
+                   | Q(actual_start__isnull=True, **{f'scheduled_start__{lookup}': boundary}))
+    return result
 
 
 def _graph_datetime(value):
@@ -462,16 +482,8 @@ def fetch_verified_teams_attendance_rows(
     # Monthly/reporting callers only need a bounded slice. Applying the range
     # before loading reports prevents one request from materialising every
     # historical occurrence and attendance record for the whole caseload.
-    if start_date is not None:
-        occurrence_queryset = occurrence_queryset.filter(
-            Q(actual_start__date__gte=start_date)
-            | Q(actual_start__isnull=True, scheduled_start__date__gte=start_date)
-        )
-    if end_date is not None:
-        occurrence_queryset = occurrence_queryset.filter(
-            Q(actual_start__date__lte=end_date)
-            | Q(actual_start__isnull=True, scheduled_start__date__lte=end_date)
-        )
+    if start_date is not None or end_date is not None:
+        occurrence_queryset = occurrence_queryset.filter(_occurrence_date_filter(start_date, end_date))
     occurrences = projection_call('teams_occurrences', list,
         occurrence_queryset.only('id', 'live_session_id', 'actual_start', 'actual_end',
             'scheduled_start', 'scheduled_end', 'session_number', 'attendance_report_id',

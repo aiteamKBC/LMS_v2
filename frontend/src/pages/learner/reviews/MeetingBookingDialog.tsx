@@ -27,6 +27,8 @@ export interface MeetingBookingClient {
 }
 
 type Props = {
+  coachName?: string;
+  calendarHref?: string;
   session: MeetingBookingSession;
   title: string;
   learner: { kind: LearnerKind; id: string };
@@ -119,7 +121,7 @@ export default function MeetingBookingDialog(props: Props) {
   return <BookingFormBoundary onClose={props.onClose}><MeetingBookingForm {...props} /></BookingFormBoundary>;
 }
 
-function MeetingBookingForm({ session, title, learner, rules, attendance, journey, onSwitchJourneySession, onClose, onBooked, bookingClient }: Props) {
+function MeetingBookingForm({ session, title, learner, rules, attendance, journey, onSwitchJourneySession, onClose, onBooked, bookingClient, coachName, calendarHref: hostCalendarHref }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
@@ -420,7 +422,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, journe
     else onSwitchJourneySession(id);
   };
   const sessionLabel = `${monthly ? `Monthly Coaching Meeting${bookingJourney ? ` (MCM ${targetNumber})` : ''}` : curriculumReview ? (session.reviewTypeName || session.title || 'Review') : 'Progress Review'}${plannedDate ? ` · ${new Date(`${plannedDate}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}`;
-  const calendarHref = `/learner/calendar?kind=${encodeURIComponent(learner.kind)}&learner=${encodeURIComponent(learner.id)}&connect=calendar`;
+  const calendarHref = hostCalendarHref || `/learner/calendar?kind=${encodeURIComponent(learner.kind)}&learner=${encodeURIComponent(learner.id)}&connect=calendar`;
   const canSubmit = !loading && !saving && !availabilityLoading && !coachAvailabilityLoading && !loadError
     && (!reviewBooking || (!coachAvailabilityError && reviewAvailabilityTimes.includes(time)
       && !(connections.length > 0 && availabilityError)))
@@ -431,7 +433,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, journe
       <header className={styles.header}>
         <div><p className={styles.eyebrow}>{monthly ? 'Monthly coaching booking' : curriculumReview ? 'Curriculum review booking' : 'Progress review booking'}</p>
           <h2 id={titleId}>{bookingJourney ? `${isExisting ? 'Reschedule' : 'Book'} MCM ${targetNumber}` : `${isExisting ? 'Reschedule' : 'Book'} ${meetingType}`}</h2>
-          <p id={descriptionId} className={styles.description}>{bookingJourney ? 'Choose a date and time for your next coaching meeting.' : `Choose the day and time for ${title}.`}</p></div>
+          <p id={descriptionId} className={styles.description}>{bookingJourney ? 'Choose a date and time for your next coaching meeting.' : `Choose the day and time for ${title}.`}</p>{coachName && <p className={styles.description}>Assigned coach: {coachName}</p>}</div>
         <button type="button" aria-label="Close booking dialog" className={styles.close} onClick={close} disabled={saving}><AppIcon className="ri-close-line" /></button>
       </header>
       <div className={bookingJourney ? styles.bookingLayout : undefined}>

@@ -27,7 +27,7 @@ export const homeActions = [
 ] as const;
 
 export interface HomeEvent {
-  id: string; kind: 'lecture' | 'assignment' | 'review'; title: string;
+  id: string; kind: 'lecture' | 'assignment' | 'review' | 'feedback'; title: string;
   date: string | null; detail: string; href: string; moduleId?: string;
   source?: string; eventKey?: string;
 }

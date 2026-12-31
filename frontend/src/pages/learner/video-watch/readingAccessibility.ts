@@ -33,6 +33,7 @@ export function readingStorageKey(componentId: string, suffix: string): string {
 }
 
 export function readStoredJson<T>(key: string, fallback: T): T {
+  if (!key) return fallback;
   try {
     const value = window.localStorage.getItem(key);
     return value ? { ...fallback, ...JSON.parse(value) } : fallback;

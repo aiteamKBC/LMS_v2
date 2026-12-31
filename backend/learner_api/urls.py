@@ -1,3 +1,9 @@
+from . import monthly_submission
+from . import owned_timing, weekly_reading, reading_workspaces
+from .studio_ai.views import chat as studio_ai_chat
+from .studio_guidance import studio_guidance
+from .studio_points import studio_points
+from .studio_eligibility import studio_eligibility
 from . import working_hours_holidays
 from . import reward_tracking
 from . import employer_contracts
@@ -51,16 +57,29 @@ from . import support_tickets
 from . import reading_ocr
 from . import user_archive
 from . import learner_access
+from .feedback_updates import feedback_updates
+from .learner_presentation import learner_presentation_settings
+from .required_activity_presentation import weekly_learning_presentation, my_learning_presentation, dashboard_weekly_presentation
 
 from curriculum_api import session_results
 from .session_recovery import link_catchup
 
-from .learner_presentation import learner_presentation_settings
-from .required_activity_presentation import my_learning_presentation
-
 urlpatterns = [
     path('enrolment-users/<int:pk>/presentation-settings/', learner_presentation_settings, name='learner-presentation-settings'),
+    path('weekly-presentation/<str:kind>/<int:pk>/', weekly_learning_presentation, name='weekly-learning-presentation'),
+    path('dashboard-weekly-presentation/<str:kind>/<int:pk>/', dashboard_weekly_presentation, name='dashboard-weekly-presentation'),
     path('my-learning-presentation/<str:kind>/<int:pk>/modules/<path:subject_id>/', my_learning_presentation, name='my-learning-presentation'),
+    path('monthly-submission/<str:kind>/<int:pk>/', monthly_submission.monthly_submission, name='monthly-submission'),
+    path('monthly-submission/<str:kind>/<int:pk>/dates/', monthly_submission.monthly_submission_dates, name='monthly-submission-dates'),
+    path('monthly-submission/<str:kind>/<int:pk>/assignments/<str:component_id>/', monthly_submission.monthly_submission_assignment, name='monthly-submission-assignment'),
+    path('studio/<str:kind>/<int:pk>/ai/', studio_ai_chat, name='studio-ai-chat'),
+    path('studio/<str:kind>/<int:pk>/eligibility/', studio_eligibility, name='studio-eligibility'),
+    path('studio/<str:kind>/<int:pk>/home/', dashboard_weekly, {'home_projection': True}, name='learner-studio-home'),
+    path('studio/<str:kind>/<int:pk>/guidance/', studio_guidance, name='learner-studio-guidance'),
+    path('studio/<str:kind>/<int:pk>/points/', studio_points, name='learner-studio-points'),
+    path('studio-reading/<str:kind>/<int:pk>/', weekly_reading.start, name='studio-weekly-reading'),
+    path('time-tracking/ownership/', owned_timing.observations, name='time-tracking-ownership'),
+    path('reading-workspaces/<str:kind>/<int:pk>/<str:component_id>/', reading_workspaces.reading_workspace, name='reading-workspace'),
     path('web-points/<str:kind>/<int:pk>/', web_points, name='learner-web-points'),
     path('reading/ocr/csrf/', reading_ocr.reading_ocr_csrf),
     path('reading/ocr/', reading_ocr.reading_ocr),
@@ -295,6 +314,7 @@ urlpatterns = [
     path("dashboard/<str:kind>/<int:pk>/training/modules/<str:module_id>/", training_module, name="learner-dashboard-training-module"),
     path("dashboard/<str:kind>/<int:pk>/<str:tab>/", dashboard_tab, name="learner-dashboard-tab"),
     path("metrics/<str:kind>/<int:pk>/", learner_metrics, name="learner-metrics"),
+    path("feedback-updates/<str:kind>/<int:pk>/", feedback_updates, name="learner-feedback-updates"),
     path("overview-week/<str:kind>/<int:pk>/", overview_week, name="learner-overview-week"),
     path("rewards-summary/<str:kind>/<int:pk>/", learner_rewards_summary, name="learner-rewards-summary"),
     path("module-progress/<str:kind>/<int:pk>/", module_progress.learner_module_progress, name="module-progress"),

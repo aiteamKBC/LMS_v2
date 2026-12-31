@@ -1545,7 +1545,7 @@ from .linked_recordings import (LINK_KEY, LINK_MODULE_KEY, LINKED_RECORDING_SETT
 def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, compact=False,
                          live_session_ids=True, expected_otjh=False, strict=False, week_ids=None, identities_only=False,
                          resolved_metadata=None, routing_only=False, compact_content=False, catalogue_facts=False,
-                         batch_modules=False, include_presentation=True):
+                         batch_modules=False, include_presentation=True, component_ids=None):
     """Rebuild the module -> week -> component tree LIVE from the master
     authoring tables (curriculum.modules/weeks/components) so coach edits in the
     Module Builder show up immediately for already-enrolled learners.
@@ -1699,7 +1699,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 # settings for individual keys. URL presence (the video removal
                 # rule), titles, quiz identity and all scheduling settings stay.
                 settings_sql = ("CASE WHEN jsonb_typeof(settings_json::jsonb)='object' THEN "
-                    "settings_json::jsonb - ARRAY['lessonContent','speakerNotes','readingContent',"
+                    "settings_json::jsonb - ARRAY['lessonContent','speakerNotes','readingContent','transcript',"
                     "'assignmentTopics','assignmentBrief','assignmentContent','submissionInstructions',"
                     "'componentFiles','reflectionPrompt','podcastReflectionQuestion',"
                     "'readingReflectionPrompts','learnerGuidance','legacySettings'] "
@@ -1743,6 +1743,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                     f"{', expected_otjh' if expected_otjh else ''}{schedule_column} "
                     "FROM curriculum.components WHERE module_catalogue_id = ANY(%s) "
                     f"{'AND week_id = ANY(%s) ' if week_filter else ''}"
+                    f"{'AND id = ANY(%s) ' if component_ids is not None else ''}"
                     f"AND {visible_child_sql('components')} "
                     + (f"AND (week_id IS NULL OR EXISTS (SELECT 1 FROM curriculum.weeks visible_parent "
                        f"WHERE visible_parent.id=components.week_id "
@@ -1755,7 +1756,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
             # then applied here, which only drops rows. Not with caller-supplied
             # metadata: that path reads its own rows and fills the dict.
             cached_components = None
-            if resolved_metadata is None and (week_ids is None or all(isinstance(w, str) for w in week_ids)):
+            if component_ids is None and resolved_metadata is None and (week_ids is None or all(isinstance(w, str) for w in week_ids)):
                 cached_components = content_cache.module_rows(cur, 'comp', component_sql(False), module_ids, 2)
             if cached_components is not None:
                 wanted_weeks = set(week_ids) if week_ids is not None else None
@@ -1776,7 +1777,8 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 master_components = []
                 statement = component_sql(week_ids is not None)
                 for module_batch in module_batches:
-                    cur.execute(statement, [module_batch, *([week_ids] if week_ids is not None else [])])
+                    cur.execute(statement, [module_batch, *([week_ids] if week_ids is not None else []),
+                        *([component_ids] if component_ids is not None else [])])
                     master_components.extend(cur.fetchall())
                 if batch_modules:
                     # Stable grouping preserves the database's order within each
@@ -2428,7 +2430,7 @@ def _activity_module_components(components, component_id):
 
 
 def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_view=False,
-                         activity_component_id=None):
+                         activity_component_id=None, studio_presentation_module=None):
     """The learner's full workspace payload for one already-loaded source row.
 
     Split out of the view so other callers can serve the same shape behind their
@@ -2446,6 +2448,12 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
     if not read_only:
         hydrate_source_training_plan(source)
     assigned_modules = effective_training_plan(source)
+    if studio_presentation_module is not None:
+        if not read_only or not activity_component_id:
+            raise ValueError('Studio presentation reads require an exact read-only activity.')
+        assigned_modules = [m for m in assigned_modules if m.get('moduleId') == studio_presentation_module]
+        if not assigned_modules:
+            raise ServiceError("Activity not found in this learner's plan.", status=404)
     learner_profile = _active_profile_for_source(source, pk, **({'heal': False} if activity_component_id else {}))
 
     if learner_profile and not learner_profile.ksbs and not read_only:
@@ -2475,14 +2483,16 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
         **({"compact": True} if compact else {}),
         **({"batch_modules": True} if quiz_view else {}),
         **({"strict": True} if activity_component_id else {}),
+        **({'component_ids': [activity_component_id]} if studio_presentation_module is not None else {}),
     )
     detail["components"] = _apply_programme_assignment_template(
         detail["components"], getattr(source, "programme", "")
     )
     detail["components"], detail["totalExpectedOtjh"] = _annotate_otjh(detail["components"])
-    detail["week"], detail["components"] = _append_week_quizzes(
-        detail["week"], detail["components"], assigned_modules=assigned_modules,
-    )
+    if studio_presentation_module is None:
+        detail["week"], detail["components"] = _append_week_quizzes(
+            detail["week"], detail["components"], assigned_modules=assigned_modules,
+        )
     # Quiz runners need the plan, progress and reflection requirements, not
     # dashboard totals or their persistence on a GET request.
     snapshot = None if quiz_view or activity_component_id else _live_otjh_snapshot(detail, learner_profile)
@@ -2499,7 +2509,8 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
     # The compact workspace projection only needs historical slots that can
     # contribute to completion. Failed attempts remain in quizAttempts, but a
     # potentially huge curriculum-revision scan cannot change their outcome.
-    retain_quiz_progress(detail, completed_only=compact)
+    if studio_presentation_module is None:
+        retain_quiz_progress(detail, completed_only=compact)
 
     # The viewer consumes completion counts for this module and navigation
     # identities elsewhere. Do not resolve attendance/recovery for unrelated
@@ -2531,7 +2542,7 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
 
     from .live_session_progress import read_live_credits, supplement_component_progress
     from .attendance_learning import annotate_learning, with_learning_requirements
-    lecture_credits = read_live_credits(source, components=(
+    lecture_credits = [] if studio_presentation_module is not None else read_live_credits(source, components=(
         _activity_module_components(detail['components'], activity_component_id)
         if activity_component_id else detail['components']))
     lecture_credits = with_learning_requirements(source, lecture_credits)
@@ -2606,7 +2617,11 @@ def learner_detail(request, kind, pk):
     try:
         # all_learners, not objects: the default manager is scoped to
         # apprenticeship rows, so a commercial learner would 404 here.
-        source = model.all_learners.get(pk=pk)
+        if request.GET.get("content") == "studio-presentation":
+            from .studio_activity import load_studio_source
+            source = load_studio_source(model, pk)
+        else:
+            source = model.all_learners.get(pk=pk)
     except model.DoesNotExist:
         return _error("Learner not found.", 404)
     except DatabaseError as exc:
@@ -2644,6 +2659,28 @@ def learner_detail(request, kind, pk):
                 # so a missing row is not an error here.
                 lesson = _lesson_content(source, component_id)
                 component['lessonContentHtml'] = (lesson or {}).get('lessonContentHtml')
+            response = JsonResponse(detail)
+            response['Cache-Control'] = 'private, no-store'
+            return response
+        if request.GET.get('content') == 'studio-presentation':
+            from .studio_activity import read_studio_activity
+            component_id = request.GET.get('component_id', '')
+            if not component_id:
+                return _error('An activity identity is required.', 400)
+            response = JsonResponse(read_studio_activity(source, pk, component_id))
+            response['Cache-Control'] = 'private, no-store'
+            return response
+        if request.GET.get('content') == 'studio-quiz':
+            from .studio_quiz import read_studio_quiz_requirements
+            component_id = request.GET.get('component_id', '')
+            quiz_id = request.GET.get('quiz_id', '')
+            if not component_id or not quiz_id.isdigit():
+                return _error('Choose an assigned quiz.', 400)
+            try:
+                with weekly_read_scope(), request_read_scope():
+                    detail = read_studio_quiz_requirements(source, pk, component_id, quiz_id)
+            except DatabaseError:
+                return _error('Could not load the selected quiz. Please retry.', 502)
             response = JsonResponse(detail)
             response['Cache-Control'] = 'private, no-store'
             return response

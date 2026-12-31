@@ -175,6 +175,8 @@ class DashboardAttendanceTests(SimpleTestCase):
             values_list=lambda *args, **kwargs: [profile_by_enrolment[enrolment_id]])
         for target, kwargs in (
             ("learner_api.attendance_lectures.read_native_occurrences", {"return_value": []}),
+            ("learner_api.attendance_lectures.read_cancelled_native_occurrences", {"return_value": []}),
+            ("learner_api.recorded_attendance.saved_delivery_mode", {"return_value": None}),
             ("learner_api.attendance_confirmation.read_confirmations", {"return_value": {}}),
             ("learner_api.attendance_lectures._completed_catchup_occurrences", {"return_value": set()}),
             ("learner_api.attendance_lectures._apply_coach_source_adjustments", {"side_effect": lambda rows, learner_id: rows}),

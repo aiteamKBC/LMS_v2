@@ -115,6 +115,7 @@ export interface StoredLearningReflectionSubmission extends LearningReflectionSu
   id: string;
   status: string;
   coachFeedback: string | null;
+  feedbackUpdatedAt?: string | null;
   reviewedBy: string | null;
   reviewedAt: string | null;
   submittedAt: string | null;

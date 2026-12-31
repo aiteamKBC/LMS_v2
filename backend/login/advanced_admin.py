@@ -2071,12 +2071,16 @@ def learner_submissions(request, profile_id, submission_id=None):
         account = request.login_account
         actor = (account.display_name or account.email or 'Advanced Admin').strip()
         reviewed_by = f'{actor} (Advanced Admin)'[:255]
+        # The text being replaced is kept for quality assurance, as a coach's is.
+        from learner_api.feedback_amendments import replaced_feedback_sql
+        archive, archive_params = replaced_feedback_sql(feedback, reviewed_by)
         with connections['enrolment'].cursor() as cursor:
             cursor.execute(f'''update "Learner".learning_reflection_submissions
-                set status=%s, coach_feedback=%s, reviewed_by=%s, reviewed_at=%s
+                set status=%s, coach_feedback=%s, reviewed_by=%s, reviewed_at=%s, full_submission={archive}
                 where id=%s and learner_id=%s and {MARKING_QUEUE_EXCLUDE_DRAFTS_SQL}
                 returning {SUBMISSION_AUDIT_SQL}''',
-                [decision, feedback, reviewed_by, timezone.now(), str(submission_id), str(profile.enrolment_id)])
+                [decision, feedback, reviewed_by, timezone.now(), *archive_params,
+                 str(submission_id), str(profile.enrolment_id)])
             updated = cursor.fetchone()
         if not updated:
             return JsonResponse({'error': 'Submission not found.'}, status=404)

@@ -115,3 +115,6 @@ urllib3==2.8.0
 xlsxwriter==3.2.9
 yarl==1.25.1
 zope.interface==8.5
+
+# Studio knowledge indexing (pre-cache cl100k_base for offline workers).
+tiktoken>=0.12,<1

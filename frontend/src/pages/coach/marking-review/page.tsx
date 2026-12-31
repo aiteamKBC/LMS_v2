@@ -21,6 +21,7 @@ import { CoachFeedbackEditor } from '@/components/feature/CoachFeedbackEditor';
 import { FormattedFeedback } from '@/components/feature/FormattedFeedback';
 import { feedbackHtmlToPlainText } from '@/lib/feedbackHtml';
 import { MarkingInstructionsPanel } from './MarkingInstructionsPanel';
+import { ReviewedFeedbackPanel, type FeedbackHistoryEntry } from './ReviewedFeedbackPanel';
 import { MarkingPartSections } from './MarkingPartSections';
 import { CoachMonthlyActivities } from './CoachMonthlyActivities';
 import { useMonthlyActivities } from './useMonthlyActivities';
@@ -70,6 +71,10 @@ interface Submission {
   signedDeclaration: boolean;
   qualityScore: number;
   coachFeedback: string | null;
+  /** Set by the server once the work has been reviewed. */
+  canEditFeedback?: boolean;
+  feedbackRevision?: string;
+  feedbackHistory?: FeedbackHistoryEntry[];
   reviewedBy: string | null;
   reviewedAt: string | null;
   submittedAt: string | null;
@@ -160,6 +165,7 @@ export default function CoachMarkingReviewPage() {
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<WorkspaceTab>('submission');
   const [monthlyTab, setMonthlyTab] = useState<MonthlyTab>('assignment');
+  const [changingDecision, setChangingDecision] = useState(false);
 
   const loadSequence = useRef(0);
   const load = useCallback(async () => {
@@ -183,6 +189,7 @@ export default function CoachMarkingReviewPage() {
       setPromptUpload(null);
       setSelected(detailItem);
       setMonthlyTab('assignment');
+      setChangingDecision(false);
 
       try {
         const queueData = extraActivities ? await readExtraActivities(new URLSearchParams({ status: 'all', page: '1' })).then(data => ({
@@ -368,6 +375,19 @@ export default function CoachMarkingReviewPage() {
     }
   };
 
+  // Re-reads the record behind the open page, so the coach keeps their tab and place.
+  const applyFeedbackEdit = async (saved: string) => {
+    if (!selected) return;
+    const sequence = loadSequence.current;
+    let next: Submission | null = null;
+    try {
+      next = await fetchMarkingDetail<Submission>(personal ? 'personal' : 'official', selected.id);
+    } catch { /* The edit is saved; show it even if the refresh failed. */ }
+    if (sequence !== loadSequence.current) return;
+    setSelected(next ?? { ...selected, coachFeedback: saved });
+    setFeedback(next?.coachFeedback ?? saved);
+  };
+
   const uploadedEvidence = selected ? (
     <>
     <div className={styles.sectionHeading}><div><h4>Uploaded evidence</h4><p>Documents attached to this activity.</p></div><span>{evidence.length} files</span></div>
@@ -412,7 +432,12 @@ export default function CoachMarkingReviewPage() {
   ) : null;
 
   // A monthly report shows this in its Feedback tab; everything else shows it below the submission.
-  const feedbackPanel = selected && selected.ksbReview?.status !== 'pending' ? (
+  const feedbackPanel = selected && selected.ksbReview?.status !== 'pending' ? selected.canEditFeedback && !changingDecision ? (
+      <ReviewedFeedbackPanel key={selected.id} endpoint={`${apiEndpoint}/${selected.id}`}
+        feedback={selected.coachFeedback ?? ''} revision={selected.feedbackRevision} history={selected.feedbackHistory ?? []}
+        decisionLabel={statusLabel(selected.status)} reviewedBy={selected.reviewedBy}
+        onSaved={applyFeedbackEdit} onChangeDecision={() => { setError(''); setChangingDecision(true); }} />
+  ) : (
       <section className={styles.feedbackPanel}>
         <div className={styles.feedbackHeading}>
           <div><p>Coach feedback</p><h4>Review the AI draft and make the final decision</h4></div>
@@ -450,6 +475,7 @@ export default function CoachMarkingReviewPage() {
   
         {selected.monthlySections && <p className={styles.aiNotice}><i className="ri-information-line" aria-hidden="true" /> This feedback and decision cover the whole monthly report. The AI draft writes the assignment feedback (steps 2–4) first, then the reflection and monthly activities feedback (steps 5–8) building on it, each under its own heading.</p>}
         <div className={styles.decisionRow}>
+          {changingDecision && <button type="button" className={styles.cancelEdit} disabled={saving || generating} onClick={() => { setFeedback(selected.coachFeedback ?? ''); setAiNotice(''); setError(''); setChangingDecision(false); }}>Keep current decision</button>}
           <button type="button" className={styles.reject} disabled={saving || (selected.activityType === 'extra_activity' && !extraDocument)} onClick={() => void saveDecision(personal ? 'referred' : 'rejected')}><i className="ri-arrow-go-back-line" aria-hidden="true" /> {personal ? 'Return for improvement' : 'Refer back with feedback'}</button>
           <button type="button" className={styles.accept} disabled={saving || (selected.activityType === 'extra_activity' && !extraDocument)} onClick={() => void saveDecision('accepted')}><i className={saving ? 'ri-loader-4-line' : 'ri-shield-check-line'} aria-hidden="true" /> {selected.activityType === 'extra_activity' ? 'Accept extra activity and send feedback' : 'Accept assignment and send feedback'}</button>
         </div>
