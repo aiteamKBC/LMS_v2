@@ -1,0 +1,20 @@
+{
+  "provenance": "Recorded AI-03 acceptance actual-responses.md, turns 1, 5, 8; synthetic learner; no curriculum files included.",
+  "cases": [
+    {
+      "turn": 1,
+      "prompt": "Where can I open the assigned Risk and objectives - KBC book reading in my selected week? Offer its open button. Keep the answer under 40 words.",
+      "response": "Open it with the Open Reading Room button for \u201cRisk and objectives - KBC book reading.\u201d"
+    },
+    {
+      "turn": 5,
+      "prompt": "Summarise Point 1: Environmental factors assets and knowledge using the available reading excerpt. Cite it and acknowledge excerpt-only coverage. Under 90 words.",
+      "response": "Point 1 says project work is shaped by enterprise environmental factors, organisational assets, and knowledge. It distinguishes conditions outside the project team\u2019s direct influence from internal assets that support the work, and notes these can change the options available for decisions and ways of working [S1]. Excerpt-only coverage: this summary is based only on the retrieved reading excerpt, not the full reading."
+    },
+    {
+      "turn": 8,
+      "prompt": "What does the Point 1 audiobook transcript say? Check that exact audiobook. If its transcript is unavailable, say so; do not substitute another narration. Under 60 words.",
+      "response": "I can\u2019t verify the exact audiobook transcript from the selected-week metadata alone, and I don\u2019t have a retrieved transcript excerpt for that audiobook. So I can\u2019t say what it says. If you want, I can check the assigned activity details for its availability status."
+    }
+  ]
+}

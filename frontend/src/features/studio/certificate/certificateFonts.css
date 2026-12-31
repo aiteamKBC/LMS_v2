@@ -1,0 +1,16 @@
+/* Preserve the closest native reference faces; ship licensed metric-compatible
+   fallbacks so phones without Georgia/Arial do not use an arbitrary font. */
+@font-face {
+  font-family: 'Studio Certificate Georgia';
+  src: local('Georgia'), url('/assets/certificates/Gelasio.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+}
+@font-face {
+  font-family: 'Studio Certificate Arial';
+  src: local('Arial'), url('/assets/certificates/Arimo.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+}

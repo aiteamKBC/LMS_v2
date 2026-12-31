@@ -1,6 +1,12 @@
 import { createContext, useCallback, useEffect, useRef, useState } from 'react';
 
 export type NarrationBlock = { text: string; pauseMs: number };
+export interface NarrationOptions { voice?: SpeechSynthesisVoice; rate?: number }
+export interface NarrationNavigation {
+  partIndex: number;
+  partCount: number;
+  seek: (partIndex: number) => void;
+}
 export type PdfPageReader = () => Promise<NarrationBlock[]>;
 
 // Only previews inside a Reading activity join its main read-aloud button.
@@ -101,8 +107,19 @@ function speechChunks(blocks: NarrationBlock[]): NarrationBlock[] {
 
 let stopActiveNarration: (() => void) | null = null;
 
+/** Stop device narration before starting a mutually exclusive reading companion. */
+export function stopReadingNarration() { stopActiveNarration?.(); }
+
 export function useReadingNarration(sourceKey: string) {
   const [speaking, setSpeaking] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [partIndex, setPartIndex] = useState(0);
+  const [partCount, setPartCount] = useState(0);
+  const seekPlayback = useRef<((index: number) => void) | null>(null);
+  const pausedRef = useRef(false);
+  const pending = useRef<(() => void) | null>(null);
+  const nextAt = useRef(0);
+  const remaining = useRef(0);
   const [speechError, setSpeechError] = useState<string | null>(null);
   const generation = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -112,6 +129,11 @@ export function useReadingNarration(sourceKey: string) {
     generation.current += 1;
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
+    pending.current = null;
+    remaining.current = 0;
+    seekPlayback.current = null;
+    setPartIndex(0);
+    setPartCount(0);
     if (utterance.current) {
       utterance.current.onend = null;
       utterance.current.onerror = null;
@@ -120,14 +142,49 @@ export function useReadingNarration(sourceKey: string) {
     if (stopActiveNarration === ownStop.current) {
       stopActiveNarration = null;
       window.speechSynthesis?.cancel();
+      if (pausedRef.current) window.speechSynthesis?.resume?.();
     }
+    pausedRef.current = false;
+    setPaused(false);
     setSpeaking(false);
   }, []);
   ownStop.current = stop;
 
+  const seek = useCallback((index: number) => {
+    if (Number.isFinite(index)) seekPlayback.current?.(index);
+  }, []);
+
   useEffect(() => { setSpeechError(null); return stop; }, [sourceKey, stop]);
 
-  const read = useCallback(async (getBlocks: () => NarrationBlock[] | Promise<NarrationBlock[]>) => {
+  const schedulePending = useCallback((delay: number) => {
+    remaining.current = delay;
+    if (pausedRef.current) return;
+    nextAt.current = Date.now() + delay;
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      const next = pending.current; pending.current = null;
+      next?.();
+    }, delay);
+  }, []);
+
+  const pause = useCallback(() => {
+    if (stopActiveNarration !== ownStop.current || pausedRef.current) return;
+    pausedRef.current = true; setPaused(true);
+    if (timer.current !== null) {
+      clearTimeout(timer.current); timer.current = null;
+      remaining.current = Math.max(0, nextAt.current - Date.now());
+    }
+    window.speechSynthesis?.pause?.();
+  }, []);
+
+  const resume = useCallback(() => {
+    if (stopActiveNarration !== ownStop.current || !pausedRef.current) return;
+    pausedRef.current = false; setPaused(false);
+    window.speechSynthesis?.resume?.();
+    if (!utterance.current && pending.current) schedulePending(remaining.current);
+  }, [schedulePending]);
+
+  const read = useCallback(async (getBlocks: () => NarrationBlock[] | Promise<NarrationBlock[]>, options?: NarrationOptions) => {
     stopActiveNarration?.();
     stop();
     setSpeechError(null);
@@ -146,25 +203,55 @@ export function useReadingNarration(sourceKey: string) {
         setSpeechError('No readable text was found in this content.');
         return;
       }
+      setPartCount(chunks.length);
+      // A cancelled utterance may still deliver a browser event after a seek.
+      let playback = 0;
       const speak = (index: number) => {
         if (request !== generation.current) return;
         if (index >= chunks.length) { stop(); return; }
+        if (pausedRef.current) {
+          pending.current = () => { try { speak(index); } catch { stop(); setSpeechError('Could not read this content aloud. Please try again.'); } };
+          remaining.current = 0; return;
+        }
+        const attempt = ++playback;
+        setPartIndex(index);
         const current = new SpeechSynthesisUtterance(chunks[index].text);
         utterance.current = current;
-        current.rate = 0.95;
+        current.rate = options?.rate !== undefined && Number.isFinite(options.rate) ? Math.min(2, Math.max(0.5, options.rate)) : 0.95;
+        if (options?.voice) { current.voice = options.voice; current.lang = options.voice.lang; }
         current.onend = () => {
-          if (request !== generation.current) return;
+          if (request !== generation.current || attempt !== playback) return;
+          utterance.current = null;
           if (index + 1 === chunks.length) { stop(); return; }
-          timer.current = setTimeout(() => {
+          pending.current = () => {
             try { speak(index + 1); } catch { stop(); setSpeechError('Could not read this content aloud. Please try again.'); }
-          }, chunks[index].pauseMs);
+          };
+          schedulePending(chunks[index].pauseMs);
         };
         current.onerror = () => {
-          if (request !== generation.current) return;
+          if (request !== generation.current || attempt !== playback) return;
           stop();
           setSpeechError('Could not read this content aloud. Please try again.');
         };
         window.speechSynthesis.speak(current);
+      };
+      seekPlayback.current = (target: number) => {
+        if (request !== generation.current || stopActiveNarration !== stop) return;
+        const index = Math.min(chunks.length - 1, Math.max(0, Math.round(target)));
+        playback += 1;
+        if (timer.current !== null) clearTimeout(timer.current);
+        timer.current = null;
+        pending.current = null;
+        remaining.current = 0;
+        if (utterance.current) {
+          utterance.current.onend = null;
+          utterance.current.onerror = null;
+          utterance.current = null;
+        }
+        window.speechSynthesis.cancel();
+        setPartIndex(index);
+        try { speak(index); }
+        catch { stop(); setSpeechError('Could not read this content aloud. Please try again.'); }
       };
       speak(0);
     } catch (error) {
@@ -172,7 +259,8 @@ export function useReadingNarration(sourceKey: string) {
       stop();
       setSpeechError(error instanceof ReadingNarrationError ? error.message : 'Could not read this content aloud. Please try again.');
     }
-  }, [stop]);
+  }, [stop, schedulePending]);
 
-  return { speaking, speechError, read, stop };
+  return { speaking, paused, speechError, read, stop, pause, resume,
+    navigation: { partIndex, partCount, seek } satisfies NarrationNavigation };
 }

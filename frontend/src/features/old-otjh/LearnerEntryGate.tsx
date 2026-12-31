@@ -20,7 +20,10 @@ function StudentEntry({ children }: { children: ReactNode }) {
   const exempt = available(pathname);
   const client = useQueryClient();
   const wasBlocked = useRef(false);
-  const query = useQuery({ queryKey: ['learner-entry', auth.account?.id, pathname],
+  // Studio child navigation shares the authenticated shell; saved-record
+  // invalidation still rechecks the same server gate before interaction.
+  const entryScope = pathname === '/studio' || pathname.startsWith('/studio/') ? '/studio' : pathname;
+  const query = useQuery({ queryKey: ['learner-entry', auth.account?.id, entryScope],
     // Keep the verification in flight through React StrictMode's immediate
     // unmount/remount. The account and pathname remain in the query key, so a
     // response cannot cross identities or routes; saved records still trigger

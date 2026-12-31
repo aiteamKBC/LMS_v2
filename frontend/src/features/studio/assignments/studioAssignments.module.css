@@ -1,0 +1,65 @@
+/* Assignment accents, including body-portalled dialogs. The root scope
+   disappears on navigation, leaving Tab View's theme intact. */
+:global(:root:root:has([data-studio-assignment])),
+.assignments {
+  --primary-50: from var(--studio-amber-surface) l c h;
+  --primary-100: from var(--studio-surface-muted) l c h;
+  --primary-200: from var(--studio-border) l c h;
+  --primary-300: from var(--studio-wave-muted) l c h;
+  --primary-400: from var(--studio-amber-ink) l c h;
+  --primary-500: from var(--studio-amber-ink) l c h;
+  --primary-600: var(--primary-500);
+  --primary-700: var(--primary-500);
+  --primary-800: from var(--studio-amber-ink) l c h;
+  --primary-900: from var(--studio-heading) l c h;
+  --primary-950: var(--primary-900);
+
+  --background-50: from var(--studio-surface) l c h;
+  --background-100: from var(--studio-canvas) l c h;
+  --background-200: from var(--studio-surface-muted) l c h;
+  --foreground-100: var(--primary-200);
+  --foreground-200: var(--primary-200);
+  --foreground-300: from var(--studio-text-muted) l c h;
+  --foreground-400: var(--foreground-300);
+  --foreground-500: var(--foreground-300);
+  --foreground-600: from var(--studio-text) l c h;
+  --foreground-700: var(--foreground-600);
+  --foreground-800: var(--foreground-600);
+  --foreground-900: var(--primary-900);
+  --foreground-950: var(--primary-900);
+
+  --kbc-primary: var(--studio-amber-ink);
+  --kbc-primary-deep: var(--studio-heading);
+  --kbc-primary-secondary: var(--studio-amber-ink);
+  --kbc-primary-accent: var(--kbc-primary-secondary);
+  --kbc-purple-soft: var(--studio-amber-surface);
+  --kbc-purple-wash: var(--studio-surface);
+  --kbc-surface: var(--studio-surface);
+  --kbc-border: var(--studio-border);
+  --kbc-text: var(--studio-text);
+  --kbc-muted: var(--studio-text-muted);
+  --kbc-learner-primary: var(--kbc-primary);
+  --kbc-learner-primary-hover: var(--kbc-primary-secondary);
+  --action-primary: var(--kbc-primary);
+  --action-primary-hover: var(--kbc-primary-secondary);
+  --action-primary-active: var(--kbc-primary-deep);
+  --action-primary-foreground: var(--studio-on-accent);
+  --action-primary-focus: var(--studio-focus);
+}
+
+.assignments {
+  --studio-accent-surface: var(--studio-amber-surface);
+  --studio-accent-strong: var(--studio-amber-ink);
+  --studio-accent-ink: var(--studio-amber-ink);
+  min-width: 0;
+  color: var(--studio-text);
+}
+
+.assignments :is(button, a, input, select, textarea):focus-visible {
+  outline-color: var(--studio-focus);
+}
+
+/* The application primary-action rule supplies a fixed purple shadow. */
+:global(:root:root:has([data-studio-assignment])) :global(:is(button, a):is(.primary-action, .bg-primary-500, .bg-primary-600, .bg-primary-700)) {
+  box-shadow: var(--studio-shadow) !important;
+}

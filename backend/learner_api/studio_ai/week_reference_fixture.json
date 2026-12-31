@@ -1,0 +1,920 @@
+[
+  {
+    "id": "MOD-20260912133526796221:1",
+    "weekId": "WEEK-20260913191318134S08ITS",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Week 00 | Welcome and assessment resources",
+    "weekNumber": 1,
+    "slotNumber": 1,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260912133526796221:2",
+    "weekId": "WEEK-2026091318344057171OZNM",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Week 01 | Understanding project risk",
+    "weekNumber": 2,
+    "slotNumber": 2,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260912133526796221:3",
+    "weekId": "WEEK-202609131836365359PL7VL",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Week 02 | Applying PRAM across the life cycle",
+    "weekNumber": 3,
+    "slotNumber": 3,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260912133526796221:4",
+    "weekId": "WEEK-20260913183737425KRYX94",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Week 03 | Governance and the risk function",
+    "weekNumber": 4,
+    "slotNumber": 4,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260912133526796221:5",
+    "weekId": "WEEK-20260913183826170O52TA7",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Week 04 | Behaviour, bias and facilitation",
+    "weekNumber": 5,
+    "slotNumber": 5,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260912133526796221:6",
+    "weekId": "WEEK-2026091318410696623FVQA",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Week 05 | Risk identification and the register",
+    "weekNumber": 6,
+    "slotNumber": 6,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260912133526796221:7",
+    "weekId": "WEEK-20260913184124871ESIDQ1",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Week 06 | Qualitative assessment and prioritisation",
+    "weekNumber": 7,
+    "slotNumber": 7,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260912133526796221:8",
+    "weekId": "WEEK-20260913184132801KF7AWJ",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Week 07 | Quantitative risk analysis",
+    "weekNumber": 8,
+    "slotNumber": 8,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260912133526796221:9",
+    "weekId": "WEEK-20260913184138830JIRWKO",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Week 08 | Integrated cost and schedule risk",
+    "weekNumber": 9,
+    "slotNumber": 9,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260912133526796221:10",
+    "weekId": "WEEK-20260913184350285NGXSIX",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Week 09 | Evidence and risk-based decisions",
+    "weekNumber": 10,
+    "slotNumber": 10,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260912133526796221:11",
+    "weekId": "WEEK-202609131843571235TG994",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Week 10 | Selecting and implementing risk responses",
+    "weekNumber": 11,
+    "slotNumber": 11,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260912133526796221:12",
+    "weekId": "WEEK-20260913184851627XKVAC9",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Reading Week",
+    "weekNumber": 12,
+    "slotNumber": 12,
+    "kind": "reading-week"
+  },
+  {
+    "id": "MOD-20260912133526796221:13",
+    "weekId": "WEEK-202609131937444828TJWVN",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Reading Week",
+    "weekNumber": 13,
+    "slotNumber": 13,
+    "kind": "reading-week"
+  },
+  {
+    "id": "MOD-20260912133526796221:14",
+    "weekId": "WEEK-20260913184424171KN3S2C",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Week 11 | Monitoring risk and reliable controls",
+    "weekNumber": 14,
+    "slotNumber": 14,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260912133526796221:15",
+    "weekId": "WEEK-20260913184429583B2YDDF",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Week 12 | Commercial risk and industry context",
+    "weekNumber": 15,
+    "slotNumber": 15,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260912133526796221:16",
+    "weekId": "WEEK-20260913193912544S0Y8SP",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Week 13 | Complexity and iterative delivery",
+    "weekNumber": 16,
+    "slotNumber": 16,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260912133526796221:17",
+    "weekId": "WEEK-20260913193914646Z82KOX",
+    "moduleId": "MOD-20260912133526796221",
+    "title": "Week 14 | Embedding practice and exam readiness",
+    "weekNumber": 17,
+    "slotNumber": 17,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:1",
+    "weekId": "WEEK-2026092712341207458808E38CCA7930",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Week 00 | Welcome and assessment resources",
+    "weekNumber": 1,
+    "slotNumber": 1,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:2",
+    "weekId": "WEEK-2026091613254453379YG9U",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Week 01 | Understanding project risk",
+    "weekNumber": 2,
+    "slotNumber": 2,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:3",
+    "weekId": "WEEK-20260916132544534ZLCW5T",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Week 02 | Applying PRAM across the life cycle",
+    "weekNumber": 3,
+    "slotNumber": 3,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:4",
+    "weekId": "WEEK-20260916132544533PRQ1FV",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "London Master Class",
+    "weekNumber": 4,
+    "slotNumber": 4,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:5",
+    "weekId": "WEEK-202609161325445340XI7AQ",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Week 03 | Governance and the risk function",
+    "weekNumber": 5,
+    "slotNumber": 5,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:6",
+    "weekId": "WEEK-20260916132544534C67Z53",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Week 04 | Behaviour, bias and facilitation",
+    "weekNumber": 6,
+    "slotNumber": 6,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:7",
+    "weekId": "WEEK-20260916132544534V42C4B",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Week 05 | Risk identification and the register",
+    "weekNumber": 7,
+    "slotNumber": 7,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:8",
+    "weekId": "WEEK-2026091613254453494OQ6M",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Week 06 | Qualitative assessment and prioritisation",
+    "weekNumber": 8,
+    "slotNumber": 8,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:9",
+    "weekId": "WEEK-202609161325445343XYXP0",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Week 07 | Quantitative risk analysis",
+    "weekNumber": 9,
+    "slotNumber": 9,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:10",
+    "weekId": "WEEK-20260916132544534OM9HPP",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Week 08 | Integrated cost and schedule risk",
+    "weekNumber": 10,
+    "slotNumber": 10,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:11",
+    "weekId": "WEEK-202609161325445340QU9EY",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Week 09 | Evidence and risk-based decisions",
+    "weekNumber": 11,
+    "slotNumber": 11,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:12",
+    "weekId": "WEEK-2026091613254453415U7M6",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Week 10 | Selecting and implementing risk responses",
+    "weekNumber": 12,
+    "slotNumber": 12,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:13",
+    "weekId": "WEEK-20260916132544534611EDW",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Week 11 | Monitoring risk and reliable controls",
+    "weekNumber": 13,
+    "slotNumber": 13,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:14",
+    "weekId": "WEEK-20260916132544534YV4SZ5",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Week 12 | Commercial risk and industry context",
+    "weekNumber": 14,
+    "slotNumber": 14,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:15",
+    "weekId": "WEEK-202609161325445349J7F26",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Week 13 | Complexity and iterative delivery",
+    "weekNumber": 15,
+    "slotNumber": 15,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:16",
+    "weekId": "WEEK-20260916132544534DYHFMQ",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Week 14 | Embedding practice and exam readiness",
+    "weekNumber": 16,
+    "slotNumber": 16,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20260916132543446957B40D238B7516:17",
+    "weekId": "WEEK-20260916132544534X3Y6HG",
+    "moduleId": "MOD-20260916132543446957B40D238B7516",
+    "title": "Reading Week",
+    "weekNumber": 17,
+    "slotNumber": 17,
+    "kind": "reading-week"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:1",
+    "weekId": "WEEK-202610011102163339O7JFY",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Week 00 | Welcome and assessment resources",
+    "weekNumber": 1,
+    "slotNumber": 1,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:2",
+    "weekId": "WEEK-202610011102163390RHNH2",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Week 01 | Understanding project risk",
+    "weekNumber": 2,
+    "slotNumber": 2,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:3",
+    "weekId": "WEEK-20261001110216341TKGY2T",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Week 02 | Applying PRAM across the life cycle",
+    "weekNumber": 3,
+    "slotNumber": 3,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:4",
+    "weekId": "WEEK-2026100111021634336SELC",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Week 03 | Governance and the risk function",
+    "weekNumber": 4,
+    "slotNumber": 4,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:5",
+    "weekId": "WEEK-20261001110216346H9HSC6",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Week 04 | Behaviour, bias and facilitation",
+    "weekNumber": 5,
+    "slotNumber": 5,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:6",
+    "weekId": "WEEK-20261001110216348BSJZGD",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Week 05 | Risk identification and the register",
+    "weekNumber": 6,
+    "slotNumber": 6,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:7",
+    "weekId": "WEEK-20261001110216350NDOP75",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Week 06 | Qualitative assessment and prioritisation",
+    "weekNumber": 7,
+    "slotNumber": 7,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:8",
+    "weekId": "WEEK-202610011102163547ZR5M4",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Week 07 | Quantitative risk analysis",
+    "weekNumber": 8,
+    "slotNumber": 8,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:9",
+    "weekId": "WEEK-20261001110216356HYPHGR",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Week 08 | Integrated cost and schedule risk",
+    "weekNumber": 9,
+    "slotNumber": 9,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:10",
+    "weekId": "WEEK-20261001110216360XOY9CQ",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Week 09 | Evidence and risk-based decisions",
+    "weekNumber": 10,
+    "slotNumber": 10,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:11",
+    "weekId": "WEEK-20261001110216362DSUM5Y",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Week 10 | Selecting and implementing risk responses",
+    "weekNumber": 11,
+    "slotNumber": 11,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:12",
+    "weekId": "WEEK-20261001110216363DGU421",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Reading Week",
+    "weekNumber": 12,
+    "slotNumber": 12,
+    "kind": "reading-week"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:13",
+    "weekId": "WEEK-20261001110216363ZDSYRC",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Reading Week",
+    "weekNumber": 13,
+    "slotNumber": 13,
+    "kind": "reading-week"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:14",
+    "weekId": "WEEK-202610011102163637LRSDI",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Week 11 | Monitoring risk and reliable controls",
+    "weekNumber": 14,
+    "slotNumber": 14,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:15",
+    "weekId": "WEEK-20261001110216365VTK050",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Week 12 | Commercial risk and industry context",
+    "weekNumber": 15,
+    "slotNumber": 15,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:16",
+    "weekId": "WEEK-20261001110216367ZYZ2O8",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Week 13 | Complexity and iterative delivery",
+    "weekNumber": 16,
+    "slotNumber": 16,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-20261001110237531696ACBE5C3BB08E:17",
+    "weekId": "WEEK-20261001110216369U44R1Q",
+    "moduleId": "MOD-20261001110237531696ACBE5C3BB08E",
+    "title": "Week 14 | Embedding practice and exam readiness",
+    "weekNumber": 17,
+    "slotNumber": 17,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:1",
+    "weekId": "WEEK-20261004235918616BWJ64A",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Welcome, module guide and assessment resources",
+    "weekNumber": 1,
+    "slotNumber": 1,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:2",
+    "weekId": "WEEK-20261004235918616U3HGY0",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Week 01 — Projects Controls and Value",
+    "weekNumber": 2,
+    "slotNumber": 2,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:3",
+    "weekId": "WEEK-20261004235918619ZOYH5W",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Week 02 — Project Environment and PMO",
+    "weekNumber": 3,
+    "slotNumber": 3,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:4",
+    "weekId": "WEEK-20261004235918622TJJRYB",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Week 03 — Life Cycles Approaches and Tailoring",
+    "weekNumber": 4,
+    "slotNumber": 4,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:5",
+    "weekId": "WEEK-20261004235918625UHS18X",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Week 04 — Holistic Thinking Value and Quality",
+    "weekNumber": 5,
+    "slotNumber": 5,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:6",
+    "weekId": "WEEK-20261004235918627EAY3VN",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Week 05 — Leadership Sustainability and AI",
+    "weekNumber": 6,
+    "slotNumber": 6,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:7",
+    "weekId": "WEEK-20261004235918630N5ALXP",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Week 06 — Initiating Projects and Integrating Plans",
+    "weekNumber": 7,
+    "slotNumber": 7,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:8",
+    "weekId": "WEEK-20261004235918633IJYB8H",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Week 07 — Sourcing Procurement and Commercial Decisions",
+    "weekNumber": 8,
+    "slotNumber": 8,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:9",
+    "weekId": "WEEK-202610042359186367XDMFC",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Week 08 — Execution and Quality Assurance",
+    "weekNumber": 9,
+    "slotNumber": 9,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:10",
+    "weekId": "WEEK-20261004235918639QJAIBO",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Week 09 — Performance Monitoring and Change",
+    "weekNumber": 10,
+    "slotNumber": 10,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:11",
+    "weekId": "WEEK-20261004235918642YQOLD6",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Week 10 — Knowledge Handover and Closure",
+    "weekNumber": 11,
+    "slotNumber": 11,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:12",
+    "weekId": "WEEK-20261004235918645XH4VBY",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Week 11 — Understanding and Identifying Stakeholders",
+    "weekNumber": 12,
+    "slotNumber": 12,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:13",
+    "weekId": "WEEK-20261004235918648JAIYGY",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Reading Week",
+    "weekNumber": 13,
+    "slotNumber": 13,
+    "kind": "reading-week"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:14",
+    "weekId": "WEEK-2026100423591864822FXK4",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Reading Week",
+    "weekNumber": 14,
+    "slotNumber": 14,
+    "kind": "reading-week"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:15",
+    "weekId": "WEEK-20261004235918648JGUR4X",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Week 12 — Engagement and Communications Planning",
+    "weekNumber": 15,
+    "slotNumber": 15,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:16",
+    "weekId": "WEEK-202610042359186510ZPSEE",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Week 13 — Engagement and Communications Delivery",
+    "weekNumber": 16,
+    "slotNumber": 16,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202610042359447369635E44A6808359:17",
+    "weekId": "WEEK-20261004235918654Q53EUB",
+    "moduleId": "MOD-202610042359447369635E44A6808359",
+    "title": "Week 14 — Engagement and Communication Effectiveness",
+    "weekNumber": 17,
+    "slotNumber": 17,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:1",
+    "weekId": "WEEK-20261203220652683JQ2JPX",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Welcome, module guide and assessment resources",
+    "weekNumber": 1,
+    "slotNumber": 1,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:2",
+    "weekId": "WEEK-202612032206526858RALRW",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Week 01 — Projects Controls and Value",
+    "weekNumber": 2,
+    "slotNumber": 2,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:3",
+    "weekId": "WEEK-20261203220652688Y8DBTS",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Week 02 — Project Environment and PMO",
+    "weekNumber": 3,
+    "slotNumber": 3,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:4",
+    "weekId": "WEEK-20261203220652691UA8MUP",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Week 03 — Life Cycles Approaches and Tailoring",
+    "weekNumber": 4,
+    "slotNumber": 4,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:5",
+    "weekId": "WEEK-20261203220652694URVTVY",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Week 04 — Holistic Thinking Value and Quality",
+    "weekNumber": 5,
+    "slotNumber": 5,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:6",
+    "weekId": "WEEK-20261203220652698C6DCPR",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Week 05 — Leadership Sustainability and AI",
+    "weekNumber": 6,
+    "slotNumber": 6,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:7",
+    "weekId": "WEEK-20261203220652701CBE0NA",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Week 06 — Initiating Projects and Integrating Plans",
+    "weekNumber": 7,
+    "slotNumber": 7,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:8",
+    "weekId": "WEEK-20261203220652705OSMXDT",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Week 07 — Sourcing Procurement and Commercial Decisions",
+    "weekNumber": 8,
+    "slotNumber": 8,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:9",
+    "weekId": "WEEK-20261203220652723UYRG8P",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Reading Week",
+    "weekNumber": 9,
+    "slotNumber": 9,
+    "kind": "reading-week"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:10",
+    "weekId": "WEEK-20261203220652724ADG3TT",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Reading Week",
+    "weekNumber": 10,
+    "slotNumber": 10,
+    "kind": "reading-week"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:11",
+    "weekId": "WEEK-20261203220652708RCAV9K",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Week 08 — Execution and Quality Assurance",
+    "weekNumber": 11,
+    "slotNumber": 11,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:12",
+    "weekId": "WEEK-20261203220652712NGDHC3",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Week 09 — Performance Monitoring and Change",
+    "weekNumber": 12,
+    "slotNumber": 12,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:13",
+    "weekId": "WEEK-20261203220652716JKUXWQ",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Week 10 — Knowledge Handover and Closure",
+    "weekNumber": 13,
+    "slotNumber": 13,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:14",
+    "weekId": "WEEK-20261203220652719Q6SWND",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Week 11 — Understanding and Identifying Stakeholders",
+    "weekNumber": 14,
+    "slotNumber": 14,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:15",
+    "weekId": "WEEK-202612032206527248J7WIR",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Week 12 — Engagement and Communications Planning",
+    "weekNumber": 15,
+    "slotNumber": 15,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:16",
+    "weekId": "WEEK-202612032206527298F75XW",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Week 13 — Engagement and Communications Delivery",
+    "weekNumber": 16,
+    "slotNumber": 16,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-202612032207125533093DC31D46D67A:17",
+    "weekId": "WEEK-20261203220652733F83GO9",
+    "moduleId": "MOD-202612032207125533093DC31D46D67A",
+    "title": "Week 14 — Engagement and Communication Effectiveness",
+    "weekNumber": 17,
+    "slotNumber": 17,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:1",
+    "weekId": "WEEK-KBC-PMP-M01-W00",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Welcome, module guide and assessment resources",
+    "weekNumber": 1,
+    "slotNumber": 1,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:2",
+    "weekId": "WEEK-KBC-PMP-M01-W01",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Week 01 — Projects Controls and Value",
+    "weekNumber": 2,
+    "slotNumber": 2,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:3",
+    "weekId": "WEEK-KBC-PMP-M01-W02",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Week 02 — Project Environment and PMO",
+    "weekNumber": 3,
+    "slotNumber": 3,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:4",
+    "weekId": "WEEK-KBC-PMP-M01-W03",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Week 03 — Life Cycles Approaches and Tailoring",
+    "weekNumber": 4,
+    "slotNumber": 4,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:5",
+    "weekId": "WEEK-KBC-PMP-M01-W04",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Week 04 — Holistic Thinking Value and Quality",
+    "weekNumber": 5,
+    "slotNumber": 5,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:6",
+    "weekId": "WEEK-KBC-PMP-M01-W05",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Week 05 — Leadership Sustainability and AI",
+    "weekNumber": 6,
+    "slotNumber": 6,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:7",
+    "weekId": "WEEK-KBC-PMP-M01-W06",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Week 06 — Initiating Projects and Integrating Plans",
+    "weekNumber": 7,
+    "slotNumber": 7,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:8",
+    "weekId": "WEEK-KBC-PMP-M01-W07",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Week 07 — Sourcing Procurement and Commercial Decisions",
+    "weekNumber": 8,
+    "slotNumber": 8,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:9",
+    "weekId": "WEEK-KBC-PMP-M01-W08",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Week 08 — Execution and Quality Assurance",
+    "weekNumber": 9,
+    "slotNumber": 9,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:10",
+    "weekId": "WEEK-KBC-PMP-M01-W09",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Week 09 — Performance Monitoring and Change",
+    "weekNumber": 10,
+    "slotNumber": 10,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:11",
+    "weekId": "WEEK-KBC-PMP-M01-W10",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Week 10 — Knowledge Handover and Closure",
+    "weekNumber": 11,
+    "slotNumber": 11,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:12",
+    "weekId": "WEEK-KBC-PMP-M01-W11",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Week 11 — Understanding and Identifying Stakeholders",
+    "weekNumber": 12,
+    "slotNumber": 12,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:13",
+    "weekId": "WEEK-202610041433323341NQB6F",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Reading Week",
+    "weekNumber": 13,
+    "slotNumber": 13,
+    "kind": "reading-week"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:14",
+    "weekId": "WEEK-20261004143356125GKOHIU",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Reading Week",
+    "weekNumber": 14,
+    "slotNumber": 14,
+    "kind": "reading-week"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:15",
+    "weekId": "WEEK-KBC-PMP-M01-W12",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Week 12 — Engagement and Communications Planning",
+    "weekNumber": 15,
+    "slotNumber": 15,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:16",
+    "weekId": "WEEK-KBC-PMP-M01-W13",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Week 13 — Engagement and Communications Delivery",
+    "weekNumber": 16,
+    "slotNumber": 16,
+    "kind": "live-session"
+  },
+  {
+    "id": "MOD-KBC-PMP-M01-SMR:17",
+    "weekId": "WEEK-KBC-PMP-M01-W14",
+    "moduleId": "MOD-KBC-PMP-M01-SMR",
+    "title": "Week 14 — Engagement and Communication Effectiveness",
+    "weekNumber": 17,
+    "slotNumber": 17,
+    "kind": "live-session"
+  }
+]

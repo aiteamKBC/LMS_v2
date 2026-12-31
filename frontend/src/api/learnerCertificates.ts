@@ -1,5 +1,5 @@
 import { learningFetch } from '@/lib/personalLearning';
-import { readLearnerJson } from './learnerRead';
+import { readLearnerJson, peekLearnerJson } from './learnerRead';
 import type { CertificateTemplate } from './platformAdmin';
 
 export type CertificateTemplateSummary = Pick<CertificateTemplate,
@@ -75,10 +75,18 @@ async function readJson<T>(response: Response): Promise<T> {
   return data as T;
 }
 
-export async function fetchLearnerCertificateTemplate(kind: string, id: number | string) {
+export async function fetchLearnerCertificateTemplate(kind: string, id: number | string, signal?: AbortSignal, revalidate = false) {
   return readLearnerJson<{ configured: boolean; template: CertificateTemplateSummary | null; csrfToken?: string }>(
-    `/learner_api/certificates/${kind}/${id}/template/?summary=1`, { ttlMs: 30_000 },
+    `/learner_api/certificates/${kind}/${id}/template/?summary=1`, { ttlMs: 30_000, signal, revalidate },
   );
+}
+
+export async function issueLearnerProgrammeCertificate(kind: string, id: string, csrfToken: string) {
+  if (!csrfToken) throw new Error('Request verification is unavailable. Please reload the page.');
+  return readJson<LearnerCertificateStatus & { issued: boolean }>(await learningFetch(`${statusUrl(kind, id)}issue/`, {
+    method: 'POST', credentials: 'include',
+    headers: { 'X-CSRFToken': csrfToken, 'X-Requested-With': 'XMLHttpRequest' },
+  }));
 }
 
 export async function issueLearnerModuleCertificate(kind: string, id: number | string, subjectRef: string, csrfToken: string) {
@@ -89,4 +97,16 @@ export async function issueLearnerModuleCertificate(kind: string, id: number | s
     headers: { 'X-CSRFToken': csrfToken, 'X-Requested-With': 'XMLHttpRequest' },
   });
   return readJson<LearnerCertificateStatus & { issued: boolean }>(response);
+}
+
+const statusUrl = (kind: string, id: string, moduleRef?: string) =>
+  `/learner_api/certificates/${kind}/${encodeURIComponent(id)}/${moduleRef ? `modules/${encodeURIComponent(moduleRef)}/` : ''}`;
+
+/** Existing ownership-checked GET; never calls the idempotent issuance endpoint. */
+export function fetchLearnerCertificateStatus(kind: string, id: string, moduleRef?: string, signal?: AbortSignal, revalidate = false) {
+  return readLearnerJson<LearnerCertificateStatus>(statusUrl(kind, id, moduleRef), { signal, revalidate, ttlMs: 30_000 });
+}
+
+export function peekLearnerCertificateStatus(kind: string, id: string, moduleRef?: string) {
+  return peekLearnerJson<LearnerCertificateStatus>(statusUrl(kind, id, moduleRef));
 }

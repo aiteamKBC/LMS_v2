@@ -31,6 +31,11 @@ COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r requirements.txt
 
+# Studio's exact tokenizer must also work in workers without network access.
+# Use an image-owned cache shared by root at build time and appuser at runtime.
+ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
+RUN python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
+
 # RapidOCR downloads its models into site-packages on first use, which the
 # unprivileged app user below cannot write to. Fetch the models used for
 # scanned assignment answers now (same settings as
@@ -66,6 +71,7 @@ USER appuser
 # This must succeed with the real runtime permissions and no model downloads.
 # RapidOCR loads lazily: constructing the engine during build is insufficient.
 RUN python /tmp/verify_local_ocr.py --offline
+RUN --network=none python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
 
 # Each API runs as its own ECS service on its own port, as on the VPS
 # (8001 curriculum_api ... 8009 login_api; see infrastructure/variables.tf).

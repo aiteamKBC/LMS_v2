@@ -246,6 +246,10 @@ def _component_activity_progress(detail, components, *, required_only=False):
 
 def _subject_ref(value):
     ref = _clean_text(value)
+    if ref.startswith('week:'):
+        from .weekly_certificate import parse_week_ref
+        parse_week_ref(ref)
+        return ref
     if not ref or len(ref) > 180 or not re.fullmatch(r"(current|legacy|unlinked|free):[-\w .:]+", ref):
         raise ValueError("Unknown module.")
     return ref
@@ -394,7 +398,11 @@ def _current_certificate(cursor, certificate, kind, pk):
         learner = _learner_identity({}, source, kind, pk)
         try:
             with learner_journal_reads():
-                if certificate.get('moduleRef'):
+                if str(certificate.get('moduleRef') or '').startswith('week:'):
+                    # A weekly award records the requirements at issuance.
+                    # Later plan edits must not rewrite that historical award.
+                    progress = None
+                elif certificate.get('moduleRef'):
                     progress = course_progress(source, certificate['moduleRef'])
                 else:
                     detail = build_learner_detail(source, pk, read_only=True)
@@ -433,16 +441,22 @@ def _eligibility(kind, pk, template):
 
 def _module_eligibility(kind, pk, module_ref, template):
     source = _load_source(kind, pk)
-    progress = course_progress(source, module_ref)
+    weekly = module_ref.startswith('week:')
+    if weekly:
+        from .weekly_certificate import week_progress
+        progress = week_progress(source, pk, module_ref)
+    else:
+        progress = course_progress(source, module_ref)
+    minimum = 100 if weekly else template['minimumProgress']
     missing = []
     if (not progress["trackableTotal"] or progress.get("demoProgress")
-            or progress["trackableDone"] * 100 < template["minimumProgress"] * progress["trackableTotal"]):
-        missing.append("progress")
+            or progress["trackableDone"] * 100 < minimum * progress["trackableTotal"]):
+        missing.append("Complete all required activities in this week's Points." if weekly else "progress")
     return {
         **progress,
         "eligible": not missing,
         "missing": missing,
-        "minimumProgress": template["minimumProgress"],
+        "minimumProgress": minimum,
         "learner": {
             **_learner_identity({}, source, kind, pk),
         },
@@ -646,7 +660,7 @@ def issue_learner_module_certificate(request, kind, pk, module_ref):
             "otjHours": eligibility.get("otjHours"),
             "trackableDone": eligibility["trackableDone"],
             "trackableTotal": eligibility["trackableTotal"],
-            "minimumProgress": template["minimumProgress"],
+            "minimumProgress": eligibility["minimumProgress"] if module_ref.startswith("week:") else template["minimumProgress"],
             "finalTestPassed": eligibility["finalTestPassed"],
         }
         actor = _clean_text(getattr(getattr(request, "login_account", None), "email", "")) or "system"

@@ -725,19 +725,20 @@ class LearnerProfile(models.Model):
                 for item in assignment.profile_version.definitions.all()
             ]
 
-        # Compatibility fallback while existing environments are migrated.
-        try:
-            return [
-                {
-                    "code": item.code,
-                    "number": item.number,
-                    "type": item.ksb_type,
-                    "description": item.description,
-                }
-                for item in self.assigned_ksbs.all()
-            ]
-        except DatabaseError:
+        # Some Production databases retain a different table under this name.
+        # Do not issue incompatible SQL and poison a caller's submission atomic
+        # block. A missing legacy snapshot is distinct from a database failure.
+        if not learner_ksbs_relation_exists(self._state.db or "enrolment"):
             return []
+        return [
+            {
+                "code": item.code,
+                "number": item.number,
+                "type": item.ksb_type,
+                "description": item.description,
+            }
+            for item in self.assigned_ksbs.all()
+        ]
 
     @property
     def training_plan(self):

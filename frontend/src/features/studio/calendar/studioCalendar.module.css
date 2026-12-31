@@ -1,0 +1,193 @@
+/* The root scope also themes CalendarEventDialog's body portal. It disappears
+   on navigation; Tab View and saved event/status colour preferences stay intact. */
+:global(:root:root:has([data-studio-calendar][data-workspace-role])),
+.calendar[data-studio-calendar][data-workspace-role] {
+  --learner-navy: var(--studio-blue-ink);
+  --learner-purple: var(--studio-blue-ink);
+  --learner-soft: var(--studio-canvas);
+  --learner-accent-soft: var(--studio-blue-surface);
+
+  /* Relative channels preserve the existing utilities' opacity variants. */
+  --secondary-50: from var(--studio-blue-surface) l c h;
+  --secondary-100: from var(--studio-surface-muted) l c h;
+  --secondary-200: from var(--studio-border) l c h;
+  --secondary-300: from var(--studio-wave-muted) l c h;
+  --secondary-400: from var(--studio-blue-ink) l c h;
+  --secondary-500: from var(--studio-blue-ink) l c h;
+  --secondary-600: var(--secondary-500);
+  --secondary-700: from var(--studio-blue-ink) l c h;
+  --secondary-800: from var(--studio-heading) l c h;
+  --secondary-900: var(--secondary-800);
+  --secondary-950: var(--secondary-800);
+  --primary-50: var(--secondary-50);
+  --primary-100: var(--secondary-100);
+  --primary-200: var(--secondary-200);
+  --primary-300: var(--secondary-300);
+  --primary-400: var(--secondary-400);
+  --primary-500: var(--secondary-500);
+  --primary-600: var(--secondary-600);
+  --primary-700: var(--secondary-700);
+  --primary-800: var(--secondary-800);
+  --primary-900: var(--secondary-900);
+  --primary-950: var(--secondary-950);
+  --accent-50: from var(--studio-gold-surface) l c h;
+  --accent-100: var(--accent-50);
+  --accent-200: from var(--studio-focus) l c h;
+  --accent-300: var(--accent-200);
+  --accent-400: from var(--studio-gold) l c h;
+  --accent-500: var(--accent-400);
+  --accent-600: var(--accent-400);
+  --accent-700: from var(--studio-gold-ink) l c h;
+  --accent-800: var(--accent-700);
+  --accent-900: var(--accent-700);
+  --accent-950: var(--accent-700);
+
+  --background-50: from var(--studio-surface) l c h;
+  --background-100: from var(--studio-canvas) l c h;
+  --background-200: from var(--studio-surface-muted) l c h;
+  --background-300: from var(--studio-border) l c h;
+  --background-400: from var(--studio-border-strong) l c h;
+  --foreground-100: var(--background-300);
+  --foreground-200: var(--background-300);
+  --foreground-300: from var(--studio-text-muted) l c h;
+  --foreground-400: var(--foreground-300);
+  --foreground-500: var(--foreground-300);
+  --foreground-600: from var(--studio-text) l c h;
+  --foreground-700: var(--foreground-600);
+  --foreground-800: var(--foreground-600);
+  --foreground-900: var(--foreground-600);
+  --foreground-950: from var(--studio-heading) l c h;
+
+  /* Legacy blue/violet utility classes also use the Studio brand. */
+  --learner-navy-50: from var(--studio-blue-surface) r g b;
+  --learner-navy-100: from var(--studio-blue-surface) r g b;
+  --learner-navy-200: from var(--studio-blue-border) r g b;
+  --learner-navy-300: from var(--studio-blue-border) r g b;
+  --learner-navy-400: from var(--studio-blue-ink) r g b;
+  --learner-navy-500: from var(--studio-blue-ink) r g b;
+  --learner-navy-600: from var(--studio-blue-ink) r g b;
+  --learner-navy-700: from var(--studio-blue-ink) r g b;
+  --learner-navy-800: from var(--studio-blue-ink) r g b;
+  --learner-navy-900: from var(--studio-blue-ink) r g b;
+  --learner-navy-950: from var(--studio-blue-ink) r g b;
+  --learner-purple-50: var(--learner-navy-50);
+  --learner-purple-100: var(--learner-navy-100);
+  --learner-purple-200: var(--learner-navy-200);
+  --learner-purple-300: var(--learner-navy-300);
+  --learner-purple-400: var(--learner-navy-400);
+  --learner-purple-500: var(--learner-navy-500);
+  --learner-purple-600: var(--learner-navy-600);
+  --learner-purple-700: var(--learner-navy-700);
+  --learner-purple-800: var(--learner-navy-800);
+  --learner-purple-900: var(--learner-navy-900);
+  --learner-purple-950: var(--learner-navy-950);
+  --learner-neutral-50: from var(--studio-surface) r g b;
+  --learner-neutral-100: from var(--studio-surface) r g b;
+  --learner-neutral-200: from var(--studio-border) r g b;
+  --learner-neutral-300: from var(--studio-border) r g b;
+  --learner-neutral-400: from var(--studio-text-muted) r g b;
+  --learner-neutral-500: from var(--studio-text-muted) r g b;
+  --learner-neutral-600: from var(--studio-text-muted) r g b;
+  --learner-neutral-700: from var(--studio-text) r g b;
+  --learner-neutral-800: from var(--studio-text) r g b;
+  --learner-neutral-900: from var(--studio-text) r g b;
+  --learner-neutral-950: from var(--studio-text) r g b;
+
+  --kbc-primary: var(--learner-navy);
+  --kbc-primary-deep: var(--studio-heading);
+  --kbc-primary-secondary: var(--learner-purple);
+  --kbc-primary-accent: var(--learner-purple);
+  --kbc-purple-soft: var(--learner-accent-soft);
+  --kbc-purple-wash: var(--learner-soft);
+  --kbc-app-bg: var(--learner-soft);
+  --kbc-canvas: var(--learner-soft);
+  --kbc-page-bg: var(--learner-soft);
+  --kbc-surface: var(--studio-surface);
+  --kbc-border: var(--studio-border);
+  --kbc-text: var(--studio-text);
+  --kbc-muted: var(--studio-text-muted);
+  --kbc-brand-gold: var(--studio-gold);
+  --kbc-learner-primary: var(--learner-navy);
+  --kbc-learner-primary-hover: var(--learner-purple);
+  --kbc-learner-primary-dark: var(--studio-heading);
+  --kbc-shadow-card: var(--studio-shadow);
+  --kbc-shadow-popover: var(--studio-popover-shadow);
+  --action-primary: var(--learner-navy);
+  --action-primary-hover: var(--learner-purple);
+  --action-primary-active: var(--studio-heading);
+  --action-primary-foreground: var(--studio-on-accent);
+  --action-primary-focus: var(--studio-focus);
+}
+
+.calendar[data-studio-calendar] :global(.workspace-main) {
+  background: var(--studio-canvas);
+}
+
+/* Keep the shared calendar header's layout, using Studio's current palette. */
+.calendar[data-studio-calendar][data-workspace-role] :global(.workspace-main .calendar-page-header) {
+  background: var(--studio-blue-surface) !important;
+  border-color: var(--studio-border) !important;
+}
+
+/* The shared colour picker and filter controls still contain literal brand
+   utilities. Override only those chrome colours, never event swatch styles. */
+.calendar :global([class~='text-[#4F2D7F]']) { color: var(--studio-blue-ink); }
+.calendar :global([class~='bg-[#4F2D7F]']) { background-color: var(--studio-blue-ink); }
+.calendar :global(:is([class~='bg-[#F1ECF8]'], [class~='bg-[#F7F3FB]'], [class~='bg-[#E8DDF3]'])) {
+  background-color: var(--studio-blue-surface);
+}
+.calendar :global(:is([class~='border-[#E8DDF3]'], [class~='border-[#C9B9DD]'])) {
+  border-color: var(--studio-border);
+}
+.calendar :global([class~='border-[#4F2D7F]']) { border-color: var(--studio-blue-ink); }
+.calendar :global(:is([class~='hover:bg-[#E8DDF3]'], [class~='hover:bg-[#F7F3FB]']):hover) {
+  background-color: var(--studio-surface-muted);
+}
+.calendar :global([class~='hover:bg-[#422366]']:hover) { background-color: var(--studio-blue-ink); }
+.calendar :global(:is([class~='hover:border-[#C9B9DD]'], [class~='hover:border-[#D8CCE8]']):hover) {
+  border-color: var(--studio-border-strong);
+}
+.calendar :global([class*='ring-[#4F2D7F]']) {
+  --tw-ring-color: color-mix(in srgb, var(--studio-focus) 35%, transparent);
+}
+.calendar :global(.calendar-filter-card) { box-shadow: var(--studio-shadow); }
+.calendar :global(.calendar-filter-pill[aria-pressed='true']) {
+  background-color: var(--studio-blue-ink) !important;
+  border-color: var(--studio-blue-ink) !important;
+  color: var(--studio-on-accent) !important;
+}
+.calendar :global(.calendar-filter-pill[aria-pressed='true'] > span) { color: inherit; }
+.calendar :global(.calendar-filter-pill[aria-pressed='true'] > span:first-child) {
+  background-color: var(--studio-on-accent) !important;
+}
+.calendar :global(.calendar-filter-pill[aria-pressed='true'] > span:last-child) {
+  background-color: var(--studio-on-accent-soft);
+}
+.calendar :global(.calendar-filter-scrollbar:focus-visible) { outline-color: var(--studio-focus); }
+
+/* Selected-day live-session cards use Studio colours only for the default
+   palette. Custom meeting preferences and status badges retain their colours. */
+.calendar :global([data-calendar-default-live-colour='true']) {
+  background-color: var(--studio-blue-surface) !important;
+  border-color: var(--studio-border-strong) !important;
+  color: var(--studio-blue-ink) !important;
+}
+.calendar :global([data-calendar-default-live-colour='true'] [data-calendar-meeting-dot]) {
+  background-color: var(--studio-blue-ink) !important;
+}
+
+/* Override the learner theme's literal purple focus/shadow colours locally,
+   including dialogs portalled to body while this calendar is mounted. */
+:global(:root:has([data-studio-calendar]) :is(input, textarea, select):focus) {
+  border-color: var(--action-primary-focus) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--action-primary-focus) 24%, transparent) !important;
+}
+
+:global(:root:has([data-studio-calendar]) :is(button, a):is(.primary-action, .bg-primary-500, .bg-primary-600, .bg-primary-700)) {
+  box-shadow: var(--studio-shadow) !important;
+}
+
+:global(:root:has([data-studio-calendar]) [role='dialog'] :is(a, button):focus-visible) {
+  outline: 3px solid var(--action-primary-focus);
+  outline-offset: 2px;
+}

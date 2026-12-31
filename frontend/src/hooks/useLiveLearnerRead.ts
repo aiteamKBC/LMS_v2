@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LearnerKind } from '@/api/learnerDetail';
-import { subscribeLearnerReadInvalidation } from '@/api/learnerRead';
+import { subscribeLearnerReadInvalidation, subscribeLearnerCalendarInvalidation } from '@/api/learnerRead';
 
 type Reader<T> = (kind: LearnerKind, id: string, signal?: AbortSignal, fresh?: boolean) => Promise<T>;
 type Peek<T> = (kind: LearnerKind, id: string) => T | undefined;
@@ -9,6 +9,7 @@ export type LiveLearnerReadResult<T> = {
   data: T | null;
   error: string;
   loading: boolean;
+  isFetching?: boolean;
   refresh: () => void;
 };
 
@@ -20,15 +21,25 @@ export function useLiveLearnerRead<T>(
   read: Reader<T>,
   peek: Peek<T>,
   active = true,
+  invalidation: 'learner' | 'calendar' = 'learner',
 ): LiveLearnerReadResult<T> {
   const key = `${kind}:${id}`;
   const [revision, setRevision] = useState(0);
   const consumedRevision = useRef({ key, revision: 0 });
   const [state, setState] = useState<{ key: string; data: T | undefined; error: string } | null>(null);
+  const [fetching, setFetching] = useState<{ key: string; token: object } | null>(null);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
 
   useEffect(() => {
     if (!enabled || !active || !kind || !id) return;
+    // Retain the cached response before invalidation clears the shared cache.
+    // The initial asynchronous read may not have published its result yet.
+    const cached = peek(kind, id);
+    if (cached !== undefined) {
+      setState(previous => previous?.key === key && previous.data !== undefined
+        ? previous : { key, data: cached, error: '' });
+    }
+    const token = {};
     let disposed = false;
     let sequence = 0;
     let pending = false;
@@ -40,6 +51,7 @@ export function useLiveLearnerRead<T>(
       controller?.abort();
       controller = new AbortController();
       pending = true;
+      setFetching({ key, token });
       void read(kind, id, controller.signal, fresh).then(
         data => {
           if (!disposed && requestSequence === sequence) setState({ key, data, error: '' });
@@ -51,22 +63,32 @@ export function useLiveLearnerRead<T>(
             error: reason instanceof Error ? reason.message : 'Could not refresh learner data. Please try again.',
           }));
         },
-      ).finally(() => { if (requestSequence === sequence) pending = false; });
+      ).finally(() => {
+        if (!disposed && requestSequence === sequence) {
+          pending = false;
+          setFetching(current => current?.token === token ? null : current);
+        }
+      });
     };
-    const unsubscribe = subscribeLearnerReadInvalidation(() => {
+    const onInvalidate = () => {
       // A pre-save request may finish last. Replace its caller and ignore it.
       load(true, true);
-    });
+    };
+    const unsubscribe = invalidation === 'calendar'
+      ? subscribeLearnerCalendarInvalidation(scope => {
+        if (!scope || (scope.kind === kind && scope.id === id)) onInvalidate();
+      }) : subscribeLearnerReadInvalidation(onInvalidate);
     const fresh = consumedRevision.current.key === key && consumedRevision.current.revision !== revision;
     consumedRevision.current = { key, revision };
     load(fresh);
 
     return () => {
       disposed = true;
+      setFetching(current => current?.token === token ? null : current);
       controller?.abort();
       unsubscribe();
     };
-  }, [key, kind, id, enabled, active, read, peek, revision]);
+  }, [key, kind, id, enabled, active, read, peek, revision, invalidation]);
 
   const current = enabled && state?.key === key ? state : null;
   const data = enabled && kind && id
@@ -76,6 +98,7 @@ export function useLiveLearnerRead<T>(
     data: data ?? null,
     error: current?.error || '',
     loading: enabled && !!kind && !!id && data === undefined && !current?.error,
+    isFetching: enabled && active && !!kind && !!id && fetching?.key === key,
     refresh,
   };
 }
