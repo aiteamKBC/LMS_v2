@@ -356,7 +356,7 @@ export default function EventsPage() {
           title="Events Management"
           description={`${upcomingCount} upcoming events. ${totalAttendees} total attendees across all events. ${events.filter(e => e.status === 'completed').length} completed this month.`}
           icon="ri-calendar-event-line"
-          imageUrl="https://readdy.ai/api/search-image?query=Professional%20illustrated%20character%20flat%20vector%20art%20style%20corporate%20business%20event%20organizer%20modern%20clean%20minimal%20design%20no%20background%20isolated%20character%20soft%20warm%20tones%20geometric%20shapes%20sleek%20editorial%20illustration%20solid%20color%20blocking%20crisp%20edges&width=400&height=160&seq=events-hero-char&orientation=landscape"
+          imageUrl="/assets/admin-banners/evidence.png"
           imageAlt="Events"
           stats={[{ label: 'Upcoming', value: String(upcomingCount) }, { label: 'Attendees', value: String(totalAttendees) }, { label: 'Completed', value: String(events.filter(e => e.status === 'completed').length) }]}
         />

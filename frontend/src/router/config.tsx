@@ -6,6 +6,7 @@ import { RecordingControlsProvider } from "@/components/feature/RecordingControl
 import { lazyRoute } from "./lazyRoute";
 import { LearnerDashboardRedirect } from "./LearnerDashboardRedirect";
 import { LearnerFeedbackFormRoute } from "./LearnerFeedbackFormRoute";
+import { TutorWorkspaceRedirect } from "./TutorWorkspaceRedirect";
 import { studentWorkspaceRoutes } from "./studentWorkspaceRoutes";
 
 // Route components are code-split: each page becomes its own chunk, fetched on
@@ -307,7 +308,6 @@ const TrainingPlanBuilderPage = lazyRoute(() => import("../pages/delivery/Traini
 const TrainingPlanPage = lazyRoute(() => import("../pages/learner/my-learning/page"));
 const TutorAiMarkingPage = lazyRoute(() => import("../pages/tutor/ai-marking/page"));
 const TutorAssignmentMarking = lazyRoute(() => import("../pages/tutor/assignment-marking/page"));
-const TutorDashboard = lazyRoute(() => import("../pages/workspace/tutor/page"));
 const TutorEvidenceReview = lazyRoute(() => import("../pages/tutor/evidence-review/page"));
 const TutorFeedbackQueuePage = lazyRoute(() => import("../pages/tutor/feedback-queue/page"));
 const TutorKsbValidationPage = lazyRoute(() => import("../pages/tutor/ksb-validation/page"));
@@ -932,7 +932,7 @@ const routes: RouteObject[] = [
   },
   {
     path: "/workspace/tutor",
-    element: <TutorDashboard />,
+    element: <TutorWorkspaceRedirect />,
   },
   {
     path: "/workspace/engagement",

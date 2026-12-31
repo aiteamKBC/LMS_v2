@@ -16,6 +16,10 @@ import { guardUnsavedWork } from '@/lib/unsavedWork';
 import design from './WorkspaceDesign.module.css';
 import './WorkspaceBreadcrumbs.css';
 import './CoachResponsive.css';
+import '@/pages/workspace/admin/admin-workspace.css';
+import '@/design-system/super-admin/classic.css';
+import '@/design-system/super-admin/bannerImages.css';
+import { adminBannerImage } from '@/design-system/super-admin/bannerImages';
 import { activePersonalLearning } from '@/lib/personalLearning';
 import { PersonalLearningBanner } from './PersonalLearningBanner';
 import { bareLearnerPath, learnerHref, learnerIdentityFromPath, type LearnerRoutePage } from '@/lib/learnerRoutes';
@@ -170,6 +174,7 @@ export function WorkspaceShell({
   // every page, while learner-type and navigation permissions still apply.
   const { auth, isAdmin } = useAuth();
   const location = useLocation();
+  const adminArtwork = role === 'admin' && (!appearance || appearance === 'admin') ? adminBannerImage(location.pathname) : undefined;
   // `appearance="learner"` is a complete shell mode, not just a colour skin.
   // Employer portal pages borrow that chrome and reserve the same expanded width.
   const usesLearnerSidebar = role !== 'coach' && (appearance ?? role) === 'learner';
@@ -388,10 +393,11 @@ export function WorkspaceShell({
     <div
       className={`dashboard-theme workspace-shell flex h-screen overflow-hidden ${design.shell}`}
       data-workspace-role={appearance ?? chromeRole}
+      data-admin-banner={adminArtwork ? 'true' : undefined}
       // The offset itself is applied under a `lg` media query in index.css —
       // below that breakpoint the sidebar is an off-canvas drawer and must
       // reserve nothing.
-      style={{ '--kbc-sidebar-width': `${WORKSPACE_SIDEBAR_WIDTH}px` } as CSSProperties}
+      style={{ '--kbc-sidebar-width': `${WORKSPACE_SIDEBAR_WIDTH}px`, '--admin-page-banner': adminArtwork } as CSSProperties}
     >
       {role === 'coach' ? <CoachSidebar navItems={navItems} userName={displayName} userRole={displayRole}
         mobileOpen={mobileSidebarOpen} onCloseMobile={closeMobileSidebar}

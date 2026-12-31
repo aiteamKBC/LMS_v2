@@ -1,0 +1,275 @@
+@import './tokens.css';
+
+@property --admin-button-fill-radius {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+
+/* A soft, pointer-origin fill for admin controls; keep each control's own colours. */
+:where(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]),
+  body:has(.dashboard-theme[data-workspace-role="admin"] > aside[data-workspace-role="admin"]) :is([role="dialog"], [role="alertdialog"]),
+  body:has(.dashboard-theme[data-workspace-role="admin"] > aside[data-workspace-role="admin"]) > :is([role="group"], [role="menu"], [data-radix-popper-content-wrapper]))
+  :is(button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"], a[class*="button"], a[class*="btn-"], a.compact-action, a.super-admin-quick-action, a[class*="rounded"][class*="border"][class*="px-"][class*="py-"], .workspace-main a[class*="inline-flex"][class*="bg-primary-"]):not(:disabled):not([aria-disabled="true"]) {
+  --admin-button-fill-radius: 0%;
+  transition: --admin-button-fill-radius 650ms cubic-bezier(.2, .75, .2, 1), translate 450ms cubic-bezier(.2, .8, .2, 1), background-color 300ms, border-color 300ms, color 300ms;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :where(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]),
+    body:has(.dashboard-theme[data-workspace-role="admin"] > aside[data-workspace-role="admin"]) :is([role="dialog"], [role="alertdialog"]),
+    body:has(.dashboard-theme[data-workspace-role="admin"] > aside[data-workspace-role="admin"]) > :is([role="group"], [role="menu"], [data-radix-popper-content-wrapper]))
+    :is(button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"], a[class*="button"], a[class*="btn-"], a.compact-action, a.super-admin-quick-action, a[class*="rounded"][class*="border"][class*="px-"][class*="py-"], .workspace-main a[class*="inline-flex"][class*="bg-primary-"]):not(:disabled):not([aria-disabled="true"]):hover {
+    --admin-button-fill-radius: 180%;
+    background-image: radial-gradient(ellipse var(--admin-button-fill-radius) var(--admin-button-fill-radius) at var(--admin-button-hover-x, 50%) var(--admin-button-hover-y, 50%), color-mix(in srgb, currentColor 15%, transparent), transparent 100%) !important;
+    background-repeat: no-repeat !important;
+    background-position: center !important;
+    background-size: 100% 100% !important;
+    translate: 0 -2px;
+  }
+}
+
+:where(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]),
+  body:has(.dashboard-theme[data-workspace-role="admin"] > aside[data-workspace-role="admin"]) :is([role="dialog"], [role="alertdialog"]),
+  body:has(.dashboard-theme[data-workspace-role="admin"] > aside[data-workspace-role="admin"]) > :is([role="group"], [role="menu"], [data-radix-popper-content-wrapper]))
+  :is(button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"], a[class*="button"], a[class*="btn-"], a.compact-action, a.super-admin-quick-action, a[class*="rounded"][class*="border"][class*="px-"][class*="py-"], .workspace-main a[class*="inline-flex"][class*="bg-primary-"]):not(:disabled):not([aria-disabled="true"]):focus-visible {
+  --admin-button-fill-radius: 180%;
+  background-image: radial-gradient(ellipse var(--admin-button-fill-radius) var(--admin-button-fill-radius) at var(--admin-button-hover-x, 50%) var(--admin-button-hover-y, 50%), color-mix(in srgb, currentColor 15%, transparent), transparent 100%) !important;
+  background-repeat: no-repeat !important;
+  background-position: center !important;
+  background-size: 100% 100% !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]),
+    body:has(.dashboard-theme[data-workspace-role="admin"] > aside[data-workspace-role="admin"]) :is([role="dialog"], [role="alertdialog"]),
+    body:has(.dashboard-theme[data-workspace-role="admin"] > aside[data-workspace-role="admin"]) > :is([role="group"], [role="menu"], [data-radix-popper-content-wrapper]))
+    :is(button, [role="button"], input[type="button"], input[type="submit"], input[type="reset"], a[class*="button"], a[class*="btn-"], a.compact-action, a.super-admin-quick-action, a[class*="rounded"][class*="border"][class*="px-"][class*="py-"], .workspace-main a[class*="inline-flex"][class*="bg-primary-"]):not(:disabled):not([aria-disabled="true"]) {
+    transition: none !important;
+    translate: none !important;
+  }
+}
+
+/* Match the directory's compact summary tiles throughout the admin console.
+   Allow longer labels and values to grow rather than clipping their contents. */
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page .workspace-hero-metric {
+  box-sizing: border-box;
+  min-width: 7.5rem;
+  min-height: 4.25rem;
+}
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page .workspace-hero-metric__status {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Console pages with older utility-based panels use the same surface treatment
+   as the directory, while keeping their existing layout and controls. */
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page > div[class*="rounded-2xl"][class*="bg-[var(--kbc-surface)]"] {
+  border-color: var(--admin-border-light);
+  border-radius: var(--admin-card-radius);
+  box-shadow: var(--admin-shadow);
+}
+
+@font-face {
+  font-family: 'KBC Admin DM Sans';
+  src: url('./assets/DMSans-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'KBC Admin DM Sans';
+  src: url('./assets/DMSans-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Classic page typography is scoped to Super Admin content. */
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) :is(.admin-console-page, .super-admin-dashboard) {
+  font-family: var(--admin-font);
+}
+
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .workspace-main {
+  background: var(--admin-background) !important;
+}
+
+/* Keep all current banner contents, statistics and actions in place. */
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .workspace-main :is(.workspace-hero-banner, .workspace-page-hero, .workspace-page-banner) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .workspace-main .workspace-hero-banner {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 10rem !important;
+  border: 0 !important;
+  border-radius: var(--admin-card-radius) !important;
+  background: var(--admin-hero) !important;
+  box-shadow: none !important;
+}
+
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .workspace-main .workspace-hero-banner::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  inset: 0 0 0 auto;
+  width: 69%;
+  pointer-events: none;
+  background: url('./assets/college.png') center 4% / cover no-repeat !important;
+  mask-image: linear-gradient(to right, transparent, #000 38%);
+  opacity: 1;
+}
+
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .workspace-main .super-admin-dashboard .workspace-hero-banner::before {
+  width: 100%;
+  background: url('/assets/admin-banners/dashboard.png') center / cover no-repeat !important;
+  mask-image: none;
+}
+
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .workspace-main .workspace-hero-banner__content { min-height: 10rem; padding: 1.25rem 2rem !important; }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .workspace-main .workspace-hero-banner :is(.workspace-hero-title, .workspace-hero-description, .workspace-hero-eyebrow) { color: #fff !important; }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .workspace-main .workspace-hero-description a { color: #fff !important; text-decoration: underline; text-underline-offset: .15em; }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .workspace-main .workspace-hero-title { font-family: var(--admin-font); font-size: clamp(1.625rem, 2.2vw, 2rem) !important; line-height: 1.25; font-weight: 700 !important; letter-spacing: -.035em; }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .workspace-main .workspace-hero-description { font-family: var(--admin-font); font-size: 1rem !important; line-height: 1.5; }
+
+/* Reuse the existing AdminPage, DataPanel, StatusBadge and page actions. */
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page { max-width: none; margin-inline: auto; padding: var(--admin-space-6) var(--admin-page-padding) !important; }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(h1, h2, h3, button, input, select, textarea) { font-family: var(--admin-font); }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(table, section, article) { border-color: var(--admin-border-light); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]), select) { min-height: var(--admin-control-height); border-radius: var(--admin-control-radius); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]), select, textarea) { font-size: var(--admin-type-control); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(input, select, textarea, button, a):focus-visible { outline: 3px solid var(--admin-focus); outline-offset: 2px; }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(button, a):is([class*="bg-primary-600"], [class*="bg-[var(--kbc-primary)]"]) { background: var(--admin-primary); border-color: var(--admin-primary); border-radius: var(--admin-control-radius); color: var(--admin-surface); }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(button, a):is([class*="bg-primary-600"], [class*="bg-[var(--kbc-primary)]"]):not(:disabled):hover { background: var(--admin-primary-hover); border-color: var(--admin-primary-hover); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page table { border-collapse: collapse; }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(th, td) { padding-block: .875rem; }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(.admin-filter-bar, .admin-table-surface, .admin-surface) { border-color: var(--admin-border-light); border-radius: var(--admin-card-radius); background: var(--admin-surface); box-shadow: var(--admin-shadow); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(.admin-filter-bar, .admin-surface) { padding: var(--admin-space-6); }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page thead th { background: var(--admin-surface-subtle) !important; color: var(--admin-text-secondary) !important; }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page tbody tr:hover { background: var(--admin-surface-subtle); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-status-badge { display: inline-flex; align-items: center; min-height: 1.625rem; padding: .25rem .625rem; border-color: transparent; border-radius: var(--admin-pill-radius); font-size: .75rem; line-height: 1.2; }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-status-badge--ok { background: var(--admin-success-soft); color: var(--admin-success); }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-status-badge--bad { background: var(--admin-danger-soft); color: var(--admin-danger); }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-status-badge--warn { background: var(--admin-warning-soft); color: var(--admin-warning); }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-status-badge--neutral { background: var(--admin-primary-soft); color: var(--admin-primary-dark); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-role-grid { gap: var(--admin-space-5); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-role-card { padding: var(--admin-space-6); border-color: var(--admin-border-light); border-radius: var(--admin-card-radius); box-shadow: var(--admin-shadow); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-role-counts { gap: 0; padding-block: var(--admin-space-4); border-block: 1px solid var(--admin-border-light); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-role-counts > div { padding: 0 var(--admin-space-3); border-radius: 0; background: transparent; text-align: left; }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-role-counts > div:first-child { padding-left: 0; }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-role-counts > div + div { border-left: 1px solid var(--admin-border-light); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-role-counts > div > p:first-child { font-size: 1.25rem; }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-role-counts > div > p:last-child { font-size: .75rem; }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-role-counts > div > p:first-child { color: var(--admin-text); }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-role-counts > div > p:last-child { color: var(--admin-text-muted); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(.admin-data-loading, .admin-data-empty, .admin-data-error) { border-radius: var(--admin-card-radius); padding: var(--admin-space-6); }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(.admin-data-loading, .admin-data-empty) { border-color: var(--admin-border-light); background: var(--admin-surface); box-shadow: var(--admin-shadow); }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page .admin-data-error { background: var(--admin-danger-soft); border-color: var(--admin-danger); }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page .admin-source-note { background: var(--admin-primary-soft); border-color: transparent; }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-pager { gap: var(--admin-space-3); padding: var(--admin-space-4) var(--admin-space-6); }
+@media (min-width: 1280px) {
+  .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-system-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-dashboard { max-width: none; margin-inline: auto; padding: var(--admin-space-6) var(--admin-page-padding) !important; }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-dashboard > div:first-child > * + * { margin-top: var(--admin-space-5); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-dashboard :is(.super-admin-card, .super-admin-accounts-section, .super-admin-auth-activity, .super-admin-quick-actions) { padding: var(--admin-space-6) !important; border-color: var(--admin-border-light) !important; border-radius: var(--admin-card-radius) !important; box-shadow: var(--admin-shadow) !important; }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-dashboard :is(.super-admin-card, .super-admin-accounts-section, .super-admin-auth-activity, .super-admin-quick-actions, .super-admin-stat-grid > a, .super-admin-role-donut > div) { background: var(--admin-surface) !important; }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-dashboard :is(.super-admin-card, .super-admin-accounts-section, .super-admin-auth-activity, .super-admin-quick-actions) :is(h2, h3) { font-family: var(--admin-font); font-size: 1.125rem; }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-dashboard .super-admin-stat-grid { gap: var(--admin-space-4); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-dashboard .super-admin-stat-grid > a { min-height: 8rem; padding: 1.125rem !important; border-color: var(--admin-border-light); border-radius: var(--admin-card-radius) !important; box-shadow: var(--admin-shadow) !important; }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-stat-grid .workspace-metric-content > div > p:first-child { font-size: var(--admin-type-value) !important; }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-stat-grid .workspace-metric-content > div > p:nth-child(2) { font-size: var(--admin-type-control); }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-stat-grid > a:nth-child(2) .workspace-metric-icon { background: var(--admin-success-soft) !important; color: var(--admin-success) !important; }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-stat-grid > a:nth-child(3) .workspace-metric-icon { background: var(--admin-warning-soft) !important; color: var(--admin-warning) !important; }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-stat-grid > a:nth-child(4) .workspace-metric-icon { background: var(--admin-info-soft) !important; color: var(--admin-info) !important; }
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-stat-grid > a:nth-child(5) .workspace-metric-icon { background: var(--admin-danger-soft) !important; color: var(--admin-danger) !important; }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-columns, .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-column { gap: var(--admin-space-5); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-dashboard .super-admin-invite-button { min-height: var(--admin-control-height); background: var(--admin-primary); border-radius: var(--admin-control-radius); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-dashboard .super-admin-invite-button:hover { background: var(--admin-primary-hover); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-role-row:nth-child(1) .super-admin-role-dot { background: var(--admin-chart-1); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-role-row:nth-child(2) .super-admin-role-dot { background: var(--admin-chart-2); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-role-row:nth-child(3) .super-admin-role-dot { background: var(--admin-chart-3); }
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-role-row:nth-child(4) .super-admin-role-dot { background: var(--admin-chart-4); }
+
+@media (max-width: 48rem) {
+  .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .workspace-main .workspace-hero-banner__content { padding: 1.25rem !important; }
+  html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .workspace-main .workspace-hero-banner::before { width: 100%; opacity: .55; mask-image: linear-gradient(to right, transparent 6%, #000); }
+  .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-dashboard :is(.super-admin-card, .super-admin-accounts-section, .super-admin-auth-activity, .super-admin-quick-actions) { padding: 1rem !important; }
+  .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(.admin-filter-bar, .admin-surface) { padding: 1rem; }
+}
+@media (max-width: 30rem) {
+  .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-stat-grid > a:first-child { grid-column: 1 / -1; }
+}
+
+/* Let the pointer-driven background show through cards, keeping their contents sharp. */
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-background-fluid :is(
+  .super-admin-card, .super-admin-accounts-section, .super-admin-auth-activity,
+  .super-admin-quick-actions, .super-admin-stat-grid > a,
+  .admin-filter-bar, .admin-table-surface, .admin-surface, .admin-role-card,
+  .admin-data-loading, .admin-data-empty, .card-premium,
+  .admin-system-grid > div[class*="bg-[var(--kbc-surface)]"],
+  .admin-console-page :is(section, div)[class*="rounded-2xl"][class*="bg-[var(--kbc-surface)]"]
+) {
+  background: var(--admin-glass-surface) !important;
+  -webkit-backdrop-filter: blur(var(--admin-glass-blur));
+  backdrop-filter: blur(var(--admin-glass-blur));
+}
+
+html[data-theme="dark"] .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .super-admin-background-fluid :is(
+  .super-admin-card, .super-admin-accounts-section, .super-admin-auth-activity,
+  .super-admin-quick-actions, .super-admin-stat-grid > a,
+  .admin-filter-bar, .admin-table-surface, .admin-surface, .admin-role-card,
+  .admin-data-loading, .admin-data-empty, .card-premium,
+  .admin-system-grid > div[class*="bg-[var(--kbc-surface)]"],
+  .admin-console-page :is(section, div)[class*="rounded-2xl"][class*="bg-[var(--kbc-surface)]"]
+) {
+  background: rgb(25 28 45 / 80%) !important;
+  -webkit-backdrop-filter: blur(var(--admin-glass-blur));
+  backdrop-filter: blur(var(--admin-glass-blur));
+}
+
+/* Give existing console filters, tables and cards the directory's visual
+   language without changing the controls or the layout of their contents. */
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(.admin-filter-bar, .admin-table-surface, .admin-role-card, .admin-surface) {
+  border: 1px solid var(--admin-border-light);
+  border-radius: var(--admin-card-radius);
+  box-shadow: var(--admin-shadow);
+}
+
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(.admin-filter-bar, .admin-surface) {
+  gap: var(--admin-space-4);
+  padding: var(--admin-space-6);
+}
+
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(.admin-filter-bar, .admin-surface) :is(input:not([type="checkbox"]):not([type="radio"]), select) {
+  border-color: var(--admin-border);
+  background-color: var(--admin-surface-subtle);
+  color: var(--admin-text);
+}
+
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page .admin-table-surface thead th {
+  background: var(--admin-primary-soft) !important;
+  color: var(--admin-primary) !important;
+}
+
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page .admin-table-surface tbody tr:hover {
+  background: var(--admin-surface-subtle) !important;
+}
+
+html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page .admin-role-card h3 {
+  color: var(--admin-text);
+  font-size: 1.125rem;
+}
+
+@media (max-width: 48rem) {
+  html:not([data-theme="dark"]) .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) .admin-console-page :is(.admin-filter-bar, .admin-surface) {
+    padding: var(--admin-space-4);
+  }
+}

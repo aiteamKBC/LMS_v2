@@ -92,7 +92,7 @@ function ClassifiedLearnerList() {
       heroBlurb="Review each active learner’s independently classified assignments, recommended portfolio and human-verification requirements."
       stats={[{ label: 'Matching learners', value: loading && !data ? '—' : (data?.count ?? 0) }]}
     >
-      <div className="rounded-2xl border border-[var(--kbc-border)] bg-[var(--kbc-surface)] p-3 md:p-4">
+      <div className="admin-filter-bar rounded-2xl border border-[var(--kbc-border)] bg-[var(--kbc-surface)] p-3 md:p-4">
         <div className="grid gap-3 md:grid-cols-3">
           <LearnerNameInput value={draft.q} learners={learners} error={error}
             loading={loading || draft.q.trim() !== (filters.q || '')}
@@ -128,7 +128,7 @@ function ClassifiedLearnerList() {
       </div>
 
       <DataPanel loading={loading && !data} error={error} empty={learners.length === 0} emptyMessage="No active learners match these filters." onRetry={reload}>
-        <div className="overflow-hidden rounded-2xl border border-[var(--kbc-border)] bg-[var(--kbc-surface)]">
+        <div className="admin-table-surface overflow-hidden rounded-2xl border border-[var(--kbc-border)] bg-[var(--kbc-surface)]">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[960px] text-[12px]">
               <thead>

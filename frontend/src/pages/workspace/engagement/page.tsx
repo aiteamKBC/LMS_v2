@@ -186,7 +186,7 @@ export default function EngagementDashboard() {
           title="Engagement Command Centre"
           description={`${stats ? stats.activeLearners.toLocaleString() : '…'} learners earned points this month. ${pendingClaims.length} voucher claim${pendingClaims.length === 1 ? '' : 's'} awaiting review.`}
           icon="ri-heart-pulse-line"
-          imageUrl="https://readdy.ai/api/search-image?query=UK%20learner%20engagement%20group%20collaboration%20team%20discussion%20apprenticeship%20purple%20gold%20accent%20editorial%20photography%20modern%20office%20warm%20welcoming%20atmosphere&width=400&height=160&seq=engagement-hero-01&orientation=landscape"
+          imageUrl="/assets/admin-banners/evidence.png"
           imageAlt="Engagement Command Centre"
           stats={[
             { label: 'Active Learners', value: stats ? String(stats.activeLearners) : '…' },

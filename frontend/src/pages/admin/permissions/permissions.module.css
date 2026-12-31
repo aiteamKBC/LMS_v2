@@ -64,3 +64,21 @@
 :global(.dashboard-theme) .panel .matrix td > [role='img'] {
   vertical-align: middle;
 }
+
+/* Admin-only classic colours and a readable sticky permission column. */
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) .panel {
+  border-color: var(--admin-border-light);
+  border-radius: var(--admin-card-radius);
+  box-shadow: var(--admin-shadow);
+}
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) .panel .matrix .group td {
+  background: var(--admin-primary-soft) !important;
+  color: var(--admin-primary-dark);
+}
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) .panel .matrix tbody .permission {
+  background: var(--admin-surface);
+}
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) .panel .matrix thead .permission {
+  z-index: 2;
+  background: var(--admin-surface-subtle);
+}

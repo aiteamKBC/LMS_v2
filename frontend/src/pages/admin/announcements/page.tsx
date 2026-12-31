@@ -152,7 +152,7 @@ export default function AdminAnnouncementsPage() {
         { label: 'Scheduled', value: loading && !data ? '—' : scheduledCount },
       ]}
     >
-      <form onSubmit={handleSubmit} className="space-y-4 rounded-2xl border border-[var(--kbc-border)] bg-[var(--kbc-surface)] p-4 md:p-5">
+      <form onSubmit={handleSubmit} className="admin-surface space-y-4 rounded-2xl border border-[var(--kbc-border)] bg-[var(--kbc-surface)] p-4 md:p-5">
         <h2 className="text-sm font-heading font-semibold text-foreground-900">
           {editingId === null ? 'New announcement' : 'Edit announcement'}
         </h2>
@@ -270,7 +270,7 @@ export default function AdminAnnouncementsPage() {
         emptyMessage="No announcements yet."
         onRetry={reload}
       >
-        <div className="overflow-hidden rounded-2xl border border-[var(--kbc-border)] bg-[var(--kbc-surface)]">
+        <div className="admin-table-surface overflow-hidden rounded-2xl border border-[var(--kbc-border)] bg-[var(--kbc-surface)]">
           <div className="overflow-x-auto">
             <table className="w-full text-[13px] [&_th]:!text-left [&_td]:!text-left">
               <thead>

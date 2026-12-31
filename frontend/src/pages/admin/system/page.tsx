@@ -50,7 +50,7 @@ export default function AdminSystemPage() {
       ]}
     >
       <DataPanel loading={loading && !data} error={error} empty={checks.length === 0} onRetry={reload}>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4">
+        <div className="admin-system-grid grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4">
           {checks.map(check => (
             <div
               key={check.id}

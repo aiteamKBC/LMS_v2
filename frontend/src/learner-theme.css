@@ -677,7 +677,7 @@ body .dashboard-theme[data-workspace-role="curriculum"] .kbc-learner-signout:foc
 }
 
 .kbc-learner-submenu-track-fill {
-  height: var(--kbc-active-line-height, 0px);
+  height: max(0px, calc(var(--kbc-active-line-height, 0px) - 6px));
   background: #ffffff;
   box-shadow: 0 0 7px rgb(255 255 255 / 0.35);
   transition: height 420ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -689,7 +689,7 @@ body .dashboard-theme[data-workspace-role="curriculum"] .kbc-learner-signout:foc
 
 @keyframes kbc-learner-submenu-line-fill {
   from { height: 0; opacity: 0.45; }
-  to { height: var(--kbc-active-line-height, 0px); opacity: 1; }
+  to { height: max(0px, calc(var(--kbc-active-line-height, 0px) - 6px)); opacity: 1; }
 }
 
 .kbc-learner-submenu[data-open="false"] .kbc-learner-submenu-track-fill {

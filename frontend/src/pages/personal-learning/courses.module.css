@@ -77,3 +77,32 @@
   .continue { width: 100%; }
 }
 .hero { composes: workspace-page-banner from global; }
+
+/* Personal learning is rendered in several contexts; use the Classic banner
+   and surfaces only when it is hosted in the Super Admin workspace. */
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) .page {
+  --course-surface: var(--admin-surface);
+  --course-text: var(--admin-text);
+  --course-muted: var(--admin-text-muted);
+  --course-border: var(--admin-border-light);
+  gap: var(--admin-space-5);
+  padding: var(--admin-space-6) var(--admin-page-padding);
+}
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) .page .hero {
+  min-height: 10rem;
+  border: 0;
+  border-radius: var(--admin-card-radius);
+  background: linear-gradient(90deg, var(--admin-hero) 20%, transparent 100%), url('../../design-system/super-admin/assets/college.png') right 4% / cover no-repeat !important;
+  box-shadow: none;
+}
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) .heroCopy { padding: 1.25rem 2rem; }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) .course { border-color: var(--admin-border-light); border-radius: var(--admin-card-radius); background: var(--admin-surface); box-shadow: var(--admin-shadow); }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) .cover { background: var(--admin-hero) url('../../design-system/super-admin/assets/college.png') center / cover no-repeat; }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) .cover img { opacity: 0; }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) .continue { border-color: var(--admin-primary); border-radius: var(--admin-control-radius); background: var(--admin-primary); }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) .continue:hover { background: var(--admin-primary-hover); }
+:global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) .page button:focus-visible { outline-color: var(--admin-focus); }
+@media (max-width: 600px) {
+  :global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) .page { padding: 1rem; }
+  :global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) .heroCopy { width: 90%; padding: 1.25rem; }
+}

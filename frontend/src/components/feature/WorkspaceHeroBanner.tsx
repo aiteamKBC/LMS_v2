@@ -74,9 +74,9 @@ export function WorkspaceHeroBanner({
                         <AppIcon className="text-current" name={stat.icon} size={20} />
                       </span>
                     )}
-                    <span className="workspace-hero-metric__body flex min-w-0 flex-col">
+                    <span className="workspace-hero-metric__body flex min-w-0 items-center gap-2">
                       <span className="workspace-hero-metric__value tabular-nums">{stat.value}</span>
-                      <span className="workspace-hero-metric__label truncate">{stat.label}</span>
+                      <span className="workspace-hero-metric__label">{stat.label}</span>
                     </span>
                   </>
                 ) : (
@@ -85,7 +85,7 @@ export function WorkspaceHeroBanner({
                       <span>{stat.label}</span>
                       {stat.icon && <span className="workspace-hero-metric__status-icon flex shrink-0 items-center justify-center rounded-full"><AppIcon className="text-current" name={stat.icon} size={14} /></span>}
                     </p>
-                    <p className="mt-1 text-[28px] font-semibold leading-none tabular-nums text-foreground-900">{stat.value}</p>
+                    <p className="text-[28px] font-semibold leading-none tabular-nums text-foreground-900">{stat.value}</p>
                   </>
                 )}
               </div>

@@ -1,0 +1,66 @@
+/* Classic reference tokens. These values are inherited only inside the admin shell. */
+.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) {
+  --admin-font: 'KBC Admin DM Sans', system-ui, sans-serif;
+  --admin-type-page-title: 2rem;
+  --admin-type-value: 1.875rem;
+  --admin-type-section-title: 1.125rem;
+  --admin-type-body: 1rem;
+  --admin-type-control: .875rem;
+  --admin-type-meta: .8125rem;
+  --admin-type-small: .75rem;
+  --admin-primary: #5b2c89;
+  --admin-primary-hover: #49216f;
+  --admin-primary-pressed: #361854;
+  --admin-primary-soft: #f1eafb;
+  --admin-primary-dark: #412061;
+  --admin-hero: #330841;
+  --admin-background: #f7f8fb;
+  --admin-surface: #fff;
+  --admin-glass-surface: rgb(255 255 255 / 72%);
+  --admin-glass-blur: 12px;
+  --admin-surface-subtle: #f6f5fa;
+  --admin-text: #201d30;
+  --admin-text-secondary: #59586b;
+  --admin-text-muted: #696679;
+  --admin-border-light: #e6e5ee;
+  --admin-border: #c8c6d5;
+  --admin-focus: #7140c4;
+  --admin-success: #087560;
+  --admin-success-soft: #e2f6f0;
+  --admin-warning: #96520a;
+  --admin-warning-soft: #fff2da;
+  --admin-danger: #b03049;
+  --admin-danger-soft: #fce9ee;
+  --admin-info: #335bb0;
+  --admin-info-soft: #e9f0fe;
+  --admin-chart-1: #67339e;
+  --admin-chart-2: #b399e1;
+  --admin-chart-3: #2c9c89;
+  --admin-chart-4: #e8a143;
+  --admin-chart-5: #7684bd;
+  --admin-chart-6: #c76a98;
+  --admin-space-1: .25rem;
+  --admin-space-2: .5rem;
+  --admin-space-3: .75rem;
+  --admin-space-4: 1rem;
+  --admin-space-5: 1.25rem;
+  --admin-space-6: 1.5rem;
+  --admin-space-8: 2rem;
+  --admin-space-10: 2.5rem;
+  --admin-card-radius: 1rem;
+  --admin-control-radius: .625rem;
+  --admin-pill-radius: 999px;
+  --admin-control-height: 2.75rem;
+  --admin-page-padding: clamp(1.25rem, 2.2vw, 2.5rem);
+  --admin-shadow: 0 2px 4px rgb(30 20 55 / 2.5%);
+  --admin-overlay-shadow: 0 16px 48px rgb(28 11 44 / 15%);
+  --admin-motion: 160ms;
+}
+
+@media (max-width: 48rem) {
+  .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) { --admin-page-padding: 1rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"]) { --admin-motion: 0ms; }
+}

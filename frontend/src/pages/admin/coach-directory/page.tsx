@@ -10,6 +10,7 @@ import { EnrolmentPage } from '@/pages/users/presentation/EnrolmentPage';
 import { EnrolmentDrawer } from '@/pages/users/presentation/EnrolmentDrawer';
 import { AdminPage } from '../_shared/AdminPage';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
+import { AdminBackgroundFluid } from '@/pages/workspace/admin/AdminBackgroundFluid';
 import { useAuth } from '@/hooks/useAuth';
 import { roleNavMap } from '@/mocks/navigation';
 import deliveryStyles from '@/pages/curriculum/hubs/DeliveryWorkspace.module.css';
@@ -20,12 +21,14 @@ function CoachEditorFrame({ enrolment, onClose, returnFocusTo, children }: { enr
   return enrolment ? <EnrolmentDrawer onClose={onClose} returnFocusTo={returnFocusTo}>{children}</EnrolmentDrawer> : children;
 }
 
-function CurriculumDirectoryPage({ title, subtitle, heroTitle, heroBlurb, stats, actions, children }: ComponentProps<typeof AdminPage>) {
+function CurriculumDirectoryPage({ workspaceRole = 'curriculum', title, subtitle, heroTitle, heroBlurb, stats, actions, children }: ComponentProps<typeof AdminPage>) {
   const { auth } = useAuth();
-  const nav = roleNavMap.curriculum;
-  return <WorkspaceShell role="curriculum" roleLabel={nav.label} navItems={nav.items} workspaceLabel={nav.workspaceLabel}
-    pageTitle={title} pageSubtitle={subtitle} userName={auth.account?.displayName || auth.user?.fullName || 'Platform Admin'} userRole={nav.label}>
-    <main className={deliveryStyles.page}>
+  const role = workspaceRole === 'admin' ? 'admin' : 'curriculum';
+  const nav = roleNavMap[role];
+  return <WorkspaceShell role={role} roleLabel={nav.label} navItems={nav.items} workspaceLabel={nav.workspaceLabel}
+    pageTitle={title} pageSubtitle={subtitle} userName={auth.account?.displayName || auth.user?.fullName || 'Platform Admin'} userRole={role === 'admin' ? 'Super Administrator' : nav.label}>
+    <AdminBackgroundFluid enabled={role === 'admin'}>
+    <main className={`${deliveryStyles.page} ${role === 'admin' ? baseStyles.adminFluidPage : ''}`}>
       <div className={deliveryStyles.watermark} aria-hidden="true" />
       <div className={deliveryStyles.content}>
         <section className={`${deliveryStyles.hero} ${deliveryStyles.glassHero}`} aria-labelledby="coach-directory-title">
@@ -43,6 +46,7 @@ function CurriculumDirectoryPage({ title, subtitle, heroTitle, heroBlurb, stats,
         {children}
       </div>
     </main>
+    </AdminBackgroundFluid>
   </WorkspaceShell>;
 }
 
@@ -51,8 +55,8 @@ export default function CoachDirectoryPage({ workspaceRole = "admin" }: { worksp
   const styles = workspaceRole === 'compliance' ? enrolmentStyles : baseStyles;
   const button = styles.button;
   const primary = `${styles.button} ${styles.primary}`;
-  const Page = workspaceRole === 'compliance' ? EnrolmentPage : workspaceRole === 'curriculum' ? CurriculumDirectoryPage : AdminPage;
-  const [view, setView] = useState<'list' | 'cards'>(workspaceRole === 'curriculum' ? 'cards' : 'list');
+  const Page = workspaceRole === 'compliance' ? EnrolmentPage : CurriculumDirectoryPage;
+  const [view, setView] = useState<'list' | 'cards'>(workspaceRole !== 'compliance' ? 'cards' : 'list');
   const [coaches, setCoaches] = useState<DirectoryCoach[]>([]);
   const [version, setVersion] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -106,8 +110,8 @@ export default function CoachDirectoryPage({ workspaceRole = "admin" }: { worksp
     {...(enrolment ? { directoryLayout: true, heroClassName: enrolmentStyles.hero } : {})}
     heroBlurb={enrolment ? 'Public booking links and bookable session types for every coach.' : 'Manage public booking links for each coach. Super admins, enrolment and curriculum staff can add, edit or remove coaches.'}
     stats={[{ label: 'Coaches', value: enrolment && (loading || error) ? '—' : coaches.length }]}
-    actions={<button className={primary} disabled={Boolean(editing) || busy} onClick={event => { editorTrigger.current = event.currentTarget; setEditing({ name: '', links: emptyLinks() }); }}><Plus size={18} aria-hidden="true" />Add coach</button>}>
-    <div className={`${styles.directory} ${workspaceRole === 'curriculum' ? baseStyles.curriculum : ''}`}>
+    actions={<button className={`${primary} ${baseStyles.heroButton}`} disabled={Boolean(editing) || busy} onClick={event => { editorTrigger.current = event.currentTarget; setEditing({ name: '', links: emptyLinks() }); }}><Plus size={18} aria-hidden="true" />Add coach</button>}>
+    <div className={`${styles.directory} ${!enrolment ? baseStyles.curriculum : ''}`}>
     {error && workspaceRole !== 'compliance' && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">{error}<button className={`${button} ml-4`} disabled={busy} onClick={() => setVersion(value => value + 1)}>Reload directory</button></div>}
     {notice && <p role="status" className="rounded-xl bg-green-50 p-4 text-green-900">{notice}</p>}
     {editing && <CoachEditorFrame enrolment={workspaceRole === 'compliance'} returnFocusTo={editorTrigger.current} onClose={() => { if (!busy && window.confirm('Discard changes to this coach?')) setEditing(null); }}><form aria-label="Coach editor" onSubmit={submit} className={styles.editor}>
@@ -125,19 +129,19 @@ export default function CoachDirectoryPage({ workspaceRole = "admin" }: { worksp
           <label className={enrolmentStyles.selectControl}><CalendarDays size={15} aria-hidden="true" /><select aria-label="Filter booking types" value={bookingType} onChange={event => setBookingType(event.target.value)}><option value="">All booking types</option>{bookingTypes.map(type => <option key={type.key} value={type.key}>{type.label}</option>)}</select></label>
           <p className={enrolmentStyles.resultCount} aria-live="polite">{loading ? <LoadingSkeleton label="Loading coaches…" variant="text" /> : error && !coaches.length ? 'Directory unavailable' : `Showing ${shown.length} of ${coaches.length} coaches`}</p>
         </>}
-        {(workspaceRole === 'compliance' || workspaceRole === 'curriculum') && <div className={enrolment ? enrolmentStyles.viewToggle : baseStyles.viewToggle} role="group" aria-label="Coach directory layout">
+        <div className={enrolment ? enrolmentStyles.viewToggle : baseStyles.viewToggle} role="group" aria-label="Coach directory layout">
           <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}><List size={15} aria-hidden="true" />List</button>
           <button type="button" aria-pressed={view === 'cards'} onClick={() => setView('cards')}><LayoutGrid size={15} aria-hidden="true" />Cards</button>
-        </div>}
+        </div>
       </div>
       {workspaceRole === 'compliance' && <p className={enrolmentStyles.infoStrip}><Info size={14} aria-hidden="true" />A public page means the link is live. It does not confirm appointment slots — check the coach’s availability before promising a learner a time.</p>}
       {error && workspaceRole === 'compliance' && !editing && <div role="alert" className={enrolmentStyles.errorState}><span className={styles.headingIcon}><Users size={22} aria-hidden="true" /></span><h3>{coaches.length ? 'The directory action could not be completed' : 'The coach directory could not be read'}</h3><p>{error}</p><button className={primary} disabled={busy} onClick={() => setVersion(value => value + 1)}>Reload directory</button></div>}
-      {loading ? <p  className={styles.empty}><LoadingSkeleton label="Loading coaches..." variant="rows" /></p> : <div className={`${styles.grid} ${enrolment ? view === 'cards' ? motion.staggerCards : motion.staggerRows : ''}`} data-view={workspaceRole === 'compliance' || workspaceRole === 'curriculum' ? view : undefined}>{shown.map(coach => enrolment ? <EnrolmentCoachCard key={coach.id} coach={coach} busy={busy || Boolean(editing)} onCopy={() => void copy(coach.slug)} onRemove={() => void remove(coach)} onEdit={trigger => { editorTrigger.current = trigger; setEditing({ ...coach, links: { ...emptyLinks(), ...coach.links } }); setNotice(''); }} /> : <article key={coach.id} className={styles.card}>
-        {workspaceRole === 'curriculum' && view === 'list' && <Link className={styles.cardLink} to={coachPagePath(coach.slug)} target="_blank" rel="noopener noreferrer" aria-label={`Open booking page for ${coach.name} (opens in a new tab)`} />}
+      {loading ? <p  className={styles.empty}><LoadingSkeleton label="Loading coaches..." variant="rows" /></p> : <div className={`${styles.grid} ${enrolment ? view === 'cards' ? motion.staggerCards : motion.staggerRows : ''}`} data-view={view}>{shown.map((coach, index) => enrolment ? <EnrolmentCoachCard key={coach.id} coach={coach} busy={busy || Boolean(editing)} onCopy={() => void copy(coach.slug)} onRemove={() => void remove(coach)} onEdit={trigger => { editorTrigger.current = trigger; setEditing({ ...coach, links: { ...emptyLinks(), ...coach.links } }); setNotice(''); }} /> : <article key={coach.id} className={`${styles.card} ${workspaceRole === 'admin' ? baseStyles.cardEnter : ''}`} style={workspaceRole === 'admin' ? { animationDelay: `${index * 45}ms` } : undefined}>
+        {!enrolment && view === 'list' && <Link className={styles.cardLink} to={coachPagePath(coach.slug)} target="_blank" rel="noopener noreferrer" aria-label={`Open booking page for ${coach.name} (opens in a new tab)`} />}
         <div className={styles.cardHeading}><span className={styles.avatar} aria-hidden="true">{coach.name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('')}</span><div><h3>{coach.name}</h3><p>{bookingTypes.filter(type => coach.links[type.key]).length} booking options</p></div><span className={styles.publicBadge}>Public page</span></div>
         <div className={styles.pageAddress}><Link2 size={15} aria-hidden="true" /><span>{coachPagePath(coach.slug)}</span></div>
         <ul className={styles.sessions} aria-label={`Booking options for ${coach.name}`}>{bookingTypes.map(type => <li key={type.key} data-available={Boolean(coach.links[type.key])}><span>{coach.links[type.key] ? <Check size={13} aria-hidden="true" /> : <span aria-hidden="true">–</span>}</span>{type.label}<span className={styles.srOnly}>{coach.links[type.key] ? ': Available' : ': Not available'}</span></li>)}</ul>
-        {workspaceRole === 'curriculum' ? <div className={styles.bookingActions}>
+        {!enrolment ? <div className={styles.bookingActions}>
           {view !== 'list' && <Link className={`${primary} ${styles.openPage}`} to={coachPagePath(coach.slug)} target="_blank" rel="noopener noreferrer">Open booking page<ArrowUpRight size={18} aria-hidden="true" /></Link>}
           <FloatingMenu label={`More actions for ${coach.name}`} panelLabel={`Actions for ${coach.name}`} trigger={<MoreVertical size={18} aria-hidden="true" />} triggerClassName={`${button} ${styles.menuTrigger}`} panelClassName={styles.actionMenu}>
             {close => <>

@@ -71,7 +71,7 @@ export default function AdminDocumentsPage() {
         { label: 'Doc types', value: loading && !data ? '—' : (data?.docTypes.length ?? 0) },
       ]}
     >
-      <div className="bg-[var(--kbc-surface)] rounded-2xl border border-[var(--kbc-border)] p-3 md:p-4 flex flex-col xl:flex-row gap-3 xl:items-center">
+      <div className="admin-filter-bar bg-[var(--kbc-surface)] rounded-2xl border border-[var(--kbc-border)] p-3 md:p-4 flex flex-col xl:flex-row gap-3 xl:items-center">
         <div className="relative flex-1 min-w-0">
           <AppIcon className="ri-search-line absolute left-3 top-1/2 -translate-y-1/2 text-foreground-300 text-sm"></AppIcon>
           <input
@@ -123,7 +123,7 @@ export default function AdminDocumentsPage() {
           : term || docType || signed ? 'No documents match these filters.' : 'No documents have been generated yet.'}
         onRetry={reload}
       >
-        <div className="bg-[var(--kbc-surface)] rounded-2xl border border-[var(--kbc-border)] overflow-hidden">
+        <div className="admin-table-surface bg-[var(--kbc-surface)] rounded-2xl border border-[var(--kbc-border)] overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-[13px]">
               <thead>

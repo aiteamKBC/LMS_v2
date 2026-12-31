@@ -365,7 +365,7 @@ export default function PlatformReportPage() {
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-4">
           {availableSections.map(section => (
-            <div key={section.title} className="bg-[var(--kbc-surface)] rounded-2xl border border-[var(--kbc-border)] overflow-hidden">
+            <div key={section.title} className="admin-table-surface bg-[var(--kbc-surface)] rounded-2xl border border-[var(--kbc-border)] overflow-hidden">
               <div className="px-4 py-3 border-b border-foreground-200/60 flex items-center gap-2.5">
                 <span className="w-8 h-8 rounded-lg bg-primary-100/60 text-primary-600 flex items-center justify-center shrink-0 !bg-none shadow-md shadow-primary-900/10 ring-1 ring-inset ring-primary-200/60">
                   <AppIcon className={`${section.icon} text-sm`}></AppIcon>

@@ -1,4 +1,18 @@
 .directory { display: grid; gap: 22px; color: #321d48; }
+:global(.dashboard-theme[data-workspace-role="admin"]) :global(.super-admin-background-fluid):has(> .adminFluidPage) {
+  background: #fbfafc;
+}
+:global(.dashboard-theme[data-workspace-role="admin"]) .adminFluidPage {
+  background: transparent;
+}
+:global(.dashboard-theme[data-workspace-role="admin"]) :global(.admin-console-page):has(.directory) :global(.workspace-hero-metric),
+:global(.dashboard-theme[data-workspace-role="admin"]) :global(.admin-console-page):has(.directory) :global(.workspace-hero-banner__actions) > .button {
+  box-sizing: border-box;
+  width: 7.5rem;
+  min-width: 7.5rem;
+  height: 4.25rem;
+  min-height: 4.25rem;
+}
 .panel { padding: 28px; border: 1px solid #e9e2f2; border-radius: var(--lms-radius, 16px); background: #fff; box-shadow: 0 5px 24px #38205c05; }
 .toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 20px; margin-bottom: 26px; }
 .sectionTitle, .editorHeading { display: flex; align-items: center; gap: 14px; }
@@ -22,6 +36,37 @@
 .curriculum .grid[data-view='list'] .openPage { margin: 0; }
 .curriculum .grid[data-view='list'] .cardActions { grid-column: 2 / 4; margin: 0; padding: 0; border: 0; }
 .card { display: flex; flex-direction: column; min-width: 0; padding: 24px; border: 1px solid #e6ddef; border-radius: var(--lms-radius, 16px); background: linear-gradient(160deg, #fff, #fcfaff); box-shadow: 0 3px 12px #38205c04; }
+@keyframes cardEnter {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.cardEnter { animation: cardEnter 420ms cubic-bezier(.22, .9, .28, 1) backwards; }
+.cardEnter:focus-within { animation: none; }
+@media (prefers-reduced-motion: reduce) { .cardEnter { animation: none; } }
+
+/* Classic presentation for the admin directory; the same component also
+   renders the curriculum and enrolment directories. */
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) :global(.admin-console-page) .directory { color: var(--admin-text); gap: var(--admin-space-5); }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) :global(.admin-console-page) .panel { padding: 0; border: 0; background: transparent; box-shadow: none; }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) :global(.admin-console-page) .toolbar {
+  gap: var(--admin-space-4);
+  margin-bottom: var(--admin-space-5);
+  padding: var(--admin-space-6);
+  border: 1px solid var(--admin-border-light);
+  border-radius: var(--admin-card-radius);
+  background: var(--admin-surface);
+  box-shadow: var(--admin-shadow);
+}
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) :global(.admin-console-page) .sectionTitle h2 { color: var(--admin-text); font-size: 1.125rem; }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) :global(.admin-console-page) .sectionTitle p { color: var(--admin-text-muted); }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) :global(.admin-console-page) .headingIcon { color: var(--admin-primary); background: var(--admin-primary-soft); }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) :global(.admin-console-page) .search { min-height: var(--admin-control-height); border-color: var(--admin-border); border-radius: var(--admin-control-radius); background: var(--admin-surface); }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) :global(.admin-console-page) .card { padding: var(--admin-space-6); border-color: var(--admin-border-light); border-radius: var(--admin-card-radius); background: var(--admin-surface); box-shadow: var(--admin-shadow); }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) :global(.admin-console-page) .avatar { color: var(--admin-primary); background: var(--admin-primary-soft); }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) :global(.admin-console-page) .pageAddress { background: var(--admin-surface-subtle); border-color: var(--admin-border-light); color: var(--admin-text-secondary); }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) :global(.admin-console-page) .publicBadge { color: var(--admin-success); background: var(--admin-success-soft); }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) :global(.admin-console-page) .primary { background: var(--admin-primary); border-color: var(--admin-primary); }
+:global(html:not([data-theme="dark"])) :global(.dashboard-theme[data-workspace-role="admin"]:has(> aside[data-workspace-role="admin"])) :global(.admin-console-page) .primary:hover:not(:disabled) { background: var(--admin-primary-hover); border-color: var(--admin-primary-hover); }
 .cardHeading { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .avatar { width: 48px; height: 48px; display: grid; place-items: center; flex-shrink: 0; border-radius: var(--lms-radius, 16px); background: #ece1fa; color: #673399; font-size: 17px; font-weight: 750; }
 .cardHeading > div { flex: 1; min-width: 80px; }
@@ -62,6 +107,31 @@
 .button:focus-visible { outline: 3px solid #b28dd5; outline-offset: 3px; }
 .srOnly { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 .heroActions { position: relative; z-index: 1; grid-column: 2; grid-row: 1 / 3; }
+:global(.dashboard-theme[data-workspace-role="admin"]) .heroActions .heroButton {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+:global(.dashboard-theme[data-workspace-role="admin"]) .heroActions .heroButton:not(:disabled)::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: var(--admin-button-hover-x, 50%);
+  top: var(--admin-button-hover-y, 50%);
+  width: 300%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #2f1048;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(0);
+  transition: transform 650ms cubic-bezier(.2, .75, .2, 1);
+}
+:global(.dashboard-theme[data-workspace-role="admin"]) .heroActions .heroButton:not(:disabled):is(:hover, :focus-visible)::before {
+  transform: translate(-50%, -50%) scale(1);
+}
+@media (prefers-reduced-motion: reduce) {
+  :global(.dashboard-theme[data-workspace-role="admin"]) .heroActions .heroButton:not(:disabled)::before { transition: none; }
+}
 .curriculumSummary { position: relative; z-index: 1; grid-column: 1; margin-top: 4px; }
 .curriculumSummary > div { display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border: 1px solid #dfd2ed; border-radius: 999px; background: #ffffffc9; color: #70409f; }
 .curriculumSummary span { color: #62556f; font-size: 12px; font-weight: 600; }

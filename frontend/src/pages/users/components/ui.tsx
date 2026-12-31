@@ -30,7 +30,7 @@ export function ActionLink({ label, onClick, icon, danger = false }: { label: st
 }
 
 // ---- Workspace hero banner ----
-export function Hero({ icon, title, subtitle, right }: { icon: string; title: string; subtitle?: ReactNode; right?: ReactNode }) {
+export function Hero({ icon, title, subtitle, right }: { icon?: string; title: string; subtitle?: ReactNode; right?: ReactNode }) {
   return (
     <div
       className="workspace-page-hero relative overflow-hidden rounded-2xl border border-foreground-200/60 bg-background-50 shadow-lg shadow-foreground-950/10"
@@ -38,9 +38,9 @@ export function Hero({ icon, title, subtitle, right }: { icon: string; title: st
       <div className="absolute inset-x-0 top-0 h-px bg-primary-200/70" />
       <div className="absolute inset-x-0 bottom-0 h-px bg-foreground-200/60" />
       <div className="relative p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center gap-5">
-        <span className="w-14 h-14 rounded-2xl bg-primary-50 border border-primary-100/70 flex items-center justify-center shrink-0">
+        {icon && <span className="w-14 h-14 rounded-2xl bg-primary-50 border border-primary-100/70 flex items-center justify-center shrink-0">
           <AppIcon className={`${icon} text-primary-600 text-2xl`} />
-        </span>
+        </span>}
         <div className="flex-1 min-w-0">
           <h2 className="text-lg font-heading font-bold text-foreground-950 mb-1">{title}</h2>
           {subtitle && <div className="text-[13px] text-foreground-500 leading-relaxed">{subtitle}</div>}

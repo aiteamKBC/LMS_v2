@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { FileCheck2, Paintbrush } from 'lucide-react';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
+import { AdminBackgroundFluid } from '@/pages/workspace/admin/AdminBackgroundFluid';
 import { PageContainer } from '@/components/ui/PageContainer';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { AdminPageHeader } from '../_shared/AdminPage';
@@ -501,6 +502,7 @@ export default function CertificateBuilderPage() {
       userName="Super Admin"
       userRole="Super Admin"
     >
+      <AdminBackgroundFluid>
       <PageContainer className={`min-w-0 ${styles.page}`}>
         <div role="tablist" aria-label="Certificate sections" className={styles.tabs}>
           {(['builder', 'issued'] as const).map(value => <button key={value} type="button" role="tab" id={`certificate-tab-${value}`}
@@ -824,6 +826,7 @@ export default function CertificateBuilderPage() {
         </div>
         </div>
       </PageContainer>
+      </AdminBackgroundFluid>
     </WorkspaceShell>
   );
 }

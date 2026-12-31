@@ -106,7 +106,7 @@ export default function EngagementFeedbacksPage() {
           title="Feedbacks"
           description="A combined, read-only view of the feedback currently available across engagement events and learner progress updates."
           icon="ri-chat-quote-line"
-          imageUrl="https://readdy.ai/api/search-image?query=professional%20team%20reviewing%20learner%20feedback%20analytics%20on%20a%20clean%20modern%20workspace%20dashboard&width=400&height=160&seq=feedbacks-01&orientation=landscape"
+          imageUrl="/assets/admin-banners/evidence.png"
           imageAlt="Feedbacks"
           stats={[
             { label: 'Feedbacks', value: String(FEEDBACK_RECORDS.length) },

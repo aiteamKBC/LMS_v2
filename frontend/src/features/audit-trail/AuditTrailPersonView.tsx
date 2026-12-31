@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
+import { AdminBackgroundFluid } from '@/pages/workspace/admin/AdminBackgroundFluid';
 import {
   fetchPersonActivity,
   type CurriculumActivityPage,
@@ -329,7 +330,8 @@ export default function AuditTrailPersonView({ scope }: { scope: AuditTrailScope
       backFallbackHref={scope.basePath}
       breadcrumbCurrentLabel={person?.name || email}
     >
-      <div className="min-h-full space-y-4 bg-background-100 p-4 sm:p-5 lg:p-6">
+      <AdminBackgroundFluid enabled={scope.role === 'admin'}>
+      <div className={`min-h-full space-y-4 p-4 sm:p-5 lg:p-6 ${scope.role === 'admin' ? '' : 'bg-background-100'}`}>
         <EntityHero
           eyebrow="Audit trail"
           title={person?.name || email || 'Person'}
@@ -430,6 +432,7 @@ export default function AuditTrailPersonView({ scope }: { scope: AuditTrailScope
           </>
         )}
       </div>
+      </AdminBackgroundFluid>
     </WorkspaceShell>
   );
 }

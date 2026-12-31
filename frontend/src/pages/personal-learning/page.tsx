@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, BookOpen, CalendarDays, GraduationCap, Info, Play, RefreshCw, UserRoundCheck } from 'lucide-react';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
+import { AdminBackgroundFluid } from '@/pages/workspace/admin/AdminBackgroundFluid';
 import { roleNavMap } from '@/mocks/navigation';
 import { useAuth } from "@/hooks/useAuth";
 import { personalLearningJson, rememberPersonalLearning } from '@/lib/personalLearning';
@@ -33,6 +34,7 @@ export default function PersonalCoursesPage() {
   }, [accountId, allowed, reload]);
   const nav = roleNavMap.admin;
   return <WorkspaceShell role="admin" roleLabel={nav.label} navItems={nav.items} pageTitle="My Courses" pageSubtitle="Your personal learning" userRole="Admin · Learner">
+    <AdminBackgroundFluid>
     <div className={`${motion.page} ${styles.page}`}>
       <header className={`${styles.hero} ${motion.cardEnter}`}>
         <div className={styles.heroCopy}>
@@ -74,5 +76,6 @@ export default function PersonalCoursesPage() {
       </section>
       <p className={styles.privacyNote}><Info size={18} aria-hidden="true" /><span>Study using the learner's course pages. Your personal progress and certificates stay separate from official study reports and Teams invitations.</span></p>
     </div>
+    </AdminBackgroundFluid>
   </WorkspaceShell>;
 }

@@ -50,9 +50,9 @@ export default function AdminRolesPage() {
       ]}
     >
       <DataPanel loading={loading && !data} error={error} empty={roles.length === 0} onRetry={reload}>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="admin-role-grid grid grid-cols-1 lg:grid-cols-2 gap-4">
           {roles.map(role => (
-            <div key={role.id} className="bg-[var(--kbc-surface)] rounded-2xl border border-[var(--kbc-border)] p-5">
+            <div key={role.id} className="admin-role-card bg-[var(--kbc-surface)] rounded-2xl border border-[var(--kbc-border)] p-5">
               <div className="flex items-start gap-3 mb-4">
                 <span className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 shadow-md shadow-primary-900/10 ring-1 ring-inset ${ROLE_ICON_STYLES[role.id] || 'bg-primary-100 text-primary-600'}`}>
                   <AppIcon name={ROLE_ICONS[role.id] || 'ri-user-line'} className="h-5 w-5" aria-hidden="true" />
@@ -69,7 +69,7 @@ export default function AdminRolesPage() {
                 <span className="text-2xl font-heading font-semibold text-foreground-900 shrink-0">{role.counts.total ?? 0}</span>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 mb-4">
+              <div className="admin-role-counts grid grid-cols-3 gap-2 mb-4">
                 <Count label="Active" value={role.counts.active ?? 0} tone="ok" />
                 <Count label="Invited" value={role.counts.invited ?? 0} tone="neutral" />
                 <Count label="Suspended" value={role.counts.suspended ?? 0} tone={(role.counts.suspended ?? 0) > 0 ? 'bad' : 'neutral'} />

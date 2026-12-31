@@ -366,7 +366,7 @@ export default function EngagementClubsPage() {
           title="Learner Clubs"
           description={`${clubs.length} location-based clubs. ${totalMembers} learners joined. ${scheduledCount} meetings scheduled, ${unscheduledCount} awaiting a date. Clubs are grouped by where learners live so meeting up locally is easy — no travel required.`}
           icon="ri-team-line"
-          imageUrl="https://readdy.ai/api/search-image?query=UK%20learner%20clubs%20group%20collaboration%20teamwork%20warm%20modern%20office%20professional&width=400&height=160&seq=clubs-01&orientation=landscape"
+          imageUrl="/assets/admin-banners/evidence.png"
           imageAlt="Learner Clubs"
           stats={[{ label: 'Clubs', value: String(clubs.length) }, { label: 'Members', value: String(totalMembers) }, { label: 'Scheduled', value: String(scheduledCount) }]}
         />

@@ -14,6 +14,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { RowsSkeleton } from '@/components/feature/Skeletons';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { WorkspaceHeroBanner } from '@/components/feature/WorkspaceHeroBanner';
+import { AdminBackgroundFluid } from '@/pages/workspace/admin/AdminBackgroundFluid';
 
 
 
@@ -52,25 +53,28 @@ export function AdminPage({
       userName={auth.account?.displayName || auth.user?.fullName || 'Platform Admin'}
       userRole={workspaceRole === "admin" ? "Super Administrator" : adminNav.label}
     >
+      <AdminBackgroundFluid enabled={workspaceRole === 'admin'}>
       <div className="admin-console-page min-w-0 space-y-4 p-3 md:space-y-5 md:p-6 [&_table_th]:!bg-primary-50/60 [&_table_th]:!font-semibold [&_table_th]:!text-primary-700 [&_tbody_tr:hover]:!bg-primary-50/40">
-        <AdminPageHeader title={heroTitle} description={heroBlurb} icon={icon} stats={stats} actions={actions} />
+        <AdminPageHeader title={heroTitle} description={heroBlurb} icon={icon} showIcon={workspaceRole !== 'admin'} stats={stats} actions={actions} />
         {children}
       </div>
+      </AdminBackgroundFluid>
     </WorkspaceShell>
   );
 }
 
 /** Presentation shared by the console and the certificate editor. */
-export function AdminPageHeader({ title, description, icon, stats, actions, eyebrow = 'Administration' }: {
+export function AdminPageHeader({ title, description, icon, showIcon = false, stats, actions, eyebrow = 'Administration' }: {
   title: string;
   description: ReactNode;
   icon: string;
+  showIcon?: boolean;
   stats?: HeroStat[];
   actions?: ReactNode;
   eyebrow?: string;
 }) {
   return (
-    <WorkspaceHeroBanner heading="h1" title={title} description={description} icon={icon} eyebrow={eyebrow} stats={stats} actions={actions} />
+    <WorkspaceHeroBanner heading="h1" title={title} description={description} icon={showIcon ? icon : ''} eyebrow={eyebrow} stats={stats} actions={actions} />
   );
 }
 
@@ -94,14 +98,14 @@ export function DataPanel({
     // console page, so what is arriving is always a list of things — and the
     // page keeps its height instead of collapsing and jumping back.
     return (
-      <div className={`rounded-2xl border border-[var(--kbc-border)] bg-[var(--kbc-surface)] p-5 ${className}`}>
+      <div className={`admin-data-loading rounded-2xl border border-[var(--kbc-border)] bg-[var(--kbc-surface)] p-5 ${className}`}>
         {skeleton ?? <RowsSkeleton rows={5} />}
       </div>
     );
   }
   if (error) {
     return (
-      <div className={`bg-red-50 rounded-xl border border-red-200/60 p-8 text-center ${className}`}>
+      <div className={`admin-data-error bg-red-50 rounded-xl border border-red-200/60 p-8 text-center ${className}`}>
         <span className="w-10 h-10 rounded-xl bg-red-100 flex items-center justify-center mx-auto mb-3">
           <AppIcon className="ri-error-warning-line text-red-600 text-lg"></AppIcon>
         </span>
@@ -117,7 +121,7 @@ export function DataPanel({
   }
   if (empty) {
     return (
-      <div className={`rounded-2xl border border-[var(--kbc-border)] bg-[var(--kbc-surface)] p-10 text-center ${className}`}>
+      <div className={`admin-data-empty rounded-2xl border border-[var(--kbc-border)] bg-[var(--kbc-surface)] p-10 text-center ${className}`}>
         <span className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-primary-100/60 text-primary-600 shadow-md shadow-primary-900/10">
           <AppIcon name={emptyIcon} className="text-lg" aria-hidden="true" />
         </span>
@@ -137,7 +141,7 @@ export function StatusBadge({ status, tone }: { status: string; tone: 'ok' | 'ba
     neutral: 'bg-primary-50/60 text-primary-700 border-primary-200/60',
   };
   return (
-    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap capitalize ${map[tone]}`}>
+    <span className={`admin-status-badge admin-status-badge--${tone} text-[10px] font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap capitalize ${map[tone]}`}>
       {status}
     </span>
   );
@@ -146,7 +150,7 @@ export function StatusBadge({ status, tone }: { status: string; tone: 'ok' | 'ba
 /** Card explaining that a screen reports rather than configures. */
 export function SourceNote({ children }: { children: ReactNode }) {
   return (
-    <div className="flex items-start gap-2.5 rounded-xl border border-primary-200/40 bg-primary-50/40 p-3.5">
+    <div className="admin-source-note flex items-start gap-2.5 rounded-xl border border-primary-200/40 bg-primary-50/40 p-3.5">
       <AppIcon className="ri-information-line mt-0.5 shrink-0 text-sm text-primary-600" aria-hidden="true"></AppIcon>
       <p className="text-[11px] text-foreground-500 leading-relaxed">{children}</p>
     </div>
@@ -162,7 +166,7 @@ export function Pager({ page, pageSize, count, onPage }: {
   const from = (page - 1) * pageSize + 1;
   const to = Math.min(page * pageSize, count);
   return (
-    <div className="px-4 py-3 border-t border-background-100/60 flex items-center justify-between gap-3 flex-wrap">
+    <div className="admin-pager px-4 py-3 border-t border-background-100/60 flex items-center justify-between gap-3 flex-wrap">
       <p className="text-[11px] text-foreground-400">Showing {from}–{to} of {count}</p>
       <div className="flex items-center gap-2">
         <button

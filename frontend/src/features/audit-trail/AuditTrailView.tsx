@@ -6,6 +6,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
+import { AdminBackgroundFluid } from '@/pages/workspace/admin/AdminBackgroundFluid';
 import { WorkspaceHeroBanner } from '@/components/feature/WorkspaceHeroBanner';
 import { auditEventHref, auditFieldLabel, auditFieldValueLabel, auditValueLabel, auditValueTitle, clockLabel, durationLabel, spanLabel, stampLabel, timeMetaLabel } from './activityTime';
 import { useAuditRecordNames } from './auditNames';
@@ -687,6 +688,7 @@ export default function AuditTrailView({ scope }: { scope: AuditTrailScope }) {
       pageTitle="Audit Trail"
       pageSubtitle={`Who used ${scope.subjectLabel}, and what they changed`}
     >
+      <AdminBackgroundFluid enabled={scope.role === 'admin'}>
       <div className="min-h-full min-w-0 space-y-4 p-3 md:space-y-5 md:p-6">
         <AuditTrailOverview
           scope={scope}
@@ -952,6 +954,7 @@ export default function AuditTrailView({ scope }: { scope: AuditTrailScope }) {
         )}
         </>)}
       </div>
+      </AdminBackgroundFluid>
     </WorkspaceShell>
   );
 }

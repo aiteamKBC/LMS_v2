@@ -147,7 +147,7 @@ export default function AdminEmailDeliveryPage() {
       )}
 
       {/* Filters */}
-      <div className="bg-[var(--kbc-surface)] rounded-2xl border border-[var(--kbc-border)] p-3 md:p-4 flex flex-col xl:flex-row gap-3 xl:items-center">
+      <div className="admin-filter-bar bg-[var(--kbc-surface)] rounded-2xl border border-[var(--kbc-border)] p-3 md:p-4 flex flex-col xl:flex-row gap-3 xl:items-center">
         <select
           value={kind}
           onChange={e => { setKind(e.target.value); setPage(1); }}
@@ -182,7 +182,7 @@ export default function AdminEmailDeliveryPage() {
         emptyMessage={status || kind ? 'No emails match these filters.' : 'No invitations or resets have been issued yet.'}
         onRetry={reload}
       >
-        <div className="bg-[var(--kbc-surface)] rounded-2xl border border-[var(--kbc-border)] overflow-hidden">
+        <div className="admin-table-surface bg-[var(--kbc-surface)] rounded-2xl border border-[var(--kbc-border)] overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-[13px]">
               <thead>

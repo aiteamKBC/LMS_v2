@@ -23,6 +23,7 @@ import { AppIcon } from '@/components/feature/AppIcon';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { WorkspaceHeroBanner } from '@/components/feature/WorkspaceHeroBanner';
 import { WorkspaceDashboardLayout } from '@/components/feature/WorkspaceDashboardLayout';
+import { AdminBackgroundFluid } from './AdminBackgroundFluid';
 import { roleNavMap } from '@/mocks/navigation';
 import { ResendInvitationButton } from '@/pages/admin/_shared/ResendInvitation';
 import { canResendInvitation } from "@/pages/admin/_shared/ResendInvitation.helpers";
@@ -131,11 +132,11 @@ export default function AdminDashboard() {
   /** Re-read just the audit feed — a re-send writes a new row to it. */
   const reloadAudit = () => setAuditTick(t => t + 1);
 
-  const acc = overview?.accounts;
+  const acc = overview?.accounts.available ? overview.accounts : undefined;
   const people = overview?.people;
   const subtitle = overview
-    ? `${acc?.total ?? 0} sign-in accounts · ${people?.learners ?? 0} learners · ${people?.employers ?? 0} employers`
-    : <LoadingSkeleton label={'Loading platform records…'} />;
+    ? `${acc ? `${acc.total} sign-in accounts` : 'Accounts unavailable'} · ${people?.available ? `${people.learners} learners · ${people.employers} employers` : 'People data unavailable'}`
+    : <LoadingSkeleton label="Loading platform records…" variant="text" />;
 
   // Things that genuinely warrant attention, derived from real rows only.
   //
@@ -205,168 +206,19 @@ export default function AdminDashboard() {
       userName={auth.account?.displayName || auth.user?.fullName || 'Platform Admin'}
       userRole="Super Administrator"
     >
-      <WorkspaceDashboardLayout className="super-admin-dashboard" overview={<>
-
-          <div className="flex items-center gap-3 border-b border-[var(--kbc-border)] pb-5">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary-100 text-primary-600">
-              <AppIcon className="ri-shield-user-line text-xl" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <p className="break-words text-sm font-semibold text-foreground-900">{auth.account?.displayName || auth.user?.fullName || 'Platform Admin'}</p>
-              <p className="mt-0.5 text-xs text-foreground-500">Super Administrator</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 py-4 text-[11px] text-foreground-500">
-            <AppIcon className="ri-time-line text-sm text-primary-500" aria-hidden="true" />
-            <span>{overview ? <>Updated {timeAgo(overview.generatedAt)}</> : 'Platform overview'}</span>
-          </div>
-          <div className="space-y-6 divide-y divide-[var(--kbc-border)] [&>section:not(:first-child)]:pt-5">
-            {/* Invitations */}
-            <section className="min-w-0 space-y-3">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-heading font-semibold text-foreground-900">Invitations</h3>
-                <Link to="/admin/notifications" className="inline-flex items-center gap-1 rounded-md bg-primary-50 px-2 py-1 text-[10px] font-medium whitespace-nowrap text-primary-600 transition-colors hover:bg-primary-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">Email log <AppIcon className="ri-arrow-right-line text-[10px]"></AppIcon></Link>
-              </div>
-              {overview ? (
-                <div className="grid grid-cols-3 gap-2">
-                  <RailFigure value={overview.invitations.pending} label="Pending" tone="neutral" />
-                  <RailFigure value={overview.invitations.expired} label="Expired" tone={overview.invitations.expired > 0 ? 'warn' : 'neutral'} />
-                  <RailFigure value={overview.invitations.failed} label="Failed" tone={overview.invitations.failed > 0 ? 'bad' : 'neutral'} />
-                </div>
-              ) : loading ? (
-                <div className="grid grid-cols-3 gap-2">
-                  {Array.from({ length: 3 }).map((_, index) => (
-                    <div key={index} className="space-y-2">
-                      <SkeletonBlock className="h-5 w-10" />
-                      <SkeletonBlock className="h-2.5 w-20" />
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-[12px] text-foreground-400 py-2">Unavailable.</p>
-              )}
-            </section>
-
-            {/* Audit trail */}
-            <section className="min-w-0 space-y-3">
-              <div className={`flex flex-wrap items-center justify-between gap-2 ${recentEventsOpen ? 'mb-4' : ''}`}>
-                <h3 className="text-sm font-heading font-semibold text-foreground-900">
-                  <button
-                    type="button"
-                    onClick={() => setRecentEventsOpen(open => !open)}
-                    aria-expanded={recentEventsOpen}
-                    aria-controls="super-admin-recent-events-content"
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md text-left transition-colors hover:text-primary-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
-                  >
-                    <span>Recent access events</span>
-                    <AppIcon className={recentEventsOpen ? 'ri-arrow-down-s-line text-xs text-foreground-400' : 'ri-arrow-right-s-line text-xs text-foreground-400'} aria-hidden="true"></AppIcon>
-                  </button>
-                </h3>
-                <Link to="/admin/access-logs" className="inline-flex items-center gap-1 rounded-md bg-primary-50 px-2 py-1 text-[10px] font-medium whitespace-nowrap text-primary-600 transition-colors hover:bg-primary-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">Full log <AppIcon className="ri-arrow-right-line text-[10px]"></AppIcon></Link>
-              </div>
-              {recentEventsOpen && (
-                <div id="super-admin-recent-events-content">
-                  {audit.length === 0 ? (
-                    <p className="text-[12px] text-foreground-400 py-6 text-center">
-                      {loading ? <LoadingSkeleton label="Loading audit trail…" variant="text" /> : 'No access events recorded yet.'}
-                    </p>
-                  ) : (
-                    <div className="max-h-96 space-y-1 overflow-y-auto rounded-xl bg-primary-50/60 p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" tabIndex={0} role="region" aria-label="Recent access events">
-                      {audit.map(entry => (
-                        <div key={entry.id} className="grid grid-cols-[2rem_minmax(0,1fr)] items-start gap-x-2.5 gap-y-1 rounded-lg p-2 transition-colors hover:bg-[var(--kbc-surface)]">
-                          <span className={`flex h-8 w-8 items-center justify-center rounded-full shrink-0 ${
-                            entry.severity === 'critical' ? 'bg-red-100 text-red-600' : entry.severity === 'warning' ? 'bg-amber-100 text-amber-600' : 'bg-primary-100 text-primary-600'
-                          }`}><AppIcon className="ri-user-line text-sm" aria-hidden="true" /></span>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-[12px] font-medium text-foreground-800">
-                              {eventLabel(entry.event)}
-                              {!entry.succeeded && <span className="mt-0.5 block text-[10px] font-medium text-red-600">failed{entry.reason ? ` · ${entry.reason}` : ''}</span>}
-                            </p>
-                            <p className="mt-0.5 break-all text-[11px] text-foreground-500">{entry.email || 'unknown address'}</p>
-                          </div>
-                          <div className="col-start-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <p className="text-[10px] text-foreground-400 whitespace-nowrap">{timeAgo(entry.createdAt)}</p>
-                            {entry.ipAddress && <p className="text-[10px] text-foreground-400 whitespace-nowrap">{entry.ipAddress}</p>}
-                            {/* A failed invitation is the one access-log row an
-                                administrator can actually act on from here. */}
-                            {canResendInvitation(entry) && (
-                              <ResendInvitationButton entry={entry} onResent={reloadAudit} />
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </section>
-            {/* System status */}
-            <section className="min-w-0 space-y-3">
-              <div className="flex items-center justify-between mb-1">
-                <h3 className="text-sm font-heading font-semibold text-foreground-900">System status</h3>
-                <Link to="/admin/system" className="inline-flex items-center gap-1 rounded-md bg-primary-50 px-2 py-1 text-[10px] font-medium whitespace-nowrap text-primary-600 transition-colors hover:bg-primary-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">Details <AppIcon className="ri-arrow-right-line text-[10px]"></AppIcon></Link>
-              </div>
-              <p className="text-[11px] leading-relaxed text-foreground-500">Whether each subsystem is configured in this deployment.</p>
-              <div className="divide-y divide-[var(--kbc-border)]">
-                {system ? system.checks.map(check => (
-                  <div key={check.id} className="flex items-start gap-2.5 py-3 first:pt-0 last:pb-0">
-                    <span className={`mt-0.5 w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
-                      check.configured ? 'bg-emerald-100 text-emerald-600' : 'bg-amber-100 text-amber-600'
-                    }`}>
-                      <AppIcon className={`${check.configured ? 'ri-check-line' : 'ri-alert-line'} text-xs`}></AppIcon>
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs font-medium text-foreground-800">{check.name}</p>
-                      <p className="mt-0.5 break-words text-[11px] leading-relaxed text-foreground-500">{check.detail}</p>
-                    </div>
-                  </div>
-                )) : (
-                  <p className="text-[12px] text-foreground-400 py-2">{loading ? 'Checking…' : 'Unavailable.'}</p>
-                )}
-              </div>
-            </section>
-
-            {/* Documents */}
-            {overview?.documents.available && (
-              <section className="min-w-0 space-y-3">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-heading font-semibold text-foreground-900">Compliance documents</h3>
-                  <Link to="/admin/documents" className="inline-flex items-center gap-1 rounded-md bg-primary-50 px-2 py-1 text-[10px] font-medium whitespace-nowrap text-primary-600 transition-colors hover:bg-primary-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">Browse <AppIcon className="ri-arrow-right-line text-[10px]"></AppIcon></Link>
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <RailFigure value={overview.documents.total} label="Stored" tone="neutral" />
-                  <RailFigure value={overview.documents.signed} label="Signed" tone="ok" />
-                  <RailFigure value={overview.documents.last30d} label="Last 30d" tone="neutral" />
-                </div>
-              </section>
-            )}
-
-            {/* Delivery — only when the Learner schema is provisioned */}
-            {overview?.delivery.available && (
-              <section className="min-w-0 space-y-3">
-                <h3 className="text-sm font-heading font-semibold text-foreground-900 mb-4">Learner delivery</h3>
-                <div className="grid grid-cols-2 gap-2">
-                  <RailFigure value={overview.delivery.activeLearners} label="Active" tone="ok" />
-                  <RailFigure value={overview.delivery.inactiveLearners} label="Archived" tone="neutral" />
-                </div>
-              </section>
-            )}
-          </div>
-
-      </>}>
-        <div className="flex flex-col justify-between gap-3 min-[1800px]:flex-row min-[1800px]:items-end">
-          <div>
-            <h1 className="font-heading text-2xl font-bold tracking-tight text-foreground-950 md:text-3xl">Welcome back, Super Admin</h1>
-            <p className="mt-1 text-[11px] text-foreground-500 md:text-xs">Monitor platform health, user engagement and system performance in real time.</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Link
-              to="/workspace/admin/certificates"
-              className="inline-flex h-10 items-center gap-2 rounded-xl border border-primary-600 bg-[var(--kbc-primary)] px-3.5 text-xs font-extrabold text-white shadow-sm transition-smooth hover:-translate-y-0.5 hover:border-primary-700 hover:bg-[var(--kbc-primary-deep)] hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
-            >
-              <AppIcon className="ri-award-line text-base"></AppIcon>
-              Certificate Builder
-            </Link>
+      <AdminBackgroundFluid>
+      <WorkspaceDashboardLayout className="super-admin-dashboard">
+        <div className="super-admin-hero-wrap">
+        <WorkspaceHeroBanner
+          title="Platform overview"
+          heading="h1"
+          description="Accounts, access and platform records"
+          icon=""
+          visual={<span className="super-admin-updated inline-flex items-center gap-1.5 text-[11px] font-medium">
+              <AppIcon className="ri-time-line shrink-0 text-sm" aria-hidden="true" />
+              <span>{overview ? <>Updated {timeAgo(overview.generatedAt)}</> : 'Reading platform records…'}</span>
+            </span>}
+        />
             <div className="super-admin-filters-anchor relative">
               <button
                 type="button"
@@ -441,45 +293,7 @@ export default function AdminDashboard() {
                 </div>
               )}
             </div>
-          </div>
         </div>
-
-        <div className="super-admin-hero-row grid grid-cols-1 items-stretch gap-3 min-[1800px]:grid-cols-[minmax(0,3fr)_minmax(20rem,2fr)]">
-        <WorkspaceHeroBanner
-          title="Platform Control"
-          description="Accounts, access and platform records"
-          eyebrow="Administration"
-          icon=""
-          footer={<span className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-primary-200/60 bg-primary-100/60 px-3 py-1.5 text-[11px] font-medium text-primary-700">
-              <AppIcon className="ri-time-line shrink-0 text-sm" aria-hidden="true" />
-              <span>{overview ? <>Updated {timeAgo(overview.generatedAt)}</> : 'Reading platform records…'}</span>
-            </span>}
-          visual={<div aria-hidden="true" className="pointer-events-none relative hidden h-32 w-44 shrink-0 sm:block">
-            <div className="absolute left-8 top-12 h-16 w-24 rotate-[28deg] rounded-xl border border-primary-100 bg-[var(--kbc-surface)] shadow-[0_18px_28px_rgba(54,18,130,0.10)]" />
-            <div className="absolute left-5 top-7 h-16 w-24 rotate-[28deg] rounded-xl border border-primary-100 bg-[var(--kbc-surface)]" />
-            <div className="absolute left-[4.25rem] top-7 flex h-10 w-10 items-center justify-center rounded-xl border border-primary-100 bg-[var(--kbc-surface)] text-primary-600 shadow-sm">
-              <AppIcon className="ri-stack-line text-lg" aria-hidden="true" />
-            </div>
-            <span className="absolute left-1 top-5 h-2 w-2 rounded-full bg-primary-200/60" />
-            <span className="absolute right-2 top-9 h-2 w-2 rounded-full bg-primary-200/60" />
-            <span className="absolute right-8 bottom-2 h-2 w-2 rounded-full bg-primary-200/60" />
-          </div>}
-        />
-
-        <section className="super-admin-quick-actions flex h-full flex-col rounded-xl border border-foreground-200/70 bg-background-50 p-3 shadow-sm md:p-3.5">
-          <div className="mb-1.5 flex items-center gap-2"><AppIcon className="ri-flashlight-line text-sm text-primary-600"></AppIcon><h2 className="font-heading text-sm font-semibold text-foreground-900">Quick actions</h2></div>
-          <div className="super-admin-quick-actions__grid grid grid-cols-1 gap-x-6 sm:grid-cols-2">
-            <QuickAction href="/admin/users" icon="ri-user-add-line" label="Invite new user" />
-            <QuickAction href="/admin/access-logs" icon="ri-shield-check-line" label="View audit logs" />
-            <QuickAction href="/curriculum/cohorts" icon="ri-group-line" label="Create cohort" />
-            <QuickAction href="/admin/roles" icon="ri-shield-star-line" label="Manage roles" />
-            <QuickAction href="/admin/platform-report" icon="ri-file-chart-line" label="Generate platform report" />
-            <QuickAction href="/admin/platform-report" icon="ri-download-2-line" label="Export data" />
-            <QuickAction href="/workspace/admin/certificates" icon="ri-award-line" label="Certificate builder" />
-          </div>
-        </section>
-        </div>
-
         {error && (
           <div className="bg-red-50 border border-red-200/60 rounded-xl p-4 flex items-start gap-3">
             <span className="w-8 h-8 rounded-lg bg-red-100 flex items-center justify-center shrink-0">
@@ -498,7 +312,7 @@ export default function AdminDashboard() {
         )}
 
         {/* Alerts are surfaced from the Filters control above. */}
-        {!loading && overview && attention.length === 0 && (
+        {!loading && overview && acc && attention.length === 0 && (
           <div className="bg-emerald-50/80 border border-emerald-200/50 rounded-xl p-3.5 flex items-center gap-3">
             <span className="w-8 h-8 rounded-lg bg-emerald-100 flex items-center justify-center shrink-0">
               <AppIcon className="ri-check-line text-emerald-600 text-sm"></AppIcon>
@@ -509,59 +323,34 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        {/* ============================================================ */}
-        {/* Stat cards                                                    */}
-        {/* ============================================================ */}
-        <div className="super-admin-stat-grid grid grid-cols-2 gap-3 min-[1600px]:grid-cols-4">
-          <MiniStat loading={loading} label="Sign-in accounts" value={acc?.total} sub={`${acc?.active ?? 0} able to sign in`} icon="ri-user-star-line" color="primary" href="/admin/users" />
-          <MiniStat loading={loading} label="Active last 30 days" value={acc?.activeLast30d} sub={`${acc?.liveSessions ?? 0} live sessions`} icon="ri-activity-line" color="primary" href="/admin/access-logs" />
-          <MiniStat loading={loading} label="Awaiting first sign-in" value={acc?.neverSignedIn} sub={`${overview?.invitations.pending ?? 0} invitations pending`} icon="ri-mail-line" color="amber" href="/admin/users?status=invited" />
-          <MiniStat loading={loading} label="Suspended or locked" value={(acc?.suspended ?? 0) + (acc?.locked ?? 0)} sub={`${acc?.suspended ?? 0} suspended · ${acc?.locked ?? 0} locked`} icon="ri-lock-line" color="danger" href="/admin/users?status=suspended" />
-          <MiniStat loading={loading} label="Learners" value={people?.available ? people.learners : undefined} sub={people?.available ? `${people.apprenticeship} apprenticeship · ${people.commercial} commercial` : 'Schema unavailable'} icon="ri-graduation-cap-line" color="primary" href="/users" />
-          <MiniStat loading={loading} label="Employers" value={people?.available ? people.employers : undefined} sub={people?.available ? `${people.organisations} organisations` : 'Schema unavailable'} icon="ri-briefcase-line" color="primary" href="/admin/platform-report" />
-          <MiniStat loading={loading} label="Programmes" value={overview?.curriculum.available ? overview.curriculum.programmes : undefined} sub={overview?.curriculum.available ? `${overview.curriculum.modules} modules authored` : 'Schema unavailable'} icon="ri-book-open-line" color="primary" href="/admin/platform-report" />
-          <MiniStat loading={loading} label="Cohorts" value={overview?.curriculum.available ? overview.curriculum.cohorts : undefined} sub={overview?.curriculum.available ? 'In the curriculum schema' : 'Schema unavailable'} icon="ri-group-line" color="primary" href="/admin/platform-report" />
+        <div className="super-admin-stat-grid">
+          <MiniStat loading={loading} hideLoadingNote label="Sign-in accounts" value={acc?.total} sub={acc ? `${acc.active} able to sign in` : 'Data unavailable'} icon="ri-user-star-line" color="primary" href="/admin/users" />
+          <MiniStat loading={loading} hideLoadingNote label="Active last 30 days" value={acc?.activeLast30d} sub={acc ? `${acc.liveSessions} live sessions` : 'Data unavailable'} icon="ri-activity-line" color="primary" href="/admin/access-logs" />
+          <MiniStat loading={loading} hideLoadingNote label="Awaiting first sign-in" value={acc?.neverSignedIn} sub={overview && acc ? `${overview.invitations.pending} invitations pending` : 'Data unavailable'} icon="ri-mail-line" color="amber" href="/admin/users?status=invited" />
+          <MiniStat loading={loading} hideLoadingNote label="Locked accounts" value={acc?.locked} sub={acc ? "Review and unlock" : "Data unavailable"} icon="ri-lock-line" color="primary" href="/admin/users?status=locked" />
+          <MiniStat loading={loading} hideLoadingNote label="Suspended accounts" value={acc?.suspended} sub={acc ? "Review and restore" : "Data unavailable"} icon="ri-forbid-line" color="danger" href="/admin/users?status=suspended" />
         </div>
-
-        {/* ============================================================ */}
-        {/* Main grid                                                     */}
-        {/* ============================================================ */}
-        <div className="super-admin-main-grid grid min-w-0 grid-cols-1 gap-4 md:gap-6">
-          <div className="min-w-0 space-y-3 md:space-y-4">
-            {/* Accounts by role */}
+        <div className="super-admin-columns">
+          <div className="super-admin-column">
             <section className="super-admin-accounts-section rounded-xl border border-foreground-200/60 bg-background-50 p-3 md:p-4">
               <div className="flex items-center justify-between mb-3 md:mb-4">
-                <h2 className="text-base font-heading font-semibold text-foreground-900">Accounts by role</h2>
+                <h2 className="text-base font-heading font-semibold text-foreground-900">Sign-in accounts by role</h2>
                 <Link to="/admin/roles" className="super-admin-arrow-link inline-flex items-center gap-1 text-[12px] text-primary-600 hover:text-primary-700 font-medium whitespace-nowrap cursor-pointer">
                   Manage roles <AppIcon className="ri-arrow-right-line super-admin-arrow-icon text-[10px]"></AppIcon>
                 </Link>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="super-admin-role-grid">
+                {acc && <RoleDonut roles={acc.byRole} total={acc.total} />}
+                <div className="super-admin-role-list">
                 {acc ? (Object.entries(acc.byRole) as [string, number][]).map(([role, count]) => {
                   const total = acc.total || 1;
                   const pct = Math.round((count / total) * 100);
                   return (
-                    <Link key={role} to={`/admin/users?role=${role}`} className="block bg-background-50 rounded-xl border border-foreground-200/60 p-3 card-premium cursor-pointer md:p-3.5">
-                      <div className="flex items-start justify-between mb-3">
-                        <div className="flex items-center gap-3">
-                          <span className="w-10 h-10 rounded-xl bg-primary-100 text-primary-600 flex items-center justify-center shrink-0">
-                            <AppIcon className={`${
-                              role === 'admin' ? 'ri-shield-star-line'
-                                : role === 'staff' ? 'ri-team-line'
-                                : role === 'employer' ? 'ri-building-2-line'
-                                : 'ri-graduation-cap-line'
-                            } text-lg`}></AppIcon>
-                          </span>
-                          <div>
-                            <p className="text-sm font-heading font-semibold text-foreground-900 capitalize">{role}</p>
-                            <p className="text-[11px] text-foreground-400">{pct}% of accounts</p>
-                          </div>
-                        </div>
-                        <span className="text-xl font-heading font-semibold text-foreground-900">{count}</span>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-background-200 overflow-hidden">
-                        <div className="h-full rounded-full bg-primary-500 transition-smooth" style={{ width: `${pct}%` }} />
-                      </div>
+                    <Link key={role} to={`/admin/users?role=${role}`} className="super-admin-role-row">
+                      <span className="super-admin-role-dot" aria-hidden="true" />
+                      <span className="super-admin-role-name">{role}</span>
+                      <span className="super-admin-role-count">{count}</span>
+                      <span className="super-admin-role-percent">{pct}%</span>
                     </Link>
                   );
                 }) : (
@@ -569,10 +358,109 @@ export default function AdminDashboard() {
                     {loading ? <LoadingSkeleton label="Loading accounts…" variant="text" /> : 'No account data available.'}
                   </div>
                 )}
+                </div>
               </div>
             </section>
+            <section className="super-admin-card super-admin-recent-events min-w-0 space-y-3">
+              <div className={`flex flex-wrap items-center justify-between gap-2 ${recentEventsOpen ? 'mb-4' : ''}`}>
+                <h3 className="text-sm font-heading font-semibold text-foreground-900">
+                  <button
+                    type="button"
+                    onClick={() => setRecentEventsOpen(open => !open)}
+                    aria-expanded={recentEventsOpen}
+                    aria-controls="super-admin-recent-events-content"
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md text-left transition-colors hover:text-primary-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 focus-visible:ring-offset-2"
+                  >
+                    <span>Recent access events</span>
+                    <AppIcon className={recentEventsOpen ? 'ri-arrow-down-s-line text-xs text-foreground-400' : 'ri-arrow-right-s-line text-xs text-foreground-400'} aria-hidden="true"></AppIcon>
+                  </button>
+                </h3>
+                <Link to="/admin/access-logs" className="inline-flex items-center gap-1 rounded-md bg-primary-50 px-2 py-1 text-[10px] font-medium whitespace-nowrap text-primary-600 transition-colors hover:bg-primary-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">Full log <AppIcon className="ri-arrow-right-line text-[10px]"></AppIcon></Link>
+              </div>
+              {recentEventsOpen && (
+                <div id="super-admin-recent-events-content">
+                  {audit.length === 0 ? (
+                    <p className="text-[12px] text-foreground-400 py-6 text-center">
+                      {loading ? <LoadingSkeleton label="Loading audit trail…" variant="text" /> : 'No access events recorded yet.'}
+                    </p>
+                  ) : (
+                    <div className="max-h-96 space-y-1 overflow-y-auto rounded-xl bg-primary-50/60 p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" tabIndex={0} role="region" aria-label="Recent access events">
+                      {audit.map(entry => (
+                        <div key={entry.id} className="grid grid-cols-[2rem_minmax(0,1fr)] items-start gap-x-2.5 gap-y-1 rounded-lg p-2 transition-colors hover:bg-[var(--kbc-surface)]">
+                          <span className={`flex h-8 w-8 items-center justify-center rounded-full shrink-0 ${
+                            entry.severity === 'critical' ? 'bg-red-100 text-red-600' : entry.severity === 'warning' ? 'bg-amber-100 text-amber-600' : 'bg-primary-100 text-primary-600'
+                          }`}><AppIcon className="ri-user-line text-sm" aria-hidden="true" /></span>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-[12px] font-medium text-foreground-800">
+                              {eventLabel(entry.event)}
+                              {!entry.succeeded && <span className="mt-0.5 block text-[10px] font-medium text-red-600">failed{entry.reason ? ` · ${entry.reason}` : ''}</span>}
+                            </p>
+                            <p className="mt-0.5 break-all text-[11px] text-foreground-500">{entry.email || 'unknown address'}</p>
+                          </div>
+                          <div className="col-start-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <p className="text-[10px] text-foreground-400 whitespace-nowrap">{timeAgo(entry.createdAt)}</p>
+                            {entry.ipAddress && <p className="text-[10px] text-foreground-400 whitespace-nowrap">{entry.ipAddress}</p>}
+                            {/* A failed invitation is the one access-log row an
+                                administrator can actually act on from here. */}
+                            {canResendInvitation(entry) && (
+                              <ResendInvitationButton entry={entry} onResent={reloadAudit} />
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+            <section className="super-admin-card super-admin-people">
+              <h2>People and curriculum</h2>
+              <div className="super-admin-people-grid">
+          <MiniStat loading={loading} label="Learners" value={people?.available ? people.learners : undefined} sub={people?.available ? `${people.apprenticeship} apprenticeship · ${people.commercial} commercial` : 'Schema unavailable'} icon="ri-graduation-cap-line" color="primary" href="/users" />
+          <MiniStat loading={loading} label="Employers" value={people?.available ? people.employers : undefined} sub={people?.available ? `${people.organisations} organisations` : 'Schema unavailable'} icon="ri-briefcase-line" color="primary" href="/admin/platform-report" />
+          <MiniStat loading={loading} label="Programmes" value={overview?.curriculum.available ? overview.curriculum.programmes : undefined} sub={overview?.curriculum.available ? `${overview.curriculum.modules} modules authored` : 'Schema unavailable'} icon="ri-book-open-line" color="primary" href="/admin/platform-report" />
+          <MiniStat loading={loading} label="Cohorts" value={overview?.curriculum.available ? overview.curriculum.cohorts : undefined} sub={overview?.curriculum.available ? 'In the curriculum schema' : 'Schema unavailable'} icon="ri-group-line" color="primary" href="/admin/platform-report" />
+              </div>
+            </section>
+          </div>
+          <div className="super-admin-column">
+        <section className="super-admin-quick-actions flex h-full flex-col rounded-xl border border-foreground-200/70 bg-background-50 p-3 shadow-sm md:p-3.5">
+          <div className="super-admin-quick-heading"><h2>Quick actions</h2><Link to="/admin/users" className="super-admin-invite-button"><AppIcon className="ri-user-add-line" aria-hidden="true" /> Invite new user</Link></div>
+          <div className="super-admin-quick-actions__grid grid grid-cols-1 gap-x-6 sm:grid-cols-2">
 
-            {/* Authentication activity */}
+            <QuickAction href="/admin/access-logs" icon="ri-shield-check-line" label="View audit logs" />
+            <QuickAction href="/curriculum/cohorts" icon="ri-group-line" label="Create cohort" />
+            <QuickAction href="/admin/roles" icon="ri-shield-star-line" label="Manage roles" />
+            <QuickAction href="/admin/platform-report" icon="ri-file-chart-line" label="Generate platform report" />
+            <QuickAction href="/admin/platform-report" icon="ri-download-2-line" label="Export data" />
+            <QuickAction href="/workspace/admin/certificates" icon="ri-award-line" label="Certificate builder" />
+          </div>
+        </section>
+            <section className="super-admin-card super-admin-invitations min-w-0 space-y-3">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-heading font-semibold text-foreground-900">Invitations</h3>
+                <Link to="/admin/notifications" className="inline-flex items-center gap-1 rounded-md bg-primary-50 px-2 py-1 text-[10px] font-medium whitespace-nowrap text-primary-600 transition-colors hover:bg-primary-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">Email log <AppIcon className="ri-arrow-right-line text-[10px]"></AppIcon></Link>
+              </div>
+              {overview && acc ? (
+                <div className="grid grid-cols-3 gap-2">
+                  <RailFigure value={overview.invitations.pending} label="Pending" tone="neutral" />
+                  <RailFigure value={overview.invitations.expired} label="Expired" tone={overview.invitations.expired > 0 ? 'warn' : 'neutral'} />
+                  <RailFigure value={overview.invitations.failed} label="Failed" tone={overview.invitations.failed > 0 ? 'bad' : 'neutral'} />
+                </div>
+              ) : loading ? (
+                <div className="grid grid-cols-3 gap-2">
+                  {Array.from({ length: 3 }).map((_, index) => (
+                    <div key={index} className="space-y-2">
+                      <SkeletonBlock className="h-5 w-10" />
+                      <SkeletonBlock className="h-2.5 w-20" />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[12px] text-foreground-400 py-2">Unavailable.</p>
+              )}
+            </section>
+
             <section className="super-admin-auth-activity bg-background-50 rounded-xl border border-foreground-200/60 p-4 md:p-5">
               <div className={`flex items-center justify-between ${authActivityOpen ? 'mb-4' : ''}`}>
                 <h3 className="text-sm font-heading font-semibold text-foreground-900">
@@ -615,12 +503,59 @@ export default function AdminDashboard() {
                 </div>
               )}
             </section>
+            <section className="super-admin-card super-admin-system-status min-w-0 space-y-3">
+              <div className="flex items-center justify-between mb-1">
+                <h3 className="text-sm font-heading font-semibold text-foreground-900">System status</h3>
+                <Link to="/admin/system" className="inline-flex items-center gap-1 rounded-md bg-primary-50 px-2 py-1 text-[10px] font-medium whitespace-nowrap text-primary-600 transition-colors hover:bg-primary-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">Details <AppIcon className="ri-arrow-right-line text-[10px]"></AppIcon></Link>
+              </div>
+              <p className="text-[11px] leading-relaxed text-foreground-500">Whether each subsystem is configured in this deployment.</p>
+              <div className="divide-y divide-[var(--kbc-border)]">
+                {system ? system.checks.map(check => (
+                  <div key={check.id} className="flex items-start gap-2.5 py-3 first:pt-0 last:pb-0">
+                    <span className={`mt-0.5 w-6 h-6 rounded-full flex items-center justify-center shrink-0 ${
+                      check.configured ? 'bg-emerald-100 text-emerald-600' : 'bg-amber-100 text-amber-600'
+                    }`}>
+                      <AppIcon className={`${check.configured ? 'ri-check-line' : 'ri-alert-line'} text-xs`}></AppIcon>
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-medium text-foreground-800">{check.name}</p>
+                      <p className="mt-0.5 break-words text-[11px] leading-relaxed text-foreground-500">{check.detail}</p>
+                    </div>
+                  </div>
+                )) : (
+                  <p className="text-[12px] text-foreground-400 py-2">{loading ? 'Checking…' : 'Unavailable.'}</p>
+                )}
+              </div>
+            </section>
+
+            <section className="super-admin-card super-admin-documents min-w-0 space-y-3">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-heading font-semibold text-foreground-900">Compliance documents</h3>
+                  <Link to="/admin/documents" className="inline-flex items-center gap-1 rounded-md bg-primary-50 px-2 py-1 text-[10px] font-medium whitespace-nowrap text-primary-600 transition-colors hover:bg-primary-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500">Browse <AppIcon className="ri-arrow-right-line text-[10px]"></AppIcon></Link>
+                </div>
+                {overview?.documents.available ? (
+                  <div className="grid grid-cols-3 gap-2">
+                    <RailFigure value={overview.documents.total} label="Stored" tone="neutral" />
+                    <RailFigure value={overview.documents.signed} label="Signed" tone="ok" />
+                    <RailFigure value={overview.documents.last30d} label="Last 30d" tone="neutral" />
+                  </div>
+                ) : <p className="text-[12px] text-foreground-400">{loading ? 'Loading…' : 'Document data unavailable.'}</p>}
+              </section>
+
+            {overview?.delivery.available && (
+              <section className="super-admin-card min-w-0 space-y-3">
+                <h3 className="text-sm font-heading font-semibold text-foreground-900 mb-4">Learner delivery</h3>
+                <div className="grid grid-cols-2 gap-2">
+                  <RailFigure value={overview.delivery.activeLearners} label="Active" tone="ok" />
+                  <RailFigure value={overview.delivery.inactiveLearners} label="Archived" tone="neutral" />
+                </div>
+              </section>
+            )}
           </div>
         </div>
-        <footer className="super-admin-footer text-center text-[10px] text-foreground-400">
-          © 2024 Super Admin Workspace. All rights reserved.
-        </footer>
+        <footer className="super-admin-footer">© Super Admin Workspace</footer>
       </WorkspaceDashboardLayout>
+      </AdminBackgroundFluid>
     </WorkspaceShell>
   );
 }
@@ -628,6 +563,18 @@ export default function AdminDashboard() {
 /* ======================================================================== */
 /* Stat card — links through to the filtered list it summarises              */
 /* ======================================================================== */
+function RoleDonut({ roles, total }: { roles: Record<string, number>; total: number }) {
+  const colours = ['var(--admin-chart-1)', 'var(--admin-chart-2)', 'var(--admin-chart-3)', 'var(--admin-chart-4)', 'var(--admin-chart-5)', 'var(--admin-chart-6)'];
+  let offset = 0;
+  const stops = Object.values(roles).map((count, index) => {
+    const start = offset;
+    offset += total > 0 ? count / total * 100 : 0;
+    return `${colours[index % colours.length]} ${start}% ${Math.min(offset, 100)}%`;
+  });
+  const background = total > 0 && stops.length ? `conic-gradient(${stops.join(', ')}, #ece8f1 ${Math.min(offset, 100)}% 100%)` : '#ece8f1';
+  return <div className="super-admin-role-donut" style={{ background }} aria-label={`${total} sign-in accounts`}><div><strong>{total.toLocaleString()}</strong><span>Accounts</span></div></div>;
+}
+
 function QuickAction({ href, icon, label }: { href: string; icon: string; label: string }) {
   return (
     <Link to={href} className="super-admin-quick-action flex items-center gap-2.5 border-b border-foreground-100/70 py-2 text-[11px] text-foreground-700 transition-smooth hover:text-primary-600">
@@ -638,8 +585,8 @@ function QuickAction({ href, icon, label }: { href: string; icon: string; label:
   );
 }
 
-function MiniStat({ label, value, sub, icon, color, href, loading }: {
-  label: string; value: number | undefined; sub: string; icon: string; color: string; href: string; loading: boolean;
+function MiniStat({ label, value, sub, icon, color, href, loading, hideLoadingNote = false }: {
+  label: string; value: number | undefined; sub: string; icon: string; color: string; href: string; loading: boolean; hideLoadingNote?: boolean;
 }) {
   const bgMap: Record<string, string> = {
     primary: 'bg-primary-100/60 text-primary-600 ring-primary-200/60',
@@ -649,8 +596,8 @@ function MiniStat({ label, value, sub, icon, color, href, loading }: {
   return (
     <Link to={href} className="flex min-w-0 items-center gap-3 rounded-xl border border-foreground-200/60 bg-background-50 px-3.5 py-3 card-premium cursor-pointer md:px-4">
       <WorkspaceMetricContent
-        label={label} note={sub} icon={icon} iconClassName={bgMap[color] || bgMap.primary}
-        value={loading && value === undefined ? <span className="inline-block h-5 w-8 animate-pulse rounded bg-background-200" /> : value ?? 0}
+        label={label} note={loading && value === undefined ? (hideLoadingNote ? undefined : 'Loading…') : sub} icon={icon} iconClassName={bgMap[color] || bgMap.primary}
+        value={loading && value === undefined ? <span role={hideLoadingNote ? 'status' : undefined} aria-label={hideLoadingNote ? `Loading ${label}` : undefined} className="inline-block h-5 w-8 animate-pulse rounded bg-background-200" /> : value ?? "—"}
       />
     </Link>
   );

@@ -2,6 +2,7 @@ import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
+import { AdminBackgroundFluid } from '@/pages/workspace/admin/AdminBackgroundFluid';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { useAuth } from "@/hooks/useAuth";
 import { roleNavMap } from '@/mocks/navigation';
@@ -125,10 +126,10 @@ export default function EmployerWorkspacePage() {
       userName={auth.account?.displayName || auth.user?.fullName || 'Platform Admin'}
       userRole="Super Administrator"
     >
+      <AdminBackgroundFluid>
       <div className="w-full min-w-0 p-6 space-y-6">
         <div className="animate-fade-in-up">
           <Hero
-            icon="ri-briefcase-line"
             title="Employers"
             subtitle={
               employers
@@ -189,6 +190,7 @@ export default function EmployerWorkspacePage() {
           </>
         )}
       </div>
+      </AdminBackgroundFluid>
     </WorkspaceShell>
   );
 }

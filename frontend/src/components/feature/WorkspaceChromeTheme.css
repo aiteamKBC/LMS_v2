@@ -137,7 +137,11 @@
     }
 
     .workspace-shell {
-      --kbc-sidebar-offset: calc(var(--kbc-sidebar-width) + 1rem) !important;
+      --kbc-sidebar-offset: var(--kbc-sidebar-width) !important;
+    }
+
+    .workspace-shell > .workspace-content > .kbc-workspace-topbar {
+      margin-left: 1.25rem !important;
     }
   }
 

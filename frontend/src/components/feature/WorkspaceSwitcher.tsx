@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { ExternalLink } from 'lucide-react';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { useAuth } from '@/hooks/useAuth';
 import { activeWorkspace, grantedWorkspacesFor, workspacesFor, type PortalWorkspace } from '@/lib/portalWorkspaces';
+import { openTutorDashboard } from '@/router/tutorDashboard';
 import styles from './WorkspaceSwitcher.module.css';
 
 /* ═══════════════════════════════════════════════════════
@@ -39,7 +41,10 @@ export function WorkspaceSwitcher({ label }: { label?: string } = {}) {
   // destinations come from their session payload, never the admin launcher.
   const account = auth.account;
   const workspaces = useMemo(
-    () => isAdmin ? workspacesFor(account ?? null) : grantedWorkspacesFor(account),
+    () => {
+      const available = isAdmin ? workspacesFor(account ?? null) : grantedWorkspacesFor(account);
+      return [...available.filter(w => w.slug !== 'integrations'), ...available.filter(w => w.slug === 'integrations')];
+    },
     [isAdmin, account],
   );
   const current = activeWorkspace(pathname, workspaces);
@@ -79,7 +84,8 @@ export function WorkspaceSwitcher({ label }: { label?: string } = {}) {
 
   const go = (workspace: PortalWorkspace) => {
     setOpen(false);
-    navigate(workspace.path);
+    if (workspace.slug === 'tutor') openTutorDashboard();
+    else navigate(workspace.path);
   };
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
@@ -165,12 +171,16 @@ export function WorkspaceSwitcher({ label }: { label?: string } = {}) {
                   <span className={styles.copy}>
                     <span className={styles.label}>
                       {workspace.label}
+                      {workspace.slug === 'integrations' && <span className={styles.draft}>Draft</span>}
                     </span>
                     <span className={styles.description}>
                       {workspace.blurb}
                     </span>
+                    {workspace.slug === 'tutor' && <span className="sr-only">Opens an external website</span>}
                   </span>
-                  {isCurrent ? (
+                  {workspace.slug === 'tutor' ? (
+                    <ExternalLink aria-hidden="true" className={styles.indicator} />
+                  ) : isCurrent ? (
                     <AppIcon className={`ri-check-line ${styles.indicator}`} />
                   ) : (
                     // Appears on the active row only, so the list stays quiet
