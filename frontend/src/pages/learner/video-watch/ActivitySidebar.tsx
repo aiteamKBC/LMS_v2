@@ -34,6 +34,9 @@ import {
 // ============================================================================
 
 export interface ActivitySidebarProps {
+  /** My Learning has already applied the server's per-learner visibility policy. */
+  requiredActivitiesOnly?: boolean;
+  displayedWeekProgress?: { total: number; completed: number };
   webPointKind?: string;
   webPointLearnerId?: string;
   pointIdentityFor?: (component: JourneyComponent) => string | undefined;
@@ -114,6 +117,8 @@ function sidebarActivityMeta(component: JourneyComponent) {
 }
 
 export function ActivitySidebar({
+  requiredActivitiesOnly = false,
+  displayedWeekProgress,
   webPointKind,
   webPointLearnerId,
   pointIdentityFor,
@@ -168,7 +173,7 @@ export function ActivitySidebar({
     .some(isRequiredActivity);
   const filterScope = JSON.stringify([kind, id, [...moduleIds].sort(), moduleTitle]);
   const [filter, setFilter] = useState({ scope: filterScope, requiredOnly: false });
-  const requiredOnly = hasRequiredActivities && filter.scope === filterScope && filter.requiredOnly;
+  const requiredOnly = !requiredActivitiesOnly && hasRequiredActivities && filter.scope === filterScope && filter.requiredOnly;
   const setRequiredOnly = (value: boolean) => setFilter({ scope: filterScope, requiredOnly: value });
 
   // Moving to another activity collapses the list: what was expanded belonged
@@ -177,7 +182,7 @@ export function ActivitySidebar({
     if (!onSelectWeek) setExpandedWeek(null);
   }, [currentComponentId, currentQuizId, onSelectWeek]);
 
-  const weekDoneCount = weekComponents.filter((c) => isComponentComplete(c, completedIds)).length;
+  const weekDoneCount = displayedWeekProgress?.completed ?? weekComponents.filter((c) => isComponentComplete(c, completedIds)).length;
   const activeWeekIndex = weeks.findIndex((w) => w.active);
   // Catalogue browsers already supply week labels, including month-only history.
   const displayWeekLabel = (index: number) => weekDisplayLabel(weeks, index, currentWeekKey === undefined);
@@ -265,13 +270,13 @@ export function ActivitySidebar({
           <h2 className="text-sm font-heading font-bold text-primary-900">{currentWeekLabel || 'This week'}</h2>
           <p className="text-[11px] text-foreground-400 mt-0.5">
             {currentDateLabel && <span className="mb-1 block text-foreground-500">{currentDateLabel}</span>}
-            {weekComponents.length} components{' '}
+            {displayedWeekProgress?.total ?? weekComponents.length} components{' '}
             {weekDoneCount > 0 && <span className="text-emerald-600 font-semibold"> · {weekDoneCount} done</span>}
             {requiredOnly && <span> · {shownWeekComponents.length} shown</span>}
           </p>
           {hasUnavailableContent && <p className="mt-2 text-[11px] leading-4 text-foreground-500">Locked activities have no learning content available yet.</p>}
           <HolidayNoteHint note={currentWeekNote} className="mt-2" />
-          {hasRequiredActivities && <div className="mt-3">
+          {hasRequiredActivities && !requiredActivitiesOnly && <div className="mt-3">
             <div role="group" aria-label="Activity filter" className="flex flex-wrap gap-1 rounded-lg border border-emerald-200 bg-white p-1">
               {[false, true].map(value => <button key={String(value)} type="button" aria-pressed={requiredOnly === value}
                 onClick={() => setRequiredOnly(value)}

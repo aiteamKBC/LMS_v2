@@ -36,7 +36,7 @@ export function CompactModules({ kind, id, catalogue: incomingCatalogue, loading
   const requestedWeek = params.get('week');
   const resume = params.get('resume') === '1';
   const selected = requested || (requestedActivity ? `activity:${requestedActivity}` : null);
-  const module = useMyLearningModule(kind, id, selected);
+  const module = useMyLearningModule(kind, id, selected, view === 'catalogue');
   const [search, setSearch] = useState('');
   const activitySearch = useMyLearningSearch(kind,id,search,!selected && view === 'catalogue');
   const [upcomingState, setUpcomingState] = useState<{ catalogue: MyLearningCatalogue; links: UpcomingLearningLink[] } | null>(null);
@@ -130,6 +130,7 @@ export function CompactModules({ kind, id, catalogue: incomingCatalogue, loading
     if (!module.data && !module.error) return <SubjectCardsSkeleton />;
     if (!module.data) return <LearningReadError message={module.error} onRetry={module.refresh} />;
     return <StudentActivityPanel kind={kind} learnerId={id} real={module.data.detail} data={module.data.activity}
+      requiredActivitiesOnly={module.data.showRequiredActivitiesOnly} progressFacts={module.data.progressFacts}
       resolvedMetadata={module.data.metadata} catalogueSubjects={subjects} loading={module.loading} error={module.error || null}
       onRetry={module.refresh} onProgress={changes => {
         if (changes) setProgressOverrides(previous => ({ ...previous, ...Object.fromEntries(changes.map(change => [change.id, change])) }));

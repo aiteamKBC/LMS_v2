@@ -55,7 +55,12 @@ from . import learner_access
 from curriculum_api import session_results
 from .session_recovery import link_catchup
 
+from .learner_presentation import learner_presentation_settings
+from .required_activity_presentation import my_learning_presentation
+
 urlpatterns = [
+    path('enrolment-users/<int:pk>/presentation-settings/', learner_presentation_settings, name='learner-presentation-settings'),
+    path('my-learning-presentation/<str:kind>/<int:pk>/modules/<path:subject_id>/', my_learning_presentation, name='my-learning-presentation'),
     path('web-points/<str:kind>/<int:pk>/', web_points, name='learner-web-points'),
     path('reading/ocr/csrf/', reading_ocr.reading_ocr_csrf),
     path('reading/ocr/', reading_ocr.reading_ocr),

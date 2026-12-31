@@ -1,0 +1,66 @@
+[
+  {
+    "name": "numbered required reading and zero-hour quiz",
+    "moduleId": "SAMPLE", "weekId": "W",
+    "activities": [
+      {"id":"R","type":"reading","expectedHours":1,"pointNumber":1},
+      {"id":"Q","type":"quiz","expectedHours":0,"pointNumber":1},
+      {"id":"O","type":"video","expectedHours":2,"optionalVideo":true},
+      {"id":"U","type":"reading","expectedHours":0}
+    ],
+    "points": [], "expected": ["R","Q"]
+  },
+  {
+    "name": "authored point and case quizzes, excluding overview",
+    "moduleId": "SAMPLE", "weekId": "W",
+    "activities": [
+      {"id":"R","type":"reading","expectedHours":1},
+      {"id":"Q","type":"quiz","expectedHours":0},
+      {"id":"C","type":"reading","expectedHours":2},
+      {"id":"CQ","type":"quiz","expectedHours":0},
+      {"id":"V","type":"video","expectedHours":1},
+      {"id":"VQ","type":"quiz","expectedHours":0}
+    ],
+    "points": [
+      {"id":"P","title":"Teaching topic","componentIds":["R","Q"]},
+      {"id":"C","title":"Weekly Case Study","componentIds":["C","CQ"]},
+      {"id":"V","title":"Live & Overview","componentIds":["V","VQ"]}
+    ], "expected": ["R","Q","C","CQ","V"]
+  },
+  {
+    "name": "verified risk section without saved point configuration",
+    "moduleId": "MOD-20260912133526796221", "weekId": "W",
+    "activities": [
+      {"id":"R","type":"reading","expectedHours":1,"studio":{"sectionId":"S","sectionTitle":"Topic","sectionKind":"point"}},
+      {"id":"Q","type":"quiz","expectedHours":0,"studio":{"sectionId":"S","sectionTitle":"Topic","sectionKind":"point"}},
+      {"id":"O","type":"video","expectedHours":0}
+    ], "points": [], "expected": ["R","Q"]
+  },
+  {
+    "name": "weekly resource cannot make an unrelated point quiz required",
+    "moduleId": "MOD-KBC-PMP-M01-SMR", "weekId": "W",
+    "activities": [
+      {"id":"R","type":"reading","expectedHours":1,"studio":{"weeklyRole":"chapter_reading"}},
+      {"id":"Q","type":"quiz","expectedHours":0},
+      {"id":"U","type":"reading","expectedHours":0}
+    ], "points": [{"id":"P","title":"Teaching topic","componentIds":["R","Q","U"]}], "expected": ["R"]
+  },
+  {
+    "name": "assigned poster is structural even when legacy role is absent",
+    "moduleId": "MOD-KBC-PMP-M01-SMR", "weekId": "W",
+    "activities": [
+      {"id":"COVER","type":"reading","expectedHours":1,"studio":{"poster":{"url":"/curriculum_api/curriculum/uploads/sample.png"}}},
+      {"id":"Q","type":"quiz","expectedHours":0},
+      {"id":"R","type":"reading","expectedHours":1}
+    ], "points": [{"id":"P","title":"Topic","componentIds":["COVER","Q"]}], "expected": ["R"]
+  },
+  {
+    "name": "source case members retain the existing related quiz rule",
+    "moduleId": "SAMPLE", "weekId": "W",
+    "activities": [
+      {"id":"C","type":"reading","expectedHours":1,"sourceContentType":"case_reading"},
+      {"id":"Q","type":"quiz","expectedHours":0,"sourceContentType":"case_study"},
+      {"id":"O","type":"quiz","expectedHours":0}
+    ], "points": [], "expected": ["C","Q"]
+  }
+]
