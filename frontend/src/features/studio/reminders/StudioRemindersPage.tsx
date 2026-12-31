@@ -1,5 +1,5 @@
 import { StudioLoading } from '../shared/StudioLoading';
-import { Bell, CalendarDays, Clock3, FileText, Video, ArrowRight, Check } from 'lucide-react';
+import { Bell, CalendarDays, Clock3, FileText, MessageSquareText, Video, ArrowRight, Check } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { StudioPageHeader } from '../shared/StudioPageHeader';
 import { studioCard } from '../progress/StudioProgress';
@@ -9,7 +9,7 @@ import { useStudioReminders } from './context';
 import { useStudioCoaching } from '../coaching/context';
 import { StudioMeetingAction } from '../coaching/StudioCoachingSection';
 
-const icons = { coaching: CalendarDays, sessions: Video, otjh: Clock3, deadlines: FileText };
+const icons = { coaching: CalendarDays, sessions: Video, otjh: Clock3, deadlines: FileText, feedback: MessageSquareText };
 const actionClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[var(--studio-accent-surface)] px-4 py-3 text-sm font-semibold text-[var(--studio-text)]';
 
 export default function StudioRemindersPage() {
@@ -55,7 +55,7 @@ export function ReminderRow({ item, preview, basePath, compact = false, onNaviga
   const Icon = icons[item.category];
   const Heading = compact ? 'h3' : 'h2';
   const href = item.href.startsWith('/studio/') ? item.href.replace('/studio', basePath) : item.href;
-  return <li data-studio-tone={item.category === 'coaching' ? 'coaching' : item.category === 'deadlines' ? 'assessment' : item.category === 'otjh' ? 'progress' : 'learning'} className={compact ? 'flex items-start gap-3 rounded-xl border border-[var(--studio-content-border)] bg-[var(--studio-surface)] p-4' : 'flex items-start gap-4 py-6'}>
+  return <li data-studio-tone={item.category === 'coaching' ? 'coaching' : item.category === 'deadlines' || item.category === 'feedback' ? 'assessment' : item.category === 'otjh' ? 'progress' : 'learning'} className={compact ? 'flex items-start gap-3 rounded-xl border border-[var(--studio-content-border)] bg-[var(--studio-surface)] p-4' : 'flex items-start gap-4 py-6'}>
     <span className={`mt-1 grid h-11 w-11 shrink-0 place-items-center rounded-xl ${item.status === 'completed' ? 'bg-[var(--studio-sage-surface)] text-[var(--studio-sage-ink)]' : 'bg-[var(--studio-content-surface)] text-[var(--studio-content-ink)]'}`}><Icon size={21} aria-hidden="true" /></span>
     <div className="min-w-0 flex-1">
       <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-medium text-[var(--studio-text-muted)]">{reminderCategories[item.category]}</p><span className={`text-xs ${needsReminderAction(item) ? 'text-[var(--studio-gold-ink)]' : 'text-[var(--studio-text-muted)]'}`}>{item.status === 'completed' && <Check className="mr-1 inline" size={14} aria-hidden="true" />}{item.statusLabel}</span></div>

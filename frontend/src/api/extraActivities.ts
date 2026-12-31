@@ -4,7 +4,7 @@ export interface ExtraActivity {
   activityId: string; title: string; status: string; submittedAt: string | null; month: string;
   answer: string; reflection: string; ksbs: string[]; hours: string;
   coachFeedback: string | null; reviewedBy: string | null; reviewedAt: string | null;
-  addedBy?: string | null;
+  addedBy?: string | null; feedbackUpdatedAt?: string | null;
 }
 export async function fetchExtraActivities(kind: string, learnerId: string, month?: string, signal?: AbortSignal): Promise<ExtraActivity[]> {
   const query = new URLSearchParams({ learnerKind: kind, learnerId, ...(month ? { month } : {}) });

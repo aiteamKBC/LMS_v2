@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { MessageSquareText } from 'lucide-react';
 import type { SubmissionAttempt } from '@/api/assignmentAttempts';
 import type { ComponentMarking } from '@/api/learnerDetail';
+import { FeedbackUpdatedLabel } from '@/components/feature/FeedbackUpdatedLabel';
 import { FormattedFeedback } from '@/components/feature/FormattedFeedback';
 import { Modal } from '@/pages/users/components/Modal';
 import { formatSystemTimestamp } from '@/lib/format';
@@ -32,6 +33,7 @@ export function AssignmentFeedbackButton({ attempt, marking, status, disabled, e
           {attempt.reviewedBy && <span>Reviewed by {attempt.reviewedBy}</span>}
           {attempt.reviewedAt && <span>{formatSystemTimestamp(attempt.reviewedAt, { dateStyle: 'medium', timeStyle: 'short' })} (UK time)</span>}
         </p>}
+        <FeedbackUpdatedLabel at={attempt.feedbackUpdatedAt} />
         {attempt.coachFeedback ? <FormattedFeedback value={attempt.coachFeedback} className={styles.feedbackContent} />
           : <p className={styles.feedbackContent}>{['submitted_for_tutor_review', 'pending', 'escalated'].includes(attempt.status)
             ? 'Awaiting coach review. Feedback will appear here once reviewed.' : 'No written feedback was added to this submission.'}</p>}

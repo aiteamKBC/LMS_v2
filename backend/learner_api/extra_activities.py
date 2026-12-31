@@ -8,6 +8,7 @@ from django.http import JsonResponse
 from login.permissions import learner_self_or_staff
 from .monthly_assignment import assignment_checks, mapping, text
 from .extra_activity_month import valid_activity_month
+from .feedback_amendments import feedback_updated_at
 
 EXTRA_CHECK_KEYS = {'answer', 'learning', 'evidence', 'ksbs', 'planned', 'declarations', 'hours'}
 
@@ -58,11 +59,13 @@ def list_extra_activities(request):
                  submitted.astimezone(ZoneInfo('Europe/London')).strftime('%Y-%m') if submitted else '')
         if request.GET.get('month') and (status == 'draft' or month != request.GET['month']):
             continue
+        updated = feedback_updated_at(data, status, submitted)
         result.append({'activityId': identifier, 'title': title, 'status': status,
                        'submittedAt': submitted.isoformat() if submitted else None, 'month': month,
                        'answer': data.get('assignmentAnswer', ''), 'reflection': data.get('whatYouLearned', ''),
                        'ksbs': data.get('ksbCodes', []), 'hours': data.get('actualTimeHours', ''),
                        'coachFeedback': feedback, 'reviewedBy': reviewer,
+                       'feedbackUpdatedAt': updated.isoformat() if updated else None,
                        'addedBy': mapping(data.get('coachCreation')).get('name') if data.get('submissionOrigin') == 'coach' else None,
                        'reviewedAt': reviewed.isoformat() if reviewed else None})
     return JsonResponse({'activities': result})

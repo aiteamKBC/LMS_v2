@@ -1,3 +1,4 @@
+import { FeedbackUpdatedLabel } from './FeedbackUpdatedLabel';
 import { useActivityGuidanceWorkflow } from '@/features/studio/ai/guidance';
 import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
@@ -250,6 +251,7 @@ function ReflectionWindowForm({
     return inMinutes && value ? String(Number((Number(value) / 60).toFixed(4))) : value;
   };
   const [coachFeedback, setCoachFeedback] = useState<string | null>(null);
+  const [feedbackUpdatedAt, setFeedbackUpdatedAt] = useState<string | null>(null);
   const [loadingExisting, setLoadingExisting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -457,6 +459,7 @@ function ReflectionWindowForm({
       setSubmissionStatus(saved.status || '');
       setSubmittedSnapshot(null);
       setCoachFeedback(saved.coachFeedback || null);
+      setFeedbackUpdatedAt(saved.feedbackUpdatedAt || null);
       setReflection(saved.learningReflection || '');
       setSelectedKsbs(Array.isArray(saved.ksbCodes) ? saved.ksbCodes : []);
       setSavedKsbWeights(saved.ksbWeights || {});
@@ -982,6 +985,7 @@ function ReflectionWindowForm({
               <p className="mt-1 text-xs leading-relaxed text-emerald-800">
                 You can review the submitted information, but you cannot edit it, upload more evidence or submit it again.
               </p>
+              {coachFeedback && <FeedbackUpdatedLabel at={feedbackUpdatedAt} />}
               {coachFeedback && (
                 <p className="mt-2 rounded-lg border border-emerald-200 bg-white/70 px-3 py-2 text-sm text-emerald-900">
                   <strong>Coach feedback:</strong> {coachFeedback}
