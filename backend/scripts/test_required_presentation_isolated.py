@@ -16,7 +16,7 @@ from django.conf import settings
 apps = ['quiz_api', 'coach_api', 'learner_api', 'audit_api', 'manual_audit_api',
         'curriculum_api', 'engagement_api', 'enrolment_api', 'progress_reviews_api',
         'knowledge_base', 'chat', 'mobile_comms', 'integrations', 'read_models',
-        'mcp_api', 'login', 'qms_api']
+        'mcp_api', 'login', 'qms_api', 'studio_knowledge_index']
 settings.configure(SECRET_KEY='synthetic-presentation-tests-only', USE_TZ=True,
     DEFAULT_AUTO_FIELD='django.db.models.BigAutoField',
     INSTALLED_APPS=['django.contrib.auth', 'django.contrib.contenttypes'] +

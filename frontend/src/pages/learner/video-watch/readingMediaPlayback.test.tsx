@@ -1,3 +1,4 @@
+import { AuthContext, type RbacContextValue } from '@/hooks/useAuth.helpers';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JourneyComponent } from '@/utils/learnerJourney';
@@ -16,9 +17,10 @@ const media = [
 ] as const;
 
 function reading(contentHtml: string) {
-  return <ComponentBody component={{ componentId: 'READING-MEDIA', type: 'reading', contentHtml } as JourneyComponent}
+  const auth = { auth: { account: { id: 42, role: 'learner', subjectType: 'learner', subjectId: 42 } } } as RbacContextValue;
+  return <AuthContext.Provider value={auth}><ComponentBody component={{ componentId: 'READING-MEDIA', type: 'reading', contentHtml } as JourneyComponent}
     contentKind="reading" parsed={null} title="Reading" onDuration={vi.fn()} onProgress={vi.fn()}
-    onPlayingChange={vi.fn()} onEnded={vi.fn()} onUnsupported={vi.fn()} preview />;
+    onPlayingChange={vi.fn()} onEnded={vi.fn()} onUnsupported={vi.fn()} preview /></AuthContext.Provider>;
 }
 
 function selectContents(element: Element) {
@@ -42,7 +44,7 @@ describe('Embedded reading playback', () => {
     expect(view.container.querySelector(selector)).toBe(original);
 
     fireEvent.click(screen.getByRole('button', { name: 'Save highlights' }));
-    expect(localStorage.getItem('kbc-reading:READING-MEDIA:document')).toContain('data-learner-highlight');
+    expect(localStorage.getItem('kbc-reading:v2:account:42:READING-MEDIA:document')).toContain('data-learner-highlight');
     expect(view.container.querySelector(selector)).toBe(original);
 
     selectContents(view.container.querySelector('mark[data-learner-highlight]')!);

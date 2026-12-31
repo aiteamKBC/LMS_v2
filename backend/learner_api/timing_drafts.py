@@ -95,4 +95,7 @@ def checkpoint(token, *, activity_kind, activity_id, learner_kind, learner_id, s
         'trackingToken': token, 'sessionId': claims['sessionId'], 'startedAt': claims['startedAt'],
         'countingMode': claims['countingMode'], 'persistent': True,
         'savedSeconds': draft.elapsed_seconds, 'elapsedMilliseconds': offset,
+        **({'timingProtocol': 1, 'learnerKind': claims['learnerKind'], 'learnerId': claims['learnerId'],
+            'activityKind': claims['activityKind'], 'activityId': claims['activityId']}
+           if claims.get('ownershipVersion') == 1 else {}),
     }

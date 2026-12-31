@@ -40,7 +40,7 @@ function PresentationSettings({ learnerId }: { learnerId: string }) {
         disabled={!settings || busy} aria-describedby={labelId} onChange={event => void save(event.target.checked)} />
       <span>Show Required Activities Only</span>
     </label>
-    <p id={labelId} className="text-sm text-foreground-600">When enabled, this learner will only see required activities in My Learning.</p>
+    <p id={labelId} className="text-sm text-foreground-600">When enabled, this learner will only see required activities in Weekly Learning and My Learning.</p>
     <p role="status" className="text-xs text-foreground-500">{busy ? 'Saving learning visibility…' : saved ? 'Learning visibility saved.' : settings ? 'Changes save automatically.' : !error ? 'Loading learning settings…' : ''}</p>
     {error && <div role="alert" className="text-sm text-red-700">{error}{!settings && <button type="button" className="ml-2 min-h-11 underline" onClick={() => setAttempt(value => value + 1)}>Retry</button>}</div>}
   </section>;

@@ -1,0 +1,19 @@
+/* The canonical recovery form is portalled outside the Studio activity panel.
+   Carry Studio tokens onto that portal, without styling any Tab View dialog. */
+.studio-lovable.studio-lovable.studio-completion-recovery { background: var(--overlay); }
+.studio-completion-recovery > [role='dialog'] {
+  color: var(--foreground);
+  background: var(--card);
+  border-color: var(--border);
+  border-radius: 1.5rem;
+}
+.studio-completion-recovery > [role='dialog'] > :first-child,
+.studio-completion-recovery > [role='dialog'] > :last-child {
+  background: var(--background);
+  border-color: var(--border);
+}
+.studio-completion-recovery h2 { font-family: var(--font-display); color: var(--foreground); }
+.studio-completion-recovery :is(input, select) { color: var(--foreground); background: var(--card); border-color: var(--border); }
+.studio-completion-recovery button { border-radius: 999px; }
+.studio-completion-recovery [data-studio-completion-submit]:not(:disabled) { background: var(--primary); color: var(--primary-foreground); }
+.studio-completion-recovery [data-studio-completion-submit]:disabled { background: var(--muted); color: var(--muted-foreground); }

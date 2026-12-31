@@ -1,0 +1,5 @@
+{
+  "context": "\\b(?:case(?:\\s+study)?|chapter|reading(?!\\s+room\\b)|textbook|learning\\s+materials?|week\\s*[-:]?\\s*\\d+)\\b",
+  "question": "\\b(?:what|why|how|which|explain|summari[sz]e|compare|contrast|describe|discuss|analyse|analyze|cite)\\b",
+  "learnerRequest": "\\b(?:my|mine)\\b|\\b(?:am|have|did|can)\\s+i\\b|\\b(?:next|remaining|outstanding|incomplete|unfinished|assigned|upcoming)\\s+(?:learning\\s+)?(?:activit(?:y|ies)|readings?|weeks?|modules?|assignments?|lessons?)\\b|\\b(?:should|can|do|could)\\s+i\\s+(?:study|learn|read|watch|do|open|start|continue|use|access|find|navigate)\\b|\\b(?:how (?:many|much)|total|actual|planned|earned|logged)\\s+(?:hours?|otjh?)\\b"
+}

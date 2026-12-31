@@ -25,8 +25,18 @@ class Command(BaseCommand):
         mode = parser.add_mutually_exclusive_group()
         mode.add_argument("--once", action="store_true", help="Process at most one job, then exit.")
         mode.add_argument("--loop", action="store_true", help="Keep processing; back off when idle.")
+        parser.add_argument("--studio", action="store_true", help="Process the separate derived curriculum index.")
+        parser.add_argument("--studio-module", action="append", default=[], help="Explicit module scope; repeat per module.")
+        parser.add_argument("--studio-profile", help="Approved persisted embedding profile UUID; omit for text only.")
+        parser.add_argument("--studio-manifest", help="Local reviewed revision/page-scope approval JSON.")
+        parser.add_argument("--studio-review", action="store_true", help="Reconcile metadata and print pending source identities; no extraction.")
 
     def handle(self, *args, **options):
+        if options.get("studio"):
+            from learner_api.studio_ai.knowledge.worker import run
+            return run(options, self.stdout)
+        if any(options.get(key) for key in ('studio_module','studio_profile','studio_manifest','studio_review')):
+            raise CommandError('Studio options require --studio; the staff knowledge worker was not started.')
         if hasattr(os, "nice"):
             try:
                 os.nice(15)
