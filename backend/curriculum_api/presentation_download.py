@@ -21,7 +21,11 @@ def download(client, target):
             stream = None
             try:
                 stream = client.download_blob(offset=offset, length=length)
-                if stream.properties.etag != etag:
+                # Some blob readers expose bytes without response metadata.
+                # The client-level version/size check after all reads remains
+                # mandatory, including for these readers.
+                response_properties = getattr(stream, 'properties', None)
+                if response_properties is not None and response_properties.etag != etag:
                     raise ValueError('Presentation changed during download')
                 data = stream.readall()
                 if len(data) != length:

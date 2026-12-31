@@ -3,8 +3,9 @@ import json
 from pathlib import Path
 import re
 
-PATTERNS = json.loads((Path(__file__).resolve().parents[3] /
-    'frontend/src/features/studio/ai/contentQuestionPatterns.json').read_text(encoding='utf-8'))
+# Backend images contain this package, not the frontend source tree. Keep this
+# packaged contract in sync with the frontend's contentQuestionPatterns.json.
+PATTERNS = json.loads(Path(__file__).with_name('content_question_patterns.json').read_text(encoding='utf-8'))
 
 
 def is_content_question(text):

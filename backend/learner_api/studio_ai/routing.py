@@ -7,9 +7,8 @@ from .navigation import destination
 from .recommendations import is_learning
 from .content_question import is_content_question
 
-# One code-owned registry shared with the actual frontend, never request content.
-REGISTRY = json.loads((Path(__file__).resolve().parents[3] /
-    'frontend/src/features/studio/ai/platformCapabilities.json').read_text(encoding='utf-8'))
+# Package the frontend's code-owned contract with the backend runtime as well.
+REGISTRY = json.loads(Path(__file__).with_name('platform_capabilities.json').read_text(encoding='utf-8'))
 USAGE = re.compile(r'\b(how|where|access|open|use|find|play|start|navigate|help|what is|what are|can i|is|are|tell me|why|show|switch|change)\b', re.I)
 CONTENT = re.compile(r'\b(explain|summari[sz]e|compare|transcript|(?:quiz|assessment|correct|model)\s+answers?|solutions?|write my|do my|submit for me)\b', re.I)
 MAX_CONTENT_QUERY_CHARS = 3000  # Same bound as an accepted chat message.
