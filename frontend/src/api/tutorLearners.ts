@@ -1,6 +1,8 @@
 export interface TutorLearnerModule {
   id: string;
   name: string;
+  /** Completed share of this module's planned activities; null when the plan has none. */
+  progress: number | null;
 }
 
 export interface TutorLearnerApi {
@@ -11,7 +13,8 @@ export interface TutorLearnerApi {
   cohort: string;
   group: string;
   modules: TutorLearnerModule[];
-  progress: number;
+  /** Same measure across all of this tutor's modules in the plan. */
+  progress: number | null;
   attendance: number;
   evidenceSubmitted: number;
   evidenceRequired: number;

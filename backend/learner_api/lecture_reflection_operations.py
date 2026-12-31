@@ -2,6 +2,8 @@
 from copy import deepcopy
 from uuid import UUID
 
+from .feedback_amendments import FEEDBACK_AMENDMENTS_KEY
+
 RECEIPT = 'lectureReflectionTime'
 HISTORY = 'lectureReflectionTimeHistory'
 ATTEMPTS = 'lectureReflectionAttempts'
@@ -77,7 +79,7 @@ def preserve_time_history(incoming, stored, receipt, *, status=None, submitted_a
     if is_new or leaving_submission:
         if status and status != 'draft':
             content = deepcopy(stored)
-            for key in (ATTEMPTS, HISTORY, OPERATION, PENDING):
+            for key in (ATTEMPTS, HISTORY, OPERATION, PENDING, FEEDBACK_AMENDMENTS_KEY):
                 content.pop(key, None)
             stamp = lambda value: value.isoformat() if hasattr(value, 'isoformat') else value
             attempts.append({'status': status, 'submittedAt': stamp(submitted_at),

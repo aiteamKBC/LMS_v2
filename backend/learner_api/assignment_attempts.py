@@ -2,6 +2,8 @@
 from copy import deepcopy
 import json
 
+from .feedback_amendments import FEEDBACK_AMENDMENTS_KEY, feedback_updated_at, without_amendments
+
 HISTORY_KEY = 'assignmentAttemptHistory'
 
 
@@ -27,7 +29,7 @@ def attempt_document(payload, number, status, submitted_at=None, feedback=None, 
     if number < 1 or number > len(rows):
         raise ValueError('Submission attempt not found.')
     entry = rows[number - 1]
-    return {**document(entry.get('content')), 'submissionAttemptNumber': number,
+    return {**without_amendments(document(entry.get('content'))), 'submissionAttemptNumber': number,
             'status': entry.get('status'), 'submittedAt': entry.get('submittedAt'),
             'coachFeedback': entry.get('coachFeedback', ''), 'reviewedBy': entry.get('reviewedBy', ''),
             'reviewedAt': entry.get('reviewedAt'), 'locked': True}
@@ -51,6 +53,8 @@ def preserve_attempts(incoming, stored, status=None, submitted_at=None, feedback
     if status and status != 'draft':
         history.append(snapshot(stored, status, submitted_at, feedback, reviewer, reviewed_at))
     incoming.pop('submissionAttempts', None)
+    # Archived with the attempt it belongs to; a new attempt starts without any.
+    incoming.pop(FEEDBACK_AMENDMENTS_KEY, None)
     incoming[HISTORY_KEY] = history
 
 
@@ -67,6 +71,7 @@ def submission_attempts(payload, status, submitted_at=None, feedback=None, revie
             'number': index, 'status': entry.get('status', ''),
             'submittedAt': entry.get('submittedAt'), 'reviewedAt': entry.get('reviewedAt'),
             'reviewedBy': entry.get('reviewedBy', ''), 'coachFeedback': entry.get('coachFeedback', ''),
+            'feedbackUpdatedAt': timestamp(feedback_updated_at(content, entry.get('status'), entry.get('submittedAt'))),
             'answer': content.get('assignmentAnswer') or (
                 'Uploaded assignment answer: ' + str(answer_file.get('name') or 'File')
                 if answer_file.get('id') else ''

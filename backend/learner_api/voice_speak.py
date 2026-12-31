@@ -140,6 +140,11 @@ PHRASES = {
     "not_sent": "Your answers couldn't be sent now. They are saved: finish the quiz on the quiz page later.",
     "kept": "Your answers are saved. Finish the quiz whenever you like.",
     "paused": "I'll pause the quiz here. Your answers so far are saved.",
+    "quiz_waiting": "I'll wait here with the quiz. Say skip to keep listening, or press play when you're ready.",
+    "connection_weak": (
+        "The connection is weak, so I'll wait here with the quiz. "
+        "Press play to try again, or say skip to keep listening."
+    ),
     "quiz_on_page": "This quiz is taken on the quiz page. Carry on there when you stop.",
     "once_more": "Sorry, please say that once more.",
     "retake_how": (
