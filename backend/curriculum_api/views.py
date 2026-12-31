@@ -11692,7 +11692,10 @@ def module_delivery_row(module_row, group_row=None):
     return resolved
 
 
-def module_delivery_session_plan(module, session_count, start, holidays=None, week_count=0):
+def module_delivery_session_plan(
+    module, session_count, start, holidays=None, week_count=0, *,
+    holidays_resolved=False, include_reading_week_exceptions=True,
+):
     """The dated plan one module actually runs to, holiday shifts included.
 
     ``holidays`` is the parent cohort's ticked selection, nothing wider: an empty
@@ -11707,6 +11710,8 @@ def module_delivery_session_plan(module, session_count, start, holidays=None, we
     day at all. There is no weekday to skip onto in that case, so it stays a
     plain count of weeks and reports no shifts.
     """
+    # Read-only projections can provide the effective holiday set and check
+    # authored live components themselves, without additional calendar reads.
     if any(item.get('_calendarError') for item in (holidays or [])):
         from curriculum_api.country_calendars import CalendarUnavailable
         raise CalendarUnavailable(next(item['_calendarError'] for item in holidays if item.get('_calendarError')))
@@ -11716,12 +11721,13 @@ def module_delivery_session_plan(module, session_count, start, holidays=None, we
     weekly = module_weekly_schedule(module)
     delivery_days = ', '.join(slot['day'] for slot in weekly) or module.get('session_week_day') or module.get('week_days') or module.get('delivery_days') or ''
     from curriculum_api.calendar_policy import england_holiday_rows
-    if module.get('calendar_policy') or module.get('calendarPolicy') or any(
-            item.get('source') == 'calendarific' for item in (holidays or [])):
-        from curriculum_api.delivery_calendar import module_holidays
-        holidays = module_holidays(module, holidays)
-    else:
-        holidays = england_holiday_rows(holidays)
+    if not holidays_resolved:
+        if module.get('calendar_policy') or module.get('calendarPolicy') or any(
+                item.get('source') == 'calendarific' for item in (holidays or [])):
+            from curriculum_api.delivery_calendar import module_holidays
+            holidays = module_holidays(module, holidays)
+        else:
+            holidays = england_holiday_rows(holidays)
     applied_holidays = holidays or []
     from curriculum_api.live_holiday_policy import with_closed_weeks
 
@@ -11734,7 +11740,7 @@ def module_delivery_session_plan(module, session_count, start, holidays=None, we
         weekday = WEEKDAY_INDEX[str(first_day).lower()] if first_day else (0 if delivery_days else start.weekday() if start else 0)
         result = with_closed_weeks(plan, holiday_details_by_date(applied_holidays), start,
                                    module.get('end_date') or module.get('endDate'), weekday)
-        if result.get('closedWeeks') and isinstance(result.get('weeks'), list):
+        if include_reading_week_exceptions and result.get('closedWeeks') and isinstance(result.get('weeks'), list):
             from curriculum_api.reading_week import project_calendar_exceptions
             result = project_calendar_exceptions(module, result)
         return apply_session_overrides(result, module)
