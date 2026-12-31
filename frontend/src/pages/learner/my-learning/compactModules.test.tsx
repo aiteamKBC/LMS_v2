@@ -69,6 +69,7 @@ describe('compact My Learning route', () => {
     expect(screen.getByText('Programme modules').parentElement).toHaveTextContent('2');
     expect(screen.getByText('Learning activities').parentElement).toHaveTextContent('5');
     expect(screen.getByText('Completed activities').parentElement).toHaveTextContent('2');
+    expect(screen.getByText('Planned OTJH').parentElement).toHaveTextContent('10 h');
     expect(screen.queryByRole('heading', { name: 'Free course' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'New LMS' }));
     expect(screen.getByText('2 of 5 activities completed')).toBeVisible();

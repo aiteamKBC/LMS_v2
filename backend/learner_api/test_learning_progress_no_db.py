@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
 
-from . import home_progress, learning_plan, learning_progress, my_learning
+from . import home_progress, learning_plan, learning_progress, my_learning, training_plan_dashboard
 
 
 def learning_context():
@@ -141,8 +141,18 @@ class LearningProgressTests(SimpleTestCase):
              patch('learner_api.subject_store.covers_for', return_value={}), \
              patch.object(my_learning, 'with_legacy_targets', return_value={}), \
              patch.object(my_learning, 'upcoming_links', return_value=[]), \
-             patch.object(my_learning.canonical, 'targets_for', return_value={}):
-            catalogue = my_learning.read_catalogue(source, 'commercial', owner)
+             patch.object(my_learning, 'journal_enabled', return_value=True), \
+             patch.object(training_plan_dashboard, 'plan_planned_hours') as plan_hours:
+            for stored, curriculum, expected in ((580, 135.5, 580), (0, 135.5, 0), (None, 135.5, 135.5),
+                                                  (None, None, None)):
+                with self.subTest(stored=stored, curriculum=curriculum):
+                    plan_hours.reset_mock(return_value=True)
+                    plan_hours.return_value = curriculum
+                    catalogue = my_learning.read_catalogue(
+                        source, 'commercial', {**owner, 'programme_planned_hours': stored},
+                    )
+                    self.assertEqual(catalogue['otjh']['planned'], expected)
+                    self.assertEqual(plan_hours.call_count, int(stored is None))
             shared = learning_progress.read_learning_progress(source,
                 SimpleNamespace(pk=17, enrolment_id=201), owner=owner)
         visible = [c for c in catalogue['modules'] if not c.get('freeCourseId')]
@@ -297,7 +307,8 @@ class HomeProgrammeProgressTests(SimpleTestCase):
                               return_value=[{'moduleId': 'BUILDER-FREE'}]) as builder, \
                  patch('learner_api.free_course_summary.read_free_course_summary', return_value=free):
                 source = SimpleNamespace(pk=401, learner_type=kind, aptem_id='AP-401',
-                                         learning_plan=[{'moduleId': 'M1'}], _canonical_profile={'id': 51})
+                                         learning_plan=[{'moduleId': 'M1'}],
+                                         _canonical_profile={'id': 51, 'programme_planned_hours': 10})
                 result = home_progress.read_home_progress(
                     source, kind, [], [], [], [], date(2026, 1, 1), canonical_metrics=metrics,
                 )
@@ -347,7 +358,7 @@ class HomeProgrammeProgressTests(SimpleTestCase):
         read.assert_not_called()
 
     def test_home_only_adds_live_credit_missing_from_the_programme_total(self):
-        source = SimpleNamespace(pk=401, _canonical_profile={'id': 51})
+        source = SimpleNamespace(pk=401, _canonical_profile={'id': 51, 'programme_planned_hours': 10})
         records = [{'attendance_occurrence_id': 'RECORDED', 'module_ref': None,
                     'component_ref': None, 'accepted': True, 'actual_seconds': 9000}]
         recorded = {'occurrenceId': 'RECORDED', 'moduleId': 'M1', 'componentId': 'LIVE1',
@@ -376,8 +387,36 @@ class HomeProgrammeProgressTests(SimpleTestCase):
                 with self.subTest(kind=kind, source_id=source_id, status=status):
                     self.assert_home_progress(kind, source_id, owner_id, status)
 
+    def test_home_uses_enrolment_hours_before_plan_hours_or_review_totals(self):
+        with patch.object(home_progress, '_group_dates', return_value=(None, None, None)), \
+             patch.object(home_progress, 'connections', {'enrolment': MagicMock()}), \
+             patch.object(home_progress, 'rows', return_value=[]), \
+             patch.object(home_progress, 'lecture_register', return_value=[]), \
+             patch('learner_api.live_session_progress.read_live_credits', return_value=[]), \
+             patch.object(training_plan_dashboard, 'plan_planned_hours') as plan_hours:
+            for stored, curriculum, expected in ((580, 135.5, 580), (0, 135.5, 0), (None, 135.5, 135.5),
+                                                  (None, None, None)):
+                with self.subTest(stored=stored, curriculum=curriculum):
+                    plan_hours.reset_mock(return_value=True)
+                    plan_hours.return_value = curriculum
+                    source = SimpleNamespace(pk=401, _canonical_profile={'id': 51, 'programme_planned_hours': stored})
+                    result = home_progress.read_home_progress(
+                        source, 'commercial', [], [], [], [], date(2026, 1, 1),
+                        canonical_metrics={'otjh': {'actual': 10, 'planned': 588}},
+                    )
+                    self.assertEqual(result['otjh']['planned'], expected)
+                    self.assertEqual(result['otjh']['percent'], round(1000 / expected, 2) if expected else None)
+                    self.assertEqual(result['otjh']['actual'], 10)
+                    self.assertEqual(plan_hours.call_count, int(stored is None))
+            employer = home_progress.read_home_progress(
+                source, 'commercial', [], [], [], [], date(2026, 1, 1),
+                canonical_metrics={'otjh': {'actual': 10, 'planned': 588}}, use_learner_programme_plan=False,
+            )
+            self.assertEqual(employer['otjh']['planned'], 588)
+
     def assert_home_progress(self, kind, source_id, owner_id, status):
-        source = SimpleNamespace(pk=source_id, learner_type=kind, _canonical_profile={'id': owner_id})
+        owner = {'id': owner_id, 'programme_planned_hours': 10}
+        source = SimpleNamespace(pk=source_id, learner_type=kind, _canonical_profile=owner)
         cursor = MagicMock()
         connection = SimpleNamespace(cursor=lambda: cursor)
         home = {'period': {'start': None, 'end': '2026-01-01'}, 'activities': None,
@@ -405,7 +444,7 @@ class HomeProgrammeProgressTests(SimpleTestCase):
         for field in ('period', 'assignments', 'lectures', 'undatedActivities'):
             self.assertEqual(result[field], home[field])
         shared.assert_called_once()
-        self.assertEqual(shared.call_args.kwargs['owner'], {'id': owner_id})
+        self.assertEqual(shared.call_args.kwargs['owner'], owner)
         self.assertEqual(shared.call_args.args[1].enrolment_id, source_id)
         self.assertEqual(shared.call_args.args[1].pk, owner_id)
         self.assertTrue(shared.call_args.kwargs['include_free_courses'])
