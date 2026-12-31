@@ -371,6 +371,8 @@ def claim_job(kinds, *, owner=None, prefer_overdue=False, not_before=None):
         row = rows.order_by(*ordering).first()
         if row is None:
             return None
+        # A manual refresh, notification or recovered lease is not a routine scan.
+        row._routine_scan = row.state == 'idle' and row.updated_at == row.last_success_at
         row.claim = uuid.uuid4()
         row.state = 'running'
         row.lease_until = now + timedelta(minutes=10)
@@ -380,14 +382,37 @@ def claim_job(kinds, *, owner=None, prefer_overdue=False, not_before=None):
         return row
 
 
+def _archive_delay(row, previous, result, seconds, now):
+    """Back off only identical successful daily reads of closed historical windows."""
+    if (seconds != delivery.DAY or not getattr(row, '_routine_scan', False)
+            or row.attempts != 1 or row.error_code or not delivery.enabled()):
+        return seconds
+    end = _instant(row.context.get('end'))
+    if (not end or end > now - timedelta(days=30) or not row.last_success_at
+            or not end <= row.last_success_at <= now - timedelta(days=1)):
+        return seconds
+    if row.kind == 'calendar':
+        eligible = isinstance(result.get('events'), list) and not result.get('invalidEvents')
+    elif row.kind == 'evidence':
+        eligible = result.get('artifacts') == [] and (
+            result.get('noTeams') is True or (result.get('base') and result.get('organizer')))
+    elif row.kind == 'attendance':
+        eligible = result.get('reportCount') == 0 and result.get('sourceKey')
+    else:
+        return seconds
+    return 7 * delivery.DAY if eligible and result == previous else seconds
+
+
 def complete(row, result, *, seconds=None):
     now = timezone.now()
     database = router.db_for_write(CoachingRecordingJob) or 'default'
     with transaction.atomic(using=database):
+        previous = row.result
         if row.kind == 'evidence':
             current = CoachingRecordingJob.objects.using(database).select_for_update().filter(pk=row.pk, claim=row.claim).first()
             if current is None:
                 return 0
+            previous = current.result
             saved = {item['graph_artifact_id']: item.get('lmsBunnyRecording')
                      for item in current.result.get('artifacts', [])}
             files = []
@@ -402,13 +427,15 @@ def complete(row, result, *, seconds=None):
             if 'artifacts' in result:
                 result = {**result, 'artifacts': files}
         partial = row.kind == 'calendar' and result.get('invalidEvents')
+        seconds = _archive_delay(row, previous, result, seconds, now)
         changed = CoachingRecordingJob.objects.using(database).filter(pk=row.pk, claim=row.claim).update(
             result=result, state='idle', claim=None, lease_until=None, last_success_at=now,
             next_run_at=now + timedelta(seconds=seconds) if seconds else None,
             attempts=0, error_code='calendar_incomplete' if partial else '', retryable=True, updated_at=now)
         if changed and row.kind == 'calendar':
             from .recordings_index import publish_calendar_index
-            publish_calendar_index(row.key, row.context, result['events'], now, using=database)
+            publish_calendar_index(row.key, row.context, result['events'], now, using=database,
+                                   preserve_recordings=not partial)
             if (delivery.enabled() and delivery.calendars_enabled() and connections[database].vendor == 'postgresql'
                     and _instant(row.context['end']) >= now and result['events']):
                 from .coach_watches import request_scan
@@ -504,7 +531,7 @@ def execute_job(row):
     if row.kind == 'evidence':
         event = row.result.get('event') or {}
         try:
-            base, organizer, artifacts = fetch_recordings(context, event)
+            base, organizer, artifacts = fetch_recordings(context, event, recover=True)
         except CalendarMeetingWithoutTeams:
             complete(row, {'event': event, 'artifacts': [], 'reports': [], 'noTeams': True}, seconds=86400)
             return
@@ -528,6 +555,7 @@ def execute_job(row):
         from .recordings_bunny import enqueue_evidence
         recovered_base = bool(base) and not row.result.get('base')
         row.result = {**row.result, 'base': base, 'organizer': organizer}
+        row.result.pop('noTeams', None)
         artifacts = enqueue_evidence(row, artifacts)
         changed = complete(row, {**row.result, 'event': event, 'base': base, 'organizer': organizer, 'artifacts': artifacts}, seconds=delay)
         from .recordings_bunny import eligible
@@ -585,8 +613,12 @@ def execute_job(row):
         stored = persist_coach_meeting_snapshots(record, artifacts=artifacts, attendance_reports=reports, attendance_tracker={'tracker': tracker})
         if not stored.get('stored'):
             raise RuntimeError('Evidence metadata could not be saved.')
-        complete(row, {'reportCount': len(reports)},
-                 seconds=_history_delay(context, attendance=True, has_reports=bool(reports)))
+        delay = _history_delay(context, attendance=True, has_reports=bool(reports))
+        result = {'reportCount': len(reports)}
+        if not reports and delay == delivery.DAY and delivery.enabled():
+            # Two empty reports are comparable only for the same verified meeting.
+            result['sourceKey'] = sha256(source.result['base'].encode()).hexdigest()
+        complete(row, result, seconds=delay)
         return
     raise ValueError('Unknown recording job kind.')
 

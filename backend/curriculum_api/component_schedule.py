@@ -27,6 +27,10 @@ def normalise_component_type(value):
 
 
 def component_schedule_slot(settings, week_index, live_index, weeks, slots_by_week):
+    if settings.get('readingWeekApproval') and settings.get('sessionDate'):
+        day = settings['sessionDate']
+        return next((slot for slots in slots_by_week for slot in slots if slot.get('date') == day),
+                    {'date': day, 'startTime': settings.get('sessionTime')})
     source_id = clean_str(settings.get('sessionScheduleWeekId'))
     if source_id:
         week_index = next((index for index, week in enumerate(weeks)

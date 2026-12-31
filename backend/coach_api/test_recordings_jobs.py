@@ -987,6 +987,92 @@ class RecordingJobsTests(unittest.TestCase):
                 self.assertEqual(jobs._history_delay(context, attendance=True), missing)
                 self.assertEqual(jobs._history_delay(context, attendance=True, has_reports=True), found)
 
+    def run_due(self, job, when):
+        with patch.object(jobs.timezone, 'now', return_value=when):
+            claimed = jobs.claim_job((job.kind,))
+            self.assertEqual(claimed.pk, job.pk)
+            jobs.execute_job(claimed)
+        job.refresh_from_db()
+        return job.next_run_at
+
+    @patch.object(jobs.delivery, 'enabled', return_value=True)
+    def test_empty_archive_needs_two_verified_reads_and_manual_refresh_wins(self, _enabled):
+        now = datetime.fromisoformat(CONTEXT['end']) + timedelta(days=29)
+        day = timedelta(days=1)
+        job = self.make(next_run_at=now)
+        with patch.object(sync, 'fetch_recordings', return_value=('base', OWNER, [])) as read:
+            self.assertEqual(self.run_due(job, now), now + day)
+            self.assertEqual(self.run_due(job, now + day), now + 8 * day)
+            with patch.object(jobs.timezone, 'now', return_value=now + 2 * day):
+                self.assertIsNone(jobs.claim_job(('evidence',)))
+                jobs.ensure_jobs([('evidence', CONTEXT)], refresh=True)
+            self.assertEqual(self.run_due(job, now + 2 * day), now + 3 * day)
+            read.return_value = ('different-base', OWNER, [])
+            self.assertEqual(self.run_due(job, now + 3 * day), now + 4 * day)
+            self.assertEqual(read.call_count, 4)
+
+    @patch.object(jobs.delivery, 'enabled', return_value=True)
+    def test_old_appointment_gaining_teams_clears_marker_and_wakes_attendance(self, _enabled):
+        now = datetime.fromisoformat(CONTEXT['end']) + timedelta(days=40)
+        day = timedelta(days=1)
+        job = self.make(next_run_at=now)
+        with patch.object(sync, 'fetch_recordings', side_effect=sync.CalendarMeetingWithoutTeams):
+            self.assertEqual(self.run_due(job, now), now + day)
+            self.assertEqual(self.run_due(job, now + day), now + 8 * day)
+        waiting = self.make('attendance', state='idle', result={}, next_run_at=now + 9 * day)
+        with patch.object(sync, 'fetch_recordings', return_value=('base', OWNER, [])):
+            self.assertEqual(self.run_due(job, now + 8 * day), now + 9 * day)
+        self.assertNotIn('noTeams', job.result)
+        waiting.refresh_from_db()
+        self.assertEqual(waiting.next_run_at, now + 8 * day)
+
+    @patch.object(jobs.delivery, 'enabled', return_value=True)
+    def test_changed_and_incomplete_archive_calendars_do_not_back_off(self, _enabled):
+        now = datetime.fromisoformat(CONTEXT['end']) + timedelta(days=40)
+        day = timedelta(days=1)
+        job = self.make('calendar', {k: v for k, v in CONTEXT.items() if k != 'event'}, next_run_at=now)
+        with patch('coach_api.recordings_calendar.load_coach_calendar', return_value=[]) as read:
+            self.assertEqual(self.run_due(job, now), now + day)
+            self.assertEqual(self.run_due(job, now + day), now + 8 * day)
+            read.return_value = [EVENT]
+            self.assertEqual(self.run_due(job, now + 8 * day), now + 9 * day)
+            read.return_value = [EVENT, {**EVENT, 'id': 'point', 'end': EVENT['start']}]
+            for offset in (9, 10):
+                self.assertEqual(self.run_due(job, now + offset * day), now + (offset + 1) * day)
+                self.assertEqual(job.error_code, 'calendar_incomplete')
+
+    @patch.object(jobs.delivery, 'enabled', return_value=True)
+    def test_archive_attendance_compares_same_meeting_only_after_storage(self, _enabled):
+        now = datetime.fromisoformat(CONTEXT['end']) + timedelta(days=40)
+        day = timedelta(days=1)
+        source = self.make(result={'base': 'first', 'artifacts': []})
+        job = self.make('attendance', next_run_at=now)
+        with patch.object(sync, 'fetch_attendance', return_value=[]) as read, \
+                patch.object(views, 'persist_coach_meeting_snapshots', return_value={'stored': True}) as save:
+            self.assertEqual(self.run_due(job, now), now + day)
+            self.assertEqual(self.run_due(job, now + day), now + 8 * day)
+            CoachingRecordingJob.objects.filter(pk=source.pk).update(result={'base': 'second', 'artifacts': []})
+            self.assertEqual(self.run_due(job, now + 8 * day), now + 9 * day)
+            read.assert_called_with(CONTEXT, 'second')
+            self.assertEqual(save.call_count, 3)
+            save.return_value = {'stored': False}
+            with self.assertRaisesRegex(RuntimeError, 'could not be saved'):
+                self.run_due(job, now + 9 * day)
+            job.refresh_from_db()
+            self.assertEqual(job.last_success_at, now + 8 * day)
+
+    @patch.object(jobs.delivery, 'enabled', return_value=True)
+    def test_current_missing_and_settled_evidence_keep_existing_deadlines(self, _enabled):
+        now = datetime.fromisoformat(CONTEXT['end']) + timedelta(days=3)
+        job = self.make(next_run_at=now)
+        with patch.object(sync, 'fetch_recordings', return_value=('base', OWNER, [])) as read, \
+                patch.object(transport, 'recording_accessible', return_value=True):
+            self.assertEqual(self.run_due(job, now), now + timedelta(hours=4))
+            self.assertEqual(self.run_due(job, now + timedelta(hours=4)), now + timedelta(hours=8))
+            read.return_value = ('base', OWNER, [{'graph_artifact_id': 'verified'}])
+            self.assertIsNone(self.run_due(job, now + timedelta(hours=8)))
+            self.assertTrue(job.result['artifacts'][0]['sourceAvailable'])
+
     def test_historical_attendance_saves_before_deferring_and_manual_retry_still_works(self):
         now = clock.now()
         context = {**CONTEXT, 'start': (now - timedelta(hours=51)).isoformat(),
