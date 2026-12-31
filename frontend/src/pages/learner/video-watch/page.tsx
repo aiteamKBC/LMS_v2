@@ -1,7 +1,8 @@
 import { useActivityGuidanceWorkflow } from '@/features/studio/ai/guidance';
 import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { useExplicitDialogDismissal } from '@/components/feature/DialogDismissalPolicy';
-import { useComponentActivityLifecycle, completionTimeFor, decodeInlineText, type TimeSource } from './useComponentActivityLifecycle';
+import { useComponentActivityLifecycle, completionTimeFor, decodeInlineText, nextActivityRoute, type TimeSource } from './useComponentActivityLifecycle';
+import { useMyLearningModule } from '@/api/myLearning';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { fileProbe } from './page.helpers';
 import { LearnerLoadError } from '@/components/feature/LearnerLoadError';
@@ -53,7 +54,7 @@ import { ComponentAccessNotice } from '@/components/feature/ComponentAccessNotic
 import { CompletionTimeDialog } from '@/components/feature/CompletionTimeDialog';
 
 import { RowsSkeleton } from '@/components/feature/Skeletons';
-import { ActivitySidebar } from './ActivitySidebar';
+import { PresentedActivitySidebar as ActivitySidebar } from './PresentedActivitySidebar';
 import { ActivityPlanDetails } from './ActivityPlanDetails';
 import { optionalVideoTimePrompt } from '@/utils/activityPlan';
 import { AudioYouTubeAlternative } from './AudioYouTubeAlternative';
@@ -199,6 +200,13 @@ export function ActivityReflection({ activity }: { activity: ComponentActivityLi
 export default function ComponentViewPage({ studio }: { studio?: { kind: LearnerKind; id: string; componentId: string; readOnly: boolean; backHref: string; presentationOnly?: boolean } } = {}) {
   const activity = useComponentActivityLifecycle(studio);
   const { kind, id, componentId, timerStorageKey, searchParams, navigate, canProgress, componentAccess, detail, loading, loadError, setLoadRevision, phase, setPhase, realDuration, setRealDuration, setPlayerPlaying, setUnsupported, setWallElapsed, expiredTiming, timingSyncError, manualTimeSeconds, setManualTimeSeconds, recordingWatchSeconds, setRecordingWatchSeconds, timeSource, setTimeSource, submitting, recoveringTiming, timingNotice, lectureReflectionSaved, setReflectionInitialTab, repeating, setRetakeOpen, timeDecision, refreshError, rewardNotice, evidenceFiles, setPendingEvidenceFileName, confirmingEvidenceRemoval, setConfirmingEvidenceRemoval, removingEvidence, evidenceInputId, completedIds, ctx, component, recordedEvent, onContentReady, marking, verdict, meta, learnerKsbs, contentKind, isVideo, isLiveSession, liveSessionTimeLocked, canUseComponent, canRecordTime, timeLockMessage, hasActivityPanel, isAssignment, isPlainAssignment, completed, attendedLecture, recordingAttempt, nextActivity, completedTime, liveSessionRetakeLocked, noun, savedAssignment, openable, evidenceCount, usesManualTimeOnly, manualTimeMissing, criteria, finishDisabled, moduleTitle, weekTitle, weekLabel, backHref, parsed, pageTitle, activityEvidenceContext, visibleEvidenceFile, evidenceFileLabel, evidenceFileStatus, removeEvidenceFile, openEvidenceFile, elapsedSeconds, submittedTimeSeconds, restartTiming, finishConsuming, finalizeSubmit } = activity;
+  const navigationModule = component?.moduleId ? `current:${component.moduleId}` : moduleTitle ? `unlinked:${moduleTitle}` : undefined;
+  const navigationRead = useMyLearningModule(kind === 'commercial' || kind === 'apprenticeship' ? kind : undefined,
+    studio ? undefined : id, navigationModule, true);
+  const presentedNext = !navigationRead.error && navigationRead.data
+    ? navigationRead.data.showRequiredActivitiesOnly
+      ? nextActivityRoute(navigationRead.data.detail, componentId, kind, id) : nextActivity
+    : null;
   const activityHeading = component && (
     <div className={isVideo ? layoutStyles.videoHeading : 'min-w-0'}>
       <span className={isVideo
@@ -476,8 +484,8 @@ export default function ComponentViewPage({ studio }: { studio?: { kind: Learner
                   {refreshError && <p role="alert" className="mt-2 text-xs text-amber-900">{refreshError}</p>}
                   {rewardNotice && <p role="status" className="mt-2 text-xs text-amber-900">{rewardNotice}</p>}
                   <div className="mt-3 flex flex-wrap items-center gap-3">
-                    {!studio && nextActivity && <button type="button" onClick={() => navigate(nextActivity.href)} className="rounded-lg bg-emerald-700 px-3 py-2 text-left text-xs font-semibold text-white hover:bg-emerald-800">
-                      Next activity: {nextActivity.label}
+                    {!studio && presentedNext && <button type="button" onClick={() => navigate(presentedNext.href)} className="rounded-lg bg-emerald-700 px-3 py-2 text-left text-xs font-semibold text-white hover:bg-emerald-800">
+                      Next activity: {presentedNext.label}
                     </button>}
                     {!repeating && !liveSessionRetakeLocked && <button type="button" onClick={() => setRetakeOpen(true)} className="text-xs font-semibold text-emerald-800 underline">Record another attempt</button>}
                   </div>
@@ -613,6 +621,7 @@ export default function ComponentViewPage({ studio }: { studio?: { kind: Learner
             {/* The list beside the activity — shared with the quiz page, which
                 is another way into the same week. */}
             {!studio && <ActivitySidebar
+              presentation={navigationRead}
               weekComponents={ctx?.weekComponents ?? []}
               weekTitle={weekTitle}
               moduleTitle={moduleTitle}

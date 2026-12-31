@@ -68,7 +68,7 @@ function locate(detail: LearnerDetail | null, componentId: string, completedIds:
   return placement && component ? { ...placement, component } : null;
 }
 
-function nextActivityRoute(detail: LearnerDetail | null, currentComponentId: string | undefined, kind: string | undefined, id: string | undefined): { href: string; label: string } | null {
+export function nextActivityRoute(detail: LearnerDetail | null, currentComponentId: string | undefined, kind: string | undefined, id: string | undefined): { href: string; label: string } | null {
   if (!detail || !currentComponentId || !kind || !id) return null;
   const journey = buildLearnerJourney(detail);
   const ordered = journey.flatMap((module) => (

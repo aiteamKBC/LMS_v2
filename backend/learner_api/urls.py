@@ -58,7 +58,7 @@ from . import reading_ocr
 from . import user_archive
 from . import learner_access
 from .learner_presentation import learner_presentation_settings
-from .required_activity_presentation import weekly_learning_presentation, my_learning_presentation
+from .required_activity_presentation import weekly_learning_presentation, my_learning_presentation, dashboard_weekly_presentation
 
 from curriculum_api import session_results
 from .session_recovery import link_catchup
@@ -66,6 +66,7 @@ from .session_recovery import link_catchup
 urlpatterns = [
     path('enrolment-users/<int:pk>/presentation-settings/', learner_presentation_settings, name='learner-presentation-settings'),
     path('weekly-presentation/<str:kind>/<int:pk>/', weekly_learning_presentation, name='weekly-learning-presentation'),
+    path('dashboard-weekly-presentation/<str:kind>/<int:pk>/', dashboard_weekly_presentation, name='dashboard-weekly-presentation'),
     path('my-learning-presentation/<str:kind>/<int:pk>/modules/<path:subject_id>/', my_learning_presentation, name='my-learning-presentation'),
     path('monthly-submission/<str:kind>/<int:pk>/', monthly_submission.monthly_submission, name='monthly-submission'),
     path('monthly-submission/<str:kind>/<int:pk>/dates/', monthly_submission.monthly_submission_dates, name='monthly-submission-dates'),

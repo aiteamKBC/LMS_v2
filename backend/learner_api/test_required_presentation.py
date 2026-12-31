@@ -209,3 +209,41 @@ class PresentationTests(TestCase):
             original = my_learning.my_learning(request, kind='commercial', pk=11, subject_id='current:M')
             self.assertEqual(len(json.loads(original.content)['detail']['components']), 2)
         self.assertEqual(my_learning_presentation(self.factory.get('/'), kind='commercial', pk=11, subject_id='current:M').status_code, 401)
+
+    def test_dashboard_presentation_preserves_all_module_access_and_selected_week(self):
+        from . import dashboard_weekly as weekly
+        from .required_activity_presentation import dashboard_weekly_presentation
+        payload = {'modules': [{'id': 'OUTSIDE-STUDIO', 'title': 'Sample module'}], 'weeks': [],
+                   'selectedWeek': {'summary': {'otjhHours': 3}, 'activities': [
+                       {'id': 'R', 'type': 'reading', 'expectedHours': 1},
+                       {'id': 'O', 'type': 'podcast', 'expectedHours': 0}]}}
+        model = MagicMock()
+        model.DoesNotExist = type('Missing', (Exception,), {})
+        for kind, pk in (('commercial', 11), ('apprenticeship', 12)):
+            self.request(pk, True)
+            for selected in (None, 'slot:OUTSIDE-STUDIO:2'):
+                with self.subTest(kind=kind, selected=selected):
+                    request = self.factory.get(f'/learner_api/dashboard-weekly-presentation/{kind}/{pk}/',
+                        {'moduleId': 'OUTSIDE-STUDIO', 'navigation': 'module', 'preferCurrent': '0',
+                         'filter': 'all', **({'weekId': selected} if selected else {})})
+                    request.login_account = self.admin
+                    with patch.dict(weekly.SOURCE_MODELS, {kind: model}), \
+                            patch.object(weekly, 'read_dashboard_weekly', return_value=payload) as reader:
+                        result = dashboard_weekly_presentation(request, kind, pk)
+                        self.assertEqual(result.status_code, 200)
+                        body = json.loads(result.content)
+                        self.assertEqual([row['id'] for row in body['selectedWeek']['activities']], ['R'])
+                        self.assertEqual(body['modules'], payload['modules'])
+                        self.assertEqual(body['selectedWeek']['summary'], payload['selectedWeek']['summary'])
+                        self.assertEqual(reader.call_args.kwargs['week_id'], selected)
+                        self.assertEqual(reader.call_args.kwargs['module_id'], 'OUTSIDE-STUDIO')
+                        self.assertNotIn('home_projection', reader.call_args.kwargs)
+                        self.assertNotIn('studio_kind', reader.call_args.kwargs)
+                        self.assertEqual(len(payload['selectedWeek']['activities']), 2)
+                    self.assertEqual(dashboard_weekly_presentation(self.factory.get('/'), kind, pk).status_code, 401)
+            self.request(pk, False)
+            cache.clear()
+            with patch.dict(weekly.SOURCE_MODELS, {kind: model}), patch.object(weekly, 'read_dashboard_weekly', return_value=payload):
+                body = json.loads(dashboard_weekly_presentation(request, kind, pk).content)
+                self.assertEqual(len(body['selectedWeek']['activities']), 2)
+                self.assertFalse(body['showRequiredActivitiesOnly'])

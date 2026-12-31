@@ -29,7 +29,7 @@ import {
 import { completedComponentIds } from '@/utils/learnerJourney';
 import { PreviousLearningNotice } from '@/pages/learner/my-learning/PreviousLearningNotice';
 import { placeActivity } from '@/pages/learner/video-watch/weekPreview';
-import { ActivitySidebar } from '@/pages/learner/video-watch/ActivitySidebar';
+import { PresentedActivitySidebar as ActivitySidebar } from '@/pages/learner/video-watch/PresentedActivitySidebar';
 import { ActivityPlanDetails } from '@/pages/learner/video-watch/ActivityPlanDetails';
 import { componentRoute } from '@/pages/learner/video-watch/componentRoute';
 import { ReflectionWindow } from '@/components/feature/ReflectionWindow';

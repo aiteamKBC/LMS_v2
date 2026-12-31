@@ -251,6 +251,13 @@ def weekly_learning_presentation(request, kind, pk):
     return present_activities(project_weekly)(dashboard_weekly)(request, kind=kind, pk=pk, home_projection=True)
 
 
+def dashboard_weekly_presentation(request, kind, pk):
+    from .dashboard_weekly import dashboard_weekly
+    # Tab View supports all assigned modules, independently of Studio eligibility.
+    return present_activities(project_weekly)(dashboard_weekly)(
+        request, kind=kind, pk=pk, week_id=request.GET.get('weekId') or None)
+
+
 def my_learning_presentation(request, kind, pk, subject_id):
     from .my_learning import my_learning
     return present_activities(my_learning_projection)(my_learning)(request, kind=kind, pk=pk, subject_id=subject_id)

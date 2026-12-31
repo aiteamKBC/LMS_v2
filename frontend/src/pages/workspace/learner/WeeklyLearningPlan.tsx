@@ -9,7 +9,7 @@ import type { LearnerKind } from '@/api/learnerDetail';
 import type { WeeklyLearningDetail } from '@/api/weeklyLearning';
 import { selectedNavigation, studentWeekId } from '@/api/weeklyLearningContract';
 import type { CanonicalSelectedWeek, ReflectionKsbSelection } from '@/api/weeklyLearningContract';
-import { useWeeklyLearning, useWeeklyLearningWeek } from '@/hooks/useWeeklyLearning';
+import { useWeeklyLearningPresentation } from '@/hooks/useWeeklyLearningPresentation';
 import type { CurriculumRow } from '@/pages/learner/training-plan-timeline/model';
 import { learningToday } from '@/pages/learner/my-learning/subjectLearning';
 import { dateLabel, ukDate, ukTime } from './overviewSchedule';
@@ -66,8 +66,8 @@ export function WeeklyLearningPlan(props: WeeklyLearningPlanProps) {
 
 function ModuleWeeklyLearningPlan(props: WeeklyLearningPlanProps) {
   const [moduleId, setModuleId] = useState<string | null>(null);
-  const read = useWeeklyLearning(props.kind, props.learnerId, true, moduleId || props.initialModuleId,
-    props.active, true, moduleId === null);
+  const read = useWeeklyLearningPresentation(props.kind, props.learnerId, moduleId || props.initialModuleId,
+    props.active, moduleId === null);
   return <WeeklyLearningPlanView {...props} read={read} onModuleChange={setModuleId} />;
 }
 export { WeeklyLearningPlan as DashboardWeeklyLearningPlan };
@@ -106,16 +106,24 @@ function WeeklyLearningPlanView({ kind, learnerId, canOpenActivities = true, act
   const sidebarWeek = (selection?.moduleId === resolvedModuleId && weeks.find(week => weekKey(week) === selection.key)) || initialWeek;
   const requestedNavigation = sidebarWeek ? navigationBySlot.get(sidebarWeek.slotNumber) : undefined;
   const requestedWeekId = requestedNavigation ? studentWeekId(requestedNavigation) : null;
-  const nextWeek = selection?.moduleId === resolvedModuleId ? weeks[weeks.findIndex(week => weekKey(week) === selection.key) + 1] : undefined;
-  const nextNavigation = nextWeek ? navigationBySlot.get(nextWeek.slotNumber) : undefined;
-  const adjacentWeekId = nextNavigation ? studentWeekId(nextNavigation) : null;
-  const weekRead = useWeeklyLearningWeek(kind, learnerId, resolvedModuleId, requestedWeekId, true, real, adjacentWeekId, active);
+  const initialWeekSelected = !!initialNavigation && studentWeekId(initialNavigation) === requestedWeekId;
+  const selectedRead = useWeeklyLearningPresentation(kind, learnerId, resolvedModuleId, active,
+    false, requestedWeekId, !!requestedWeekId && !initialWeekSelected);
+  const weekRead = initialWeekSelected
+    ? { data: real, loading: scheduleLoading, error: scheduleError, refresh: refreshDetail }
+    : { data: selectedRead.real, loading: selectedRead.loading, error: selectedRead.loadError, refresh: selectedRead.refresh };
   const canonicalDetail = weekRead.data?.selectedWeek;
   const canonicalWeek = weekRead.data ? selectedNavigation(weekRead.data) : undefined;
   const selectedWeek = canonicalWeek ? canonicalWeekRow(canonicalWeek, canonicalDetail?.liveSession) : sidebarWeek;
   const selectedIndex = selectedWeek ? weeks.findIndex(week => weekKey(week) === weekKey(selectedWeek)) : -1;
   const isTeachingWeek = selectedWeek?.kind === 'session';
-  const components = useMemo(() => isTeachingWeek && canonicalDetail ? canonicalActivityRows(canonicalDetail) : [], [isTeachingWeek, canonicalDetail]);
+  const components = useMemo(() => {
+    if (!isTeachingWeek || !canonicalDetail) return [];
+    const rows = canonicalActivityRows(canonicalDetail);
+    if (!weekRead.data?.showRequiredActivitiesOnly) return rows;
+    const requiredIds = new Set(weekRead.data.requiredActivityIds);
+    return rows.filter(component => requiredIds.has(component.componentId || ''));
+  }, [isTeachingWeek, canonicalDetail, weekRead.data]);
   const completedIds = useMemo(() => new Set(canonicalDetail?.activities.filter(activity => activity.status === 'completed').map(activity => activity.id)), [canonicalDetail]);
   const canonical = canonicalDetail?.summary;
   const progress = { completed: canonicalWeek?.completedActivities ?? 0, total: canonicalWeek?.totalActivities ?? 0, percent: canonicalWeek?.progress ?? 0 };
