@@ -1,6 +1,5 @@
 import copy
 import json
-from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
@@ -12,7 +11,7 @@ from django.http import JsonResponse
 from django.test import RequestFactory
 
 from .learner_presentation import learner_presentation_settings, required_only
-from .required_activity_presentation import my_learning_projection, present_activities, required_rows, required_legacy_rows, weekly_projection, weekly_groups
+from .required_activity_presentation import my_learning_projection, present_activities, required_rows, required_legacy_rows, weekly_projection
 from .response_cache import cached_learner_read
 
 
@@ -128,14 +127,6 @@ class PresentationTests(TestCase):
         ]
         self.assertEqual([row['componentId'] for row in required_rows(rows)], ['R', 'Q'])
 
-    def test_shared_browser_classification_contract(self):
-        fixture_file = Path(__file__).resolve().parents[2] / 'frontend/src/test/requiredPresentationFixtures.json'
-        for fixture in json.loads(fixture_file.read_text(encoding='utf-8')):
-            with self.subTest(fixture=fixture['name']):
-                config = {'moduleId': fixture['moduleId'], 'points': fixture['points']}
-                groups = weekly_groups(fixture, fixture['activities'], config)
-                selected = weekly_projection({'selectedWeek': {'activities': fixture['activities']}}, groups)
-                self.assertEqual(selected['requiredActivityIds'], fixture['expected'])
 
     def test_existing_legacy_companion_pairing_is_preserved(self):
         parent = {'activity_id': 'R', 'catalogue_kind': 'material', 'category': 'Reading + Quiz',
@@ -169,24 +160,6 @@ class PresentationTests(TestCase):
         for text in ('Optional secret title', 'Optional history', '/optional.pdf', '<p>Lesson</p>'):
             self.assertNotIn(text, json.dumps(projected))
 
-    def test_authorized_weekly_boundary_preserves_unrelated_activity_reader(self):
-        from . import dashboard_weekly as weekly
-        from .required_activity_presentation import weekly_learning_presentation
-        payload = {'modules': [], 'weeks': [], 'selectedWeek': {'activities': [
-            {'id': 'R', 'type': 'reading', 'expectedHours': 1},
-            {'id': 'O', 'type': 'reading', 'expectedHours': 0}]}}
-        model = MagicMock()
-        model.DoesNotExist = type('Missing', (Exception,), {})
-        request = self.factory.get('/learner_api/weekly-presentation/commercial/11/?filter=all&requiredOnly=false')
-        request.login_account = self.admin
-        self.request(enabled=True)
-        with patch.dict(weekly.SOURCE_MODELS, {'commercial': model}), patch.object(weekly, 'read_dashboard_weekly', return_value=payload):
-            projected = weekly_learning_presentation(request, 'commercial', 11)
-            self.assertEqual([row['id'] for row in json.loads(projected.content)['selectedWeek']['activities']], ['R'])
-            original = weekly.dashboard_weekly(request, kind='commercial', pk=11)
-            self.assertEqual([row['id'] for row in json.loads(original.content)['selectedWeek']['activities']], ['R', 'O'])
-            anonymous = self.factory.get('/learner_api/weekly-presentation/commercial/11/')
-            self.assertEqual(weekly_learning_presentation(anonymous, 'commercial', 11).status_code, 401)
 
     def test_my_learning_endpoint_cannot_opt_out_and_shared_reader_stays_full(self):
         from . import my_learning

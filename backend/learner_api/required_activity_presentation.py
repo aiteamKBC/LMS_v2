@@ -1,7 +1,7 @@
 """Presentation projections, applied after all existing accounting calculations.
 
 The unfiltered readers remain available to evidence, certificates and activity
-players. These boundaries are owned only by Weekly Learning and My Learning.
+players. This boundary is owned by My Learning. Studio integration remains separate.
 """
 import json
 import math
@@ -152,103 +152,10 @@ def present_activities(project):
     return decorator
 
 
-def project_weekly(payload):
-    from curriculum_api.web_week_points import read_configurations
-    selected = payload.get('selectedWeek')
-    week = next((row for row in payload.get('weeks', []) if selected and row['id'] == selected['weekId']), None)
-    config = None
-    if week and week.get('weekId'):
-        config = read_configurations([week['weekId']]).get(week['weekId'])
-    return weekly_projection(payload, weekly_groups(week, selected['activities'], config) if week and selected else [])
 
 
-def weekly_groups(week, rows, config):
-    """The authored Point/case membership used by partitionHomeResources.
-
-    Shared contract tests compare this projection with the existing browser
-    classifier. Numbered quizzes are handled separately by required_rows.
-    """
-    from .risk_studio import RISK_MODULES
-    from .weekly_presentation import STAKEHOLDER_MODULES
-    mid = week['moduleId']
-    risk, editorial = mid in RISK_MODULES, mid in RISK_MODULES | STAKEHOLDER_MODULES
-
-    def container(title):
-        title = title.strip().lower().replace('’', "'")
-        if title == 'live & overview' or editorial and title == 'live & week overview':
-            return 'overview'
-        if title in ("week's case study", 'weekly case study') or editorial and title.startswith("week's case study:"):
-            return 'case'
-        return 'other' if title == 'other assigned activities' else None
-
-    points = [{'title': point['title'], 'ids': set(point['componentIds'])} for point in (config or {}).get('points', [])]
-    if not config or config.get('moduleId') != mid:
-        points = []
-    teaching = lambda: [point for point in points if container(point['title']) not in ('overview', 'other')]
-    if risk:
-        sections = {}
-        for row in rows:
-            meta = row.get('studio') or {}
-            if meta.get('sectionId') and meta.get('sectionTitle') and meta.get('sectionKind') in ('point', 'case-study') and not meta.get('weeklyRole'):
-                section = sections.setdefault(meta['sectionId'], {'title': meta['sectionTitle'], 'kind': meta['sectionKind'], 'ids': set()})
-                section['ids'].add(row['id'])
-        for section in sections.values():
-            owners = [point for point in teaching() if point['ids'] & section['ids']]
-            if len(owners) == 1:
-                owners[0]['ids'].update(section['ids'])
-            elif not owners:
-                points.append({'title': ("Week's Case Study: " if section['kind'] == 'case-study' else '') + section['title'], 'ids': set(section['ids'])})
-        for row in rows:
-            if any(row['id'] in point['ids'] for point in teaching()) or (row.get('studio') or {}).get('weeklyRole'):
-                continue
-            refs = set(row.get('sourceReadingComponentIds') or [])
-            owners = [point for point in teaching() if refs & point['ids']]
-            if len(owners) == 1 and refs <= owners[0]['ids']:
-                owners[0]['ids'].add(row['id'])
-    points = [point for point in points if container(point['title']) is None] + [point for point in points if container(point['title']) == 'case']
-    point_ids = set().union(*(point['ids'] for point in points))
-    point_ids.update(row['id'] for row in rows if type(row.get('pointNumber')) is int and row['pointNumber'] > 0
-                     or str(row.get('sourceContentType') or '').startswith('point_'))
-    changed = True
-    while changed:
-        count = len(point_ids)
-        for row in rows:
-            refs = set(row.get('sourceReadingComponentIds') or [])
-            if row['id'] in point_ids or refs & point_ids:
-                point_ids.update(refs | {row['id']})
-        changed = len(point_ids) != count
-    claimed = set()
-    verified_roles = {(row.get('studio') or {}).get('weeklyRole') for row in rows}
-    poster_id = weekly_poster_id(rows) if editorial else None
-    for row in rows:
-        meta = row.get('studio') or {}
-        if mid in STAKEHOLDER_MODULES or risk and meta.get('weeklyRole'):
-            role = meta.get('weeklyRole')
-        else:
-            role = row.get('sourceContentType') if row.get('sourceContentType') in ('song', 'podcast', 'chapter_reading') else None
-        if risk and not meta.get('weeklyRole') and role in verified_roles:
-            role = None
-        if (role in ('song', 'podcast', 'chapter_reading', 'teaching_slides') and (meta.get('weeklyRole') or row['id'] not in point_ids)
-                or editorial and meta.get('weeklyRole') == 'chapter_overview'
-                or editorial and row.get('type') == 'live_session' and row['id'] not in point_ids
-                or row['id'] == poster_id
-                or meta.get('navigationOnly') is True or meta.get('weeklyRole') == 'poster' or row.get('sourceContentType') == 'poster'):
-            claimed.add(row['id'])
-    groups = []
-    owned = {row['id'] for row in rows}
-    for point in points:
-        members = point['ids'] & owned - claimed
-        claimed.update(members)
-        groups.append(members)
-    groups.append({row['id'] for row in rows if row['id'] not in claimed
-                   and row.get('sourceContentType') in ('case_reading', 'case_study')})
-    return groups
 
 
-def weekly_learning_presentation(request, kind, pk):
-    from .dashboard_weekly import dashboard_weekly
-    # Reuse the authorized canonical reader; preserve activity-player endpoints.
-    return present_activities(project_weekly)(dashboard_weekly)(request, kind=kind, pk=pk, home_projection=True)
 
 
 def my_learning_presentation(request, kind, pk, subject_id):
