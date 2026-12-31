@@ -181,13 +181,20 @@ def authoring_mapping_signature(
     By content because a mapping that arrives without an id is minted a fresh
     one on every save: compared by id, an untouched component would always
     look changed.
+
+    Columns only the table fills are left out too. A stored row carries them
+    and a rebuilt mapping does not, so comparing them made every mapping of the
+    module look changed on every save. They say nothing the source and the code
+    do not: ``source_id`` names the exact standard version, and the code names
+    the KSB within it.
     """
     return sorted(
         json.dumps({
             column: authoring_comparable(column, value)
             for column, value in row.items()
             if column not in AUTHORING_COMPARE_IGNORED_COLUMNS
-            and column not in {'id', 'deleted_at', 'deleted_by', 'deleted_via_parent', 'is_programme_deleted'}
+            and column not in {'id', 'deleted_at', 'deleted_by', 'deleted_via_parent', 'is_programme_deleted',
+                               'standard_ksb_id', 'standard_source_id', 'template_component_id'}
         }, sort_keys=True, default=str)
         for row in rows
     )
@@ -199,6 +206,19 @@ def authoring_mapping_owner(row, *, clean_str=_default_clean_str):
     if clean_str(row.get('week_id')):
         return ('week', clean_str(row.get('week_id')))
     return ('module', '')
+
+
+def components_with_changed_mappings(stored_rows, payloads):
+    """Ids of the components whose stored KSB mappings say something else than the new ones."""
+    stored, new = {}, {}
+    for rows, by_owner in ((stored_rows, stored), (payloads, new)):
+        for row in rows:
+            by_owner.setdefault(authoring_mapping_owner(row), []).append(row)
+    return {
+        owner[1] for owner in set(stored) | set(new)
+        if owner[0] == 'component'
+        and authoring_mapping_signature(stored.get(owner, [])) != authoring_mapping_signature(new.get(owner, []))
+    }
 
 
 def otjh_rounded_minutes(value):
