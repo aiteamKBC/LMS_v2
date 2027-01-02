@@ -108,6 +108,18 @@ class Reaction(models.Model):
         constraints = [models.UniqueConstraint(fields=['message', 'account_id'], name='messaging_one_reaction')]
 
 
+class Photo(models.Model):
+    """The current picture of a person (person:<account>) or group (group:<group>). See photos.py."""
+
+    key = models.CharField(max_length=80, primary_key=True)
+    photo_id = models.UUIDField(unique=True)
+    changed_by = models.BigIntegerField()
+    changed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'messaging"."photos'
+
+
 class Block(models.Model):
     """One learner stopping private messages with another, by enrolment id."""
 

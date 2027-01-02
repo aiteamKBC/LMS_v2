@@ -1,11 +1,13 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { ArrowDown, ArrowLeft, Ban, Bell, BellOff, ChevronDown, Clock, FileText, ImagePlus, Info, Mic, MoreVertical, Paperclip, Search, Send, Settings, Star, StarOff, Trash2, X } from 'lucide-react';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type FormEvent, type KeyboardEvent } from 'react';
+import { ArrowDown, ArrowLeft, Ban, Bell, BellOff, Camera, ChevronDown, Clock, FileText, ImageOff, ImagePlus, Info, Mic, MoreVertical, Paperclip, Search, Send, Settings, Star, StarOff, Trash2, Wallpaper, X } from 'lucide-react';
 import { type ChatMessage, type ChatThread, type QuotedMessage } from '@/api/messaging';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useChatFiles } from '@/hooks/useMessaging';
+import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/hooks/useToast';
 import { setViewing } from '@/lib/chatAlerts';
-import { discardMessage, drafts, markRead, sendMessage, setBlocked, setFavourite, setMuted, type ChatTarget, type OutgoingMessage } from '@/lib/messagingStore';
+import { setBackground, useBackground } from '@/lib/chatBackgrounds';
+import { changePhoto, discardMessage, drafts, markRead, sendMessage, setBlocked, setFavourite, setMuted, type ChatTarget, type OutgoingMessage } from '@/lib/messagingStore';
 import { Avatar } from './Avatar';
 import { BlockLearner } from './BlockLearner';
 import { ChatMenu, type ChatAction } from './ChatMenu';
@@ -51,10 +53,12 @@ function useVisible() {
 }
 
 /** Mount one per target (`key={target.key}`). */
-export function Conversation({ target, name, detail, thread, outgoing, onBack, onSettings, canOpen, onOpen }: {
+export function Conversation({ target, name, photo, isCoach, detail, thread, outgoing, onBack, onSettings, canOpen, onOpen }: {
   target: ChatTarget;
   name: string;
   detail: string;
+  photo: string | null;
+  isCoach: boolean;
   thread: ChatThread | undefined;
   outgoing: OutgoingMessage[];
   onBack: () => void;
@@ -73,6 +77,11 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
   const [showMembers, setShowMembers] = useState(false);
   const [atEnd, setAtEnd] = useState(true);
   const visible = useVisible();
+  const { auth } = useAuth();
+  const backgroundKey = `${auth.account?.id}|${target.key}`;
+  const background = useBackground(backgroundKey);
+  const backgroundPicker = useRef<HTMLInputElement>(null);
+  const photoPicker = useRef<HTMLInputElement>(null);
   const toast = useToast();
   const recorder = useRecorder(message => toast.error('Voice message not recorded', message));
   const picker = useRef<HTMLInputElement>(null);
@@ -156,6 +165,10 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
     ...(threadId ? [{ label: 'Search', icon: Search, onChoose: () => setSearching(true) }] : []),
     { label: muted ? 'Unmute' : 'Mute', icon: muted ? Bell : BellOff, disabled: busy, onChoose: () => void change(setMuted(target, !muted), muted ? 'Still muted' : 'Not muted') },
     { label: favourite ? 'Remove from favourites' : 'Add to favourites', icon: favourite ? StarOff : Star, disabled: busy, onChoose: () => void change(setFavourite(target, !favourite), 'Favourites not changed') },
+    { label: background ? 'Change background' : 'Add background', icon: Wallpaper, disabled: busy, onChoose: () => backgroundPicker.current?.click() },
+    ...(background ? [{ label: 'Remove background', icon: ImageOff, disabled: busy, onChoose: () => void change(setBackground(backgroundKey, null), 'Background not removed') }] : []),
+    ...(isCoach && target.groupId ? [{ label: photo ? 'Change group photo' : 'Add group photo', icon: Camera, disabled: busy, onChoose: () => photoPicker.current?.click() }] : []),
+    ...(isCoach && target.groupId && photo ? [{ label: 'Remove group photo', icon: Trash2, disabled: busy, onChoose: () => void change(changePhoto(null, target.groupId), 'Group photo not removed') }] : []),
     { label: 'Chat settings', icon: Settings, onChoose: onSettings },
     ...(target.kind === 'peer' ? [{ label: blocked ? 'Unblock' : 'Block', icon: Ban, danger: !blocked, disabled: busy, onChoose: blocked ? unblock : () => setAsking(true) }] : []),
     { label: 'Close chat', icon: X, onChoose: onBack },
@@ -298,7 +311,7 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
     <section aria-label={`Conversation with ${name}`} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header className="flex flex-wrap items-center gap-3 border-b border-[var(--kbc-border)] px-4 py-2">
         <div className="lg:hidden"><button type="button" onClick={onBack} aria-label="Back to conversations" className="flex h-9 w-9 items-center justify-center rounded-full text-primary-700 hover:bg-primary-50"><ArrowLeft size={18} aria-hidden="true" /></button></div>
-        <Avatar name={name} group={Boolean(target.groupId)} />
+        <Avatar name={name} photo={photo} group={Boolean(target.groupId)} />
         <div className="min-w-0 flex-1">
           <h2 dir="auto" className="truncate text-sm font-semibold text-foreground-900">{name}</h2>
           {target.groupId
@@ -309,20 +322,24 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
         {muted && <span title="Muted" className="text-foreground-500"><BellOff size={16} aria-hidden="true" /><span className="sr-only">Muted</span></span>}
         <ChatMenu label={`Options for ${name}`} trigger={<MoreVertical size={19} aria-hidden="true" />} actions={actions}
           triggerClassName={`${styles.round} text-foreground-600 hover:bg-primary-50`} />
+        <input ref={backgroundPicker} type="file" hidden accept={IMAGE_TYPES.join(',')} aria-label="Choose a background"
+          onChange={event => { const chosen = event.target.files?.[0]; event.target.value = ''; if (chosen) void change(setBackground(backgroundKey, chosen), 'Background not changed'); }} />
+        {isCoach && target.groupId && <input ref={photoPicker} type="file" hidden accept={IMAGE_TYPES.join(',')} aria-label="Choose a group photo"
+          onChange={event => { const chosen = event.target.files?.[0]; event.target.value = ''; if (chosen) void change(changePhoto(chosen, target.groupId), 'Group photo not changed'); }} />}
         {asking && !blocked && <BlockLearner target={target} name={name} onClose={() => setAsking(false)} />}
       </header>
       {showMembers && target.groupId && <GroupMembers groupId={target.groupId} canOpen={canOpen} onOpen={onOpen} />}
       {searching && threadId && <SearchMessages threadId={threadId} onChoose={id => void goTo(id)} onClose={() => { setSearching(false); box.current?.focus(); }} />}
 
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <div ref={list} role="log" aria-label="Messages" tabIndex={0} className={`${styles.paper} min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-6`}
+        <div ref={list} role="log" aria-label="Messages" tabIndex={0} style={background ? { '--picture': `url("${background}")` } as CSSProperties : undefined} className={`${styles.paper} ${background ? styles.pictured : ''} min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-6`}
           onScroll={({ currentTarget: box }) => setAtEnd(box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_END)}>
-          {blank && loading && <p role="status" className="py-10 text-center text-sm text-foreground-500">Loading messages…</p>}
-          {blank && !loading && !error && <EmptyState size="sm" icon="ri-chat-3-line" title="No messages yet" description={`Write the first message to ${name}.`} />}
-          {error && <div role="alert" className="mb-3 text-center text-sm text-foreground-700">
+          {blank && loading && <p role="status" className={`${styles.note} py-10 text-center text-sm text-foreground-500`}>Loading messages…</p>}
+          {blank && !loading && !error && <div className={styles.note}><EmptyState size="sm" icon="ri-chat-3-line" title="No messages yet" description={`Write the first message to ${name}.`} /></div>}
+          {error && <div role="alert" className={`${styles.note} mb-3 text-center text-sm text-foreground-700`}>
             Messages could not be loaded. {error} <button type="button" disabled={loading} onClick={() => void reload()} className={link}>Try again</button>
           </div>}
-          {before && <div className="mb-3 text-center text-xs text-foreground-500">
+          {before && <div className={`${styles.note} mb-3 text-center text-xs text-foreground-500`}>
             {olderError && <p role="alert">Older messages could not be loaded. {olderError}</p>}
             <button type="button" disabled={loadingOlder} onClick={() => void loadOlder()} className={link}>{loadingOlder ? 'Loading…' : 'Load older messages'}</button>
           </div>}
@@ -338,7 +355,7 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
                 {item.body && <p dir="auto" className={`${item.file ? 'w-full' : ''} min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]`}>{item.body}</p>}
                 {item.failed === null && <span className={styles.meta}><Clock size={12} aria-hidden="true" /><span className="sr-only">Sending…</span></span>}
               </div>
-              {item.failed !== null && <p role="alert" className="mt-1 text-right text-xs text-red-700">Not sent. {item.failed}{' '}
+              {item.failed !== null && <p role="alert" className={`${styles.note} !mx-0 mt-1 text-right text-xs text-red-700`}>Not sent. {item.failed}{' '}
                 <button type="button" className={link} onClick={() => void sendMessage(target, item)}>Try again</button>{' '}
                 <button type="button" className={link} onClick={() => discardMessage(target.key, item.clientId)}>Remove</button></p>}
             </li>)}

@@ -26,7 +26,7 @@ const TEXT = {
     emptyTitle: 'Nobody to message yet', empty: 'Your group and coach appear here once they are assigned to you.' },
 };
 
-interface Chat extends ChatTarget { name: string; detail: string; thread?: ChatThread }
+interface Chat extends ChatTarget { name: string; detail: string; photo: string | null; thread?: ChatThread }
 
 /**
  * Everyone this person can write to, whether or not a conversation has started.
@@ -35,10 +35,10 @@ interface Chat extends ChatTarget { name: string; detail: string; thread?: ChatT
 function listChats(viewer: Viewer, directory: ChatDirectory, threads: ChatThread[]): Chat[] {
   const started = new Map(threads.map(thread => [targetKey(thread), thread]));
   const chats: Chat[] = [
-    ...directory.groups.map(group => ({ key: `group:${group.id}`, kind: 'group' as const, groupId: group.id, name: group.name, detail: `Group · ${group.memberCount} members` })),
-    ...(directory.coach ? [{ key: 'coach', kind: 'coach' as const, name: directory.coach.name, detail: 'Your coach' }] : []),
+    ...directory.groups.map(group => ({ key: `group:${group.id}`, kind: 'group' as const, groupId: group.id, name: group.name, photo: group.photo, detail: `Group · ${group.memberCount} members` })),
+    ...(directory.coach ? [{ key: 'coach', kind: 'coach' as const, name: directory.coach.name, photo: directory.coach.photo, detail: 'Your coach' }] : []),
     ...directory.people.map(person => ({ key: `learner:${person.id}`, kind: viewer === 'coach' ? 'coach' as const : 'peer' as const,
-      recipientId: person.id, name: person.name, detail: viewer === 'coach' ? 'Learner' : 'Classmate' })),
+      recipientId: person.id, name: person.name, photo: person.photo, detail: viewer === 'coach' ? 'Learner' : 'Classmate' })),
   ].map((chat: Chat) => ({ ...chat, thread: started.get(chat.key) }));
   const rank = ({ key }: Chat) => ['group', 'coach', 'learner'].indexOf(key.split(':')[0]);
   const when = ({ thread }: Chat) => (thread?.lastMessage ? Date.parse(thread.updatedAt) : 0);
@@ -99,7 +99,7 @@ export function ChatWorkspace({ viewer }: { viewer: Viewer }) {
       </div>}
       <div className="flex min-h-0 flex-1">
         <div className={`${open && !showSettings ? 'hidden lg:flex' : 'flex'} min-h-0 w-full flex-col border-[var(--kbc-border)] lg:w-[22rem] lg:shrink-0 lg:border-r`}>
-          {showSettings ? <ChatSettings canBlock={viewer === 'learner'} onClose={() => { setShowSettings(false); window.setTimeout(() => gear.current?.focus(), 0); }} /> : <>
+          {showSettings ? <ChatSettings me={directory.me} canBlock={viewer === 'learner'} onClose={() => { setShowSettings(false); window.setTimeout(() => gear.current?.focus(), 0); }} /> : <>
           <div className="flex items-center gap-1 p-3 pr-2"><div className="relative min-w-0 flex-1">
             <Search size={16} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-foreground-500" />
             <input type="search" value={search} onChange={event => setSearch(event.target.value)} aria-label={text.search} placeholder={text.search}
@@ -119,7 +119,7 @@ export function ChatWorkspace({ viewer }: { viewer: Viewer }) {
               return <li key={chat.key}>
                 <button type="button" aria-current={chat.key === key ? 'true' : undefined} onClick={() => choose(chat.key)}
                   className={styles.row}>
-                  <Avatar name={chat.name} group={Boolean(chat.groupId)} />
+                  <Avatar name={chat.name} photo={chat.photo} group={Boolean(chat.groupId)} />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-baseline gap-2">
                       <span dir="auto" className={`min-w-0 flex-1 truncate text-sm text-foreground-900 ${unread ? 'font-bold' : 'font-medium'}`}>{chat.name}</span>
@@ -141,7 +141,7 @@ export function ChatWorkspace({ viewer }: { viewer: Viewer }) {
           </ul></>}
         </div>
         {open
-          ? <div className={showSettings ? 'hidden lg:contents' : 'contents'}><Conversation key={open.key} target={open} name={open.name} detail={open.detail} thread={open.thread} outgoing={outbox[open.key] ?? []} onBack={() => choose(null)} onSettings={() => setShowSettings(true)}
+          ? <div className={showSettings ? 'hidden lg:contents' : 'contents'}><Conversation key={open.key} target={open} name={open.name} photo={open.photo} isCoach={viewer === 'coach'} detail={open.detail} thread={open.thread} outgoing={outbox[open.key] ?? []} onBack={() => choose(null)} onSettings={() => setShowSettings(true)}
             canOpen={target => chats.some(chat => chat.key === target)} onOpen={choose} /></div>
           : <div className="hidden flex-1 items-center justify-center p-6 lg:flex"><p className="text-sm text-foreground-500">{key ? 'This conversation is no longer available. Choose another one.' : text.choose}</p></div>}
       </div>

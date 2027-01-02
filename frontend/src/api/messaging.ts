@@ -27,6 +27,7 @@ export interface ChatMessage extends MessageReactions {
   file: ChatFile | null;
   sender: string;
   senderRole: 'learner' | 'coach';
+  senderPhoto: string | null;
   isMine: boolean;
   createdAt: string;
   /** Only on this person's own messages: the reference they were sent with. */
@@ -54,14 +55,18 @@ export interface ChatThread {
   blockedByMe?: boolean;
 }
 
+/** `photo` is the id for `photoUrl`. */
+interface Named { name: string; photo: string | null }
+
 export interface ChatDirectory {
-  people: { id: string; name: string }[];
+  me: Named;
+  people: ({ id: string } & Named)[];
   /** A learner's own coach; null for a coach, or when none is confirmed. */
-  coach: { id: string; name: string } | null;
-  groups: { id: string; name: string; memberCount: number }[];
+  coach: ({ id: string } & Named) | null;
+  groups: ({ id: string; memberCount: number } & Named)[];
 }
 
-export interface GroupMember { id: string; name: string; role: 'learner' | 'coach'; isMe: boolean }
+export interface GroupMember { id: string; name: string; role: 'learner' | 'coach'; isMe: boolean; photo: string | null }
 
 export type ReportReason = 'bullying' | 'inappropriate' | 'spam' | 'safety' | 'other';
 
@@ -132,6 +137,17 @@ export function postMessage(threadId: string, { body, clientId, replyTo, images,
 }
 
 export const imageUrl = (id: string, small = false) => `/learner_api/messaging/images/${id}/${small ? '?size=small' : ''}`;
+
+export const photoUrl = (id: string) => `/learner_api/messaging/photos/${id}/`;
+
+/** This person's own photo, or with `groupId` the group's, which only its coach can change. Null removes it. */
+export function postPhoto(file: Blob | null, groupId?: string) {
+  const path = groupId ? `members/photo/?groupId=${encodeURIComponent(groupId)}` : 'photo/';
+  if (!file) return request<{ photo: null }>(path, undefined, 'DELETE');
+  const form = new FormData();
+  form.set('photo', file);
+  return request<{ photo: string }>(path, form);
+}
 
 export const voiceUrl = (messageId: number) => `/learner_api/messaging/messages/${messageId}/voice/`;
 

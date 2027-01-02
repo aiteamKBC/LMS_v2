@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
-import { fetchBlocks } from '@/api/messaging';
+import { fetchBlocks, type ChatDirectory } from '@/api/messaging';
 import { useChatSettings } from '@/hooks/useMessaging';
 import { useToast } from '@/hooks/useToast';
 import { allowNotifications, playSound } from '@/lib/chatAlerts';
 import { changeChatSettings, TEXT_SIZES, WALLPAPERS } from '@/lib/chatSettings';
-import { unblock } from '@/lib/messagingStore';
+import { changePhoto, unblock } from '@/lib/messagingStore';
 import { Avatar } from './Avatar';
 import styles from './Chat.module.css';
 
@@ -17,6 +17,35 @@ function Switch({ label, detail, on, disabled, onChange }: { label: string; deta
   return <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={onChange} className={styles.setting}>
     <span className="min-w-0 flex-1"><span className="block text-sm font-medium text-foreground-900">{label}</span><span className="block text-xs text-foreground-500">{detail}</span></span>
     <span aria-hidden="true" className={styles.switch} /></button>;
+}
+
+const pill = 'min-h-9 rounded-full border border-[var(--kbc-border)] px-3 text-xs font-semibold text-foreground-700 hover:bg-primary-50 disabled:opacity-60';
+
+function OwnPhoto({ me, learner }: { me: ChatDirectory['me']; learner: boolean }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const change = async (file: File | null) => {
+    setBusy(true);
+    try {
+      await changePhoto(file);
+    } catch (failure) {
+      toast.error(file ? 'Photo not saved' : 'Photo not removed', reason(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <section aria-label="Your photo">
+    <h3 className={heading}>Your photo</h3>
+    <div className="flex items-center gap-3">
+      <Avatar name={me.name} photo={me.photo} />
+      <input ref={picker} type="file" hidden accept="image/jpeg,image/png,image/webp" aria-label="Choose your photo"
+        onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void change(file); }} />
+      <button type="button" disabled={busy} onClick={() => picker.current?.click()} className={pill}>{busy ? 'Saving…' : me.photo ? 'Change photo' : 'Add photo'}</button>
+      {me.photo && <button type="button" disabled={busy} onClick={() => void change(null)} className={pill}>Remove</button>}
+    </div>
+    <p className="mt-2 text-xs text-foreground-500">{learner ? 'Your group and your coach will see it in chat. It is separate from the photo on your LMS profile.' : 'Your learners and groups will see it in chat.'}</p>
+  </section>;
 }
 
 /** Learners only. */
@@ -55,13 +84,13 @@ function BlockedLearners() {
             <Avatar name={person.name} small />
             <span dir="auto" className="min-w-0 flex-1 truncate text-sm text-foreground-900">{person.name}</span>
             <button type="button" disabled={busy} onClick={() => void remove(person.id)} aria-label={`Unblock ${person.name}`}
-              className="min-h-9 rounded-full border border-[var(--kbc-border)] px-3 text-xs font-semibold text-foreground-700 hover:bg-primary-50 disabled:opacity-60">Unblock</button>
+              className={pill}>Unblock</button>
           </li>)}</ul>}
   </section>;
 }
 
 /** In place of the list of conversations. */
-export function ChatSettings({ canBlock, onClose }: { canBlock: boolean; onClose: () => void }) {
+export function ChatSettings({ me, canBlock, onClose }: { me: ChatDirectory['me']; canBlock: boolean; onClose: () => void }) {
   const settings = useChatSettings();
   const toast = useToast();
   const [asking, setAsking] = useState(false);
@@ -82,6 +111,7 @@ export function ChatSettings({ canBlock, onClose }: { canBlock: boolean; onClose
       <h2 className="font-semibold text-foreground-900">Chat settings</h2>
     </div>
     <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 pb-4">
+      <OwnPhoto me={me} learner={canBlock} />
       <section aria-label="Notifications">
         <h3 className={heading}>Notifications</h3>
         <Switch label="Sound" detail="Play a sound for a new message" on={settings.sound}

@@ -41,13 +41,13 @@ async function api(url: string, init: RequestInit = {}) {
     return reply({ blocked });
   }
   if (path.endsWith('/mute/')) return reply({ muted: body.muted });
-  if (path.endsWith('/messages/') && body) return reply({ id: 90, body: body.body, deleted: false, images: [], sender: 'Me', senderRole: 'learner', isMine: true, createdAt: time, clientId: body.clientId, replyTo: null, reactions: [], reactionsVersion: 0 }, 201);
+  if (path.endsWith('/messages/') && body) return reply({ id: 90, body: body.body, deleted: false, images: [], sender: 'Me', senderRole: 'learner', senderPhoto: null, isMine: true, createdAt: time, clientId: body.clientId, replyTo: null, reactions: [], reactionsVersion: 0 }, 201);
   return reply({ messages: [], before: null });
 }
 
 beforeEach(() => {
   localStorage.clear();
-  server = { open: true, blocks: [{ id: '2', name: 'Amy Classmate' }], calls: [], directory: { groups: [{ id: 'G1', name: 'Group A', memberCount: 3 }], coach: { id: '9', name: 'Zed Coach' }, people: [{ id: '2', name: 'Amy Classmate' }] },
+  server = { open: true, blocks: [{ id: '2', name: 'Amy Classmate' }], calls: [], directory: { me: { name: 'Me', photo: null }, groups: [{ id: 'G1', name: 'Group A', memberCount: 3 }], coach: { id: '9', name: 'Zed Coach' }, people: [{ id: '2', name: 'Amy Classmate' }] },
     threads: [thread('g', { groupId: 'G1', name: 'Group A', unread: 2 })] };
   who.account = { id: account += 1, role: 'learner', access: null };
   Object.assign(live, { handlers: null, starts: 0 });
@@ -119,7 +119,7 @@ it('does not say who blocked whom', async () => {
 });
 
 it('works for a learner with no group or coach', async () => {
-  Object.assign(server, { directory: { groups: [], coach: null, people: [] }, threads: [] });
+  Object.assign(server, { directory: { me: { name: 'Me', photo: null }, groups: [], coach: null, people: [] }, threads: [] });
   render(<MemoryRouter><LearnerChatPage /></MemoryRouter>);
   await waitFor(() => expect(live.handlers).not.toBeNull());
   await act(async () => { live.handlers.onSync(); });
@@ -187,7 +187,7 @@ it('turns browser notifications on only when the browser allows them', async () 
 
   vi.spyOn(document, 'hasFocus').mockReturnValue(false);
   const arrive = (id: number, threadId = 'g') => live.handlers.onMessage({ type: 'message', threadId, previousId: null,
-    message: { id, body: 'Private words', deleted: false, images: [], voice: null, file: null, sender: 'Amy', senderRole: 'learner', isMine: false, createdAt: time, clientId: null, replyTo: null, reactions: [], reactionsVersion: 0 } });
+    message: { id, body: 'Private words', deleted: false, images: [], voice: null, file: null, sender: 'Amy', senderRole: 'learner', senderPhoto: null, isMine: false, createdAt: time, clientId: null, replyTo: null, reactions: [], reactionsVersion: 0 } });
   await act(async () => { arrive(70); });
   await waitFor(() => expect(shown).toHaveLength(2));
   expect(JSON.stringify(shown[1])).not.toMatch(/Private|Amy/);

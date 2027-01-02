@@ -14,6 +14,7 @@
 /* One colour per person or group, dark enough for white initials. */
 .c0 { --tone: #6d3fc0; } .c1 { --tone: #0f766e; } .c2 { --tone: #b4430f; } .c3 { --tone: #1d5fc4; } .c4 { --tone: #a8296f; } .c5 { --tone: #4d6b12; }
 .avatar { display: flex; flex: none; align-items: center; justify-content: center; width: 2.75rem; height: 2.75rem; border-radius: 999px; background: var(--tone); color: #fff; font-size: 0.85rem; font-weight: 600; }
+.avatar { overflow: hidden; } .avatar img { width: 100%; height: 100%; object-fit: cover; }
 .small { width: 1.9rem; height: 1.9rem; font-size: 0.65rem; }
 .name { color: var(--tone); font-size: 0.75rem; font-weight: 700; }
 :global(html[data-theme='dark']) .name { color: color-mix(in srgb, var(--tone) 45%, #fff); }
@@ -25,6 +26,10 @@
 .chip[aria-pressed='true'] { background: var(--mine); color: #fff; }
 
 .paper { background: var(--paper); }
+/* A picture chosen for one conversation, faded so that it stays behind the messages. */
+.pictured { background: linear-gradient(color-mix(in srgb, var(--paper) 30%, transparent) 0 100%), var(--picture) center / cover no-repeat, var(--paper); }
+.pictured .note { width: fit-content; margin-inline: auto; padding: 0.3rem 0.8rem; border-radius: 0.8rem; background: var(--other); }
+.pictured .onHover { background: var(--other); }
 .day { padding: 0.25rem 0.75rem; border-radius: 999px; background: var(--other); font-size: 0.7rem; font-weight: 600; }
 .bubble { display: flex; flex-wrap: wrap; align-items: flex-end; column-gap: 0.6rem; min-width: 0; padding: 0.4rem 0.7rem; border-radius: 0.9rem; background: var(--other); font-size: var(--text, 0.9rem); line-height: 1.4; }
 .mine { background: var(--mine); color: #fff; }

@@ -15,7 +15,7 @@ test accounts, so ask it before showing chat to anybody. Also reactions
 
 **Added on 30 December:** `GET members/`, `replyTo` on messages, read ticks
 (`seenThrough` and the live `read` event), deleting a message (`deleted`), pictures (`images`),
-voice messages (`voice`), documents (`file`), muting (`muted`),
+voice messages (`voice`), documents (`file`), photos (`photo`, `senderPhoto`), muting (`muted`),
 and search.
 
 ## Contents
@@ -112,6 +112,8 @@ connection and clear chat data from the phone when the user signs out.
 | GET | `session/` | The signed-in person |
 | GET | `directory/` | Classmates, coach and groups |
 | GET | `members/` | People in a group |
+| POST, DELETE | `photo/` | Add or remove my photo |
+| GET | `photos/{photoId}/` | The photo of a person or group |
 | GET | `threads/` | All conversations |
 | POST | `threads/` | Open a conversation |
 | GET | `threads/{threadId}/messages/` | Read messages |
@@ -170,26 +172,34 @@ learner has no group, and always `""` for a coach.
 
 ```json
 {
+  "me": {
+    "name": "Learner 1",
+    "photo": null
+  },
   "people": [
     {
       "id": "2",
-      "name": "Learner 2"
+      "name": "Learner 2",
+      "photo": "0c1f4e5a-3b52-4f0e-8f43-5f4f0b1c9a77"
     }
   ],
   "coach": {
     "id": "900",
-    "name": "Coach 900"
+    "name": "Coach 900",
+    "photo": null
   },
   "groups": [
     {
       "id": "G1",
       "name": "Group A",
-      "memberCount": 3
+      "memberCount": 3,
+      "photo": null
     }
   ]
 }
 ```
 
+- `photo`: the id for `GET photos/{photoId}/`, or `null`: then show initials.
 - `people`: active classmates in the same group. The learner is not in the list.
 - `coach`: `null` when no coach is confirmed.
 - `memberCount`: learners and coaches together, including this learner. Their names are in `members/`.
@@ -199,6 +209,7 @@ works if they have a coach:
 
 ```json
 {
+  "me": {"name": "Learner 1", "photo": null},
   "people": [],
   "coach": null,
   "groups": []
@@ -216,14 +227,34 @@ group: `members/?groupId=G1`. Load it when the learner opens the list.
 ```json
 {
   "members": [
-    {"id": "900", "name": "Coach 900", "role": "coach", "isMe": false},
-    {"id": "1", "name": "Learner 1", "role": "learner", "isMe": true},
-    {"id": "2", "name": "Learner 2", "role": "learner", "isMe": false}
+    {"id": "900", "name": "Coach 900", "role": "coach", "isMe": false, "photo": null},
+    {"id": "1", "name": "Learner 1", "role": "learner", "isMe": true, "photo": null},
+    {"id": "2", "name": "Learner 2", "role": "learner", "isMe": false, "photo": null}
   ]
 }
 ```
 
 A group this person is not in, or having no group, gives 403.
+
+### Photos
+
+A learner can add a photo of themselves for chat. Tell them before they choose it that
+their group and coach will see it. It is not the photo on their LMS profile, which stays private.
+
+| Request | What it does |
+|---|---|
+| `POST photo/` | A form (`multipart/form-data`) with one file, `photo`. Returns `{"photo": "<id>"}` |
+| `DELETE photo/` | Removes it. Returns `{"photo": null}` |
+| `GET photos/{photoId}/` | The photo itself (`image/jpeg`, 512 x 512), with the session cookie |
+
+- JPG, PNG or WebP, up to 5 MB and 20 megapixels. Make phone photos smaller first: 1024 pixels is enough.
+  The server cuts it to a square and removes its hidden details, such as where it was taken.
+- Every change gives a new id, so a photo can be kept on the phone by its id.
+- 403 means that it was replaced or removed, or that they no longer share a group: show initials.
+- `senderPhoto` on a message is that person's photo at the moment the message was loaded.
+- Only the coach can change the group's photo (`members/photo/?groupId=G1`, on the website).
+- There is no live event for a changed photo. It shows when `directory/` or the messages are loaded again.
+- 429 means too many changes in an hour.
 
 ## 5. Conversations
 
@@ -365,6 +396,7 @@ Returns up to 50 messages, oldest first.
       "file": null,
       "sender": "Learner 1",
       "senderRole": "learner",
+      "senderPhoto": null,
       "reactions": [],
       "reactionsVersion": 0,
       "isMine": true,
@@ -381,6 +413,7 @@ Returns up to 50 messages, oldest first.
       "file": null,
       "sender": "Coach 900",
       "senderRole": "coach",
+      "senderPhoto": null,
       "reactions": [],
       "reactionsVersion": 0,
       "isMine": false,
@@ -421,6 +454,7 @@ To load older messages, pass the `before` number you received:
   "file": null,
   "sender": "Learner 1",
   "senderRole": "learner",
+  "senderPhoto": null,
   "reactions": [],
   "reactionsVersion": 0,
   "isMine": true,
@@ -783,6 +817,7 @@ the open conversation once. This picks up anything sent while disconnected.
     "file": null,
     "sender": "Coach 900",
     "senderRole": "coach",
+    "senderPhoto": null,
     "reactions": [],
     "reactionsVersion": 0,
     "isMine": false,

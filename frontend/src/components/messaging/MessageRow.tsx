@@ -52,7 +52,7 @@ export const MessageRow = memo(function MessageRow({ message, old, first, group,
   return (
     <li data-message={message.id} className={`${old ? styles.old : ''} flex flex-col ${message.isMine ? 'items-end' : 'items-start'} ${first ? 'mt-3' : 'mt-0.5'}`}>
       <div className={`${styles.line} flex max-w-[90%] items-start gap-2 md:max-w-[75%] ${message.isMine ? 'flex-row-reverse' : ''}`}>
-        {other && (first ? <Avatar name={message.sender} small /> : <span className="w-[1.9rem] shrink-0" />)}
+        {other && (first ? <Avatar name={message.sender} photo={message.senderPhoto} small /> : <span className="w-[1.9rem] shrink-0" />)}
         <div className={`${styles.bubble} ${message.isMine ? styles.mine : 'text-foreground-900'} ${first ? styles.first : ''} ${message.images.length ? styles.framed : ''} ${marked ? styles.found : ''}`}>
           {other && first
             ? <p dir="auto" className={`${styles.name} ${toneOf(message.sender)} w-full truncate`}>{message.sender}{message.senderRole === 'coach' && ' · Coach'}</p>

@@ -48,7 +48,7 @@ class People(unittest.TestCase):
     def clear(self):
         with connection.cursor() as cursor:
             cursor.execute('''TRUNCATE messaging.threads, messaging.messages, messaging.read_cursors, messaging.blocks,
-                messaging.reports, messaging.attachments, messaging.reactions, curriculum.groups,
+                messaging.reports, messaging.photos, messaging.attachments, messaging.reactions, curriculum.groups,
                 login."Login_accounts", login."Login_sessions", enrolment."Created_users", enrolment."Staff_users",
                 "Learner".learners''')
         cache.clear()
@@ -150,16 +150,16 @@ class MessagingTests(People):
             'accountId': str(self.a.pk), 'role': 'learner', 'name': 'Learner 1',
             'cohortId': 'C1', 'groupId': 'G1', 'groupName': 'Group A'})
         self.assertEqual(self.get(self.a, 'directory/').json(), {
-            'people': [{'id': '2', 'name': 'Learner 2'}], 'coach': {'id': '900', 'name': 'Coach 900'},
-            'groups': [{'id': 'G1', 'name': 'Group A', 'memberCount': 3}]})
+            'me': {'name': 'Learner 1', 'photo': None}, 'people': [{'id': '2', 'name': 'Learner 2', 'photo': None}], 'coach': {'id': '900', 'name': 'Coach 900', 'photo': None},
+            'groups': [{'id': 'G1', 'name': 'Group A', 'memberCount': 3, 'photo': None}]})
         self.assertEqual(self.get(self.coach2, 'directory/').json(), {
-            'people': [{'id': '3', 'name': 'Learner 3'}, {'id': '4', 'name': 'Learner 4'}], 'coach': None,
-            'groups': [{'id': 'G2', 'name': 'Group A', 'memberCount': 2}, {'id': 'G3', 'name': 'Group C', 'memberCount': 2}]})
+            'me': {'name': 'Coach 901', 'photo': None}, 'people': [{'id': '3', 'name': 'Learner 3', 'photo': None}, {'id': '4', 'name': 'Learner 4', 'photo': None}], 'coach': None,
+            'groups': [{'id': 'G2', 'name': 'Group A', 'memberCount': 2, 'photo': None}, {'id': 'G3', 'name': 'Group C', 'memberCount': 2, 'photo': None}]})
 
     def test_group_members_are_shown_to_members_only(self):
-        members = [{'id': '900', 'name': 'Coach 900', 'role': 'coach', 'isMe': False},
-                   {'id': '1', 'name': 'Learner 1', 'role': 'learner', 'isMe': True},
-                   {'id': '2', 'name': 'Learner 2', 'role': 'learner', 'isMe': False}]
+        members = [{'id': '900', 'name': 'Coach 900', 'role': 'coach', 'isMe': False, 'photo': None},
+                   {'id': '1', 'name': 'Learner 1', 'role': 'learner', 'isMe': True, 'photo': None},
+                   {'id': '2', 'name': 'Learner 2', 'role': 'learner', 'isMe': False, 'photo': None}]
         self.assertEqual(self.get(self.a, 'members/').json(), {'members': members})
         self.assertEqual([row['name'] for row in self.get(self.coach1, 'members/?groupId=G1').json()['members']],
                          ['Coach 900', 'Learner 1', 'Learner 2'])

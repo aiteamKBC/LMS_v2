@@ -5,10 +5,11 @@
 // Outside React because the workspace shell is remounted on every route change,
 // which would otherwise reconnect and reload each time. Nothing here polls.
 // ============================================================================
-import { blockLearner, deleteMessage, fetchDirectory, fetchThreads, openThread, postFavourite, postMessage, postMuted, postReaction, postRead, unblockLearner, ChatError, type ChatDirectory, type ChatMessage, type ChatThread, type MessageReactions, type QuotedMessage } from '@/api/messaging';
+import { blockLearner, deleteMessage, fetchDirectory, fetchThreads, openThread, postFavourite, postMessage, postMuted, postPhoto, postReaction, postRead, unblockLearner, ChatError, type ChatDirectory, type ChatMessage, type ChatThread, type MessageReactions, type QuotedMessage } from '@/api/messaging';
 import { listenForMessages, type RealtimeMessage, type RealtimeStatus } from '@/api/messagingRealtime';
 import { alertFor, hiddenConnectionMs } from './chatAlerts';
 import { loadChatSettings } from './chatSettings';
+import { shrinkPicture } from './shrinkPicture';
 
 /** A group or a person. It may not have a conversation yet. */
 export interface ChatTarget { key: string; kind: ChatThread['kind']; groupId?: string; recipientId?: string }
@@ -236,6 +237,14 @@ export async function setMuted(target: ChatTarget, muted: boolean) {
   if (!thread) return;
   await postMuted(thread.id, muted);
   if (mine === generation) update(thread.id, () => ({ muted }));
+}
+
+/** Change or remove this person's own photo, or with `groupId` the group's. */
+export async function changePhoto(file: File | null, groupId?: string) {
+  // Phone photos can be larger than the server takes. One this browser cannot read goes as it is, and the server answers.
+  const small = file && await shrinkPicture(file, 1024).catch(() => file);
+  await postPhoto(small, groupId);
+  await refreshDirectory();
 }
 
 /** Keep one conversation at the top of this person's list. */

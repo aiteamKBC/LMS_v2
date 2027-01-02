@@ -14,7 +14,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
-from . import files, images, realtime, voices
+from . import files, images, photos, realtime, voices
 from .members import COACH, LEARNER, AccessError, Directory, authenticate, is_reviewer, open_to, signed_in
 from .models import Attachment, Block, Message, Reaction, ReadCursor, Thread
 
@@ -122,10 +122,16 @@ def people(request, person, directory):
     coach = directory.coaches([person.coach_email]).get(person.coach_email) if person.kind == LEARNER else None
     ids = directory.group_ids(person)
     members, names = directory.groups(ids), directory.group_names(ids)
+    peers = directory.peers(person)
+    pictures = photos.ids([*map(photos.person_key, [person, *peers, *([coach] if coach else [])]), *map(photos.group_key, ids)])
+
+    def shown(member):
+        return {'name': member.name, 'photo': pictures.get(photos.person_key(member))}
     return JsonResponse({
-        'people': [{'id': str(peer.subject_id), 'name': peer.name} for peer in directory.peers(person)],
-        'coach': {'id': str(coach.subject_id), 'name': coach.name} if coach else None,
-        'groups': [{'id': value, 'name': names[value], 'memberCount': len(members[value])}
+        'me': shown(person),
+        'people': [{'id': str(peer.subject_id), **shown(peer)} for peer in peers],
+        'coach': {'id': str(coach.subject_id), **shown(coach)} if coach else None,
+        'groups': [{'id': value, 'name': names[value], 'memberCount': len(members[value]), 'photo': pictures.get(photos.group_key(value))}
                    for value in sorted(ids, key=lambda value: (names[value].casefold(), value))],
     })
 
@@ -145,9 +151,40 @@ def group_members(request, person, directory):
     group = own_group(person, directory, request.GET)
     people = sorted(directory.groups([group])[group],
                     key=lambda member: (member.kind != COACH, member.name.casefold(), member.subject_id))
-    # Names and roles only: everyone here already sees them beside the messages.
+    pictures = photos.ids(map(photos.person_key, people))
+    # Nothing more about them: everyone here already sees this beside the messages.
     return JsonResponse({'members': [{'id': str(member.subject_id), 'name': member.name, 'role': member.kind,
-                                      'isMe': member.account_id == person.account_id} for member in people]})
+                                      'isMe': member.account_id == person.account_id,
+                                      'photo': pictures.get(photos.person_key(member))} for member in people]})
+
+
+def change_photo(request, person, key):
+    if request.method == 'DELETE':
+        photos.remove(key)
+        return JsonResponse({'photo': None})
+    if number(request.META.get('CONTENT_LENGTH') or 0) > images.MAX_BYTES:
+        raise AccessError('Choose a photo no larger than 5 MB.', 400)
+    only(request.POST)
+    only(request.FILES, 'photo')
+    return JsonResponse({'photo': photos.change(person, key, request.FILES['photo'])})
+
+
+@endpoint('POST', 'DELETE')
+def own_photo(request, person, directory):
+    return change_photo(request, person, photos.person_key(person))
+
+
+@endpoint('POST', 'DELETE')
+def group_photo(request, person, directory):
+    group = own_group(person, directory, request.GET)
+    if person.kind != COACH:
+        raise AccessError("Only the group's coach can change its photo.")
+    return change_photo(request, person, photos.group_key(group))
+
+
+@endpoint('GET')
+def photo(request, person, directory, photo_id):
+    return photos.respond(person, directory, photo_id)
 
 
 def blocks_for(person):
@@ -292,10 +329,11 @@ def thread_for(thread_id, person, directory):
 
 
 def related(rows):
-    """What these messages need besides themselves, by message id: the ones they answer, pictures and reactions."""
+    """What these messages need besides themselves, by message id: the ones they answer, pictures, reactions and senders' photos."""
     return (Message.objects.in_bulk({row.reply_to_id for row in rows if row.reply_to_id}),
             images.for_messages([row for row in rows if not row.deleted_at]),
-            reactions_to([row for row in rows if not row.deleted_at]))
+            reactions_to([row for row in rows if not row.deleted_at]),
+            photos.ids({f'person:{row.account_id}' for row in rows}))
 
 
 def reactions_to(rows):
@@ -317,7 +355,7 @@ def reactions_data(rows, person):
 
 
 def message_data(message, person, related):
-    quoted, pictures, reactions = related
+    quoted, pictures, reactions, faces = related
     mine, hidden = message.account_id == person.account_id, bool(message.deleted_at)
     answered = None if hidden else quoted.get(message.reply_to_id)
     if answered:
@@ -326,7 +364,7 @@ def message_data(message, person, related):
     return {'id': message.pk, 'body': '' if hidden else message.body, 'deleted': hidden,
             'images': pictures.get(message.pk, []), 'voice': None if hidden else voices.describe(message),
             'file': None if hidden else files.describe(message), 'sender': message.sender_name,
-            'senderRole': message.sender_role, 'isMine': mine, 'createdAt': message.created_at.isoformat(),
+            'senderRole': message.sender_role, 'senderPhoto': faces.get(f'person:{message.account_id}'), 'isMine': mine, 'createdAt': message.created_at.isoformat(),
             # Lets the sender match a message to the one still waiting on their screen.
             'clientId': str(message.client_id) if mine else None, 'replyTo': answered,
             'reactions': reactions_data(reactions.get(message.pk, ()), person), 'reactionsVersion': message.reactions_version}

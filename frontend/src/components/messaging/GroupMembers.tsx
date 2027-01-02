@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { GraduationCap, MessageSquare, User } from 'lucide-react';
+import { MessageSquare } from 'lucide-react';
 import { fetchGroupMembers, type GroupMember } from '@/api/messaging';
+import { Avatar } from './Avatar';
 
 const row = 'flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm text-foreground-900';
 
@@ -28,9 +29,8 @@ export function GroupMembers({ groupId, canOpen, onOpen }: { groupId: string; ca
         {members.map(member => {
           // A learner's only coach conversation is with their own coach, already in the list.
           const key = `learner:${member.id}`;
-          const Icon = member.role === 'coach' ? GraduationCap : User;
           const content = <>
-            <Icon size={16} aria-hidden="true" className="shrink-0 text-primary-700" />
+            <Avatar name={member.name} photo={member.photo} small />
             <span dir="auto" className="min-w-0 flex-1 truncate">{member.name}</span>
             {(member.isMe || member.role === 'coach') && <span className="shrink-0 text-xs text-foreground-500">{member.role === 'coach' ? 'Coach' : ''}{member.isMe && member.role === 'coach' ? ' · ' : ''}{member.isMe ? 'You' : ''}</span>}
           </>;
