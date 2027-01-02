@@ -4,6 +4,10 @@ type ReviewCategoryEvent = {
   reviewTypeCode?: string | null;
 };
 
+export function isGatewayReviewType(type?: string | null): boolean {
+  return type?.trim().toLowerCase() === 'gateway review';
+}
+
 /** Display classification only. Keep source/event keys intact for bookings and forms. */
 export function reviewCategory(event: ReviewCategoryEvent): string {
   if (event.importedReviewType != null) {

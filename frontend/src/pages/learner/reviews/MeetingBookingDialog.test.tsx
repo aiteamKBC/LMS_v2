@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import type { LearnerCalendarEvent } from '@/api/learnerCalendar';
+import type { ImportedReview } from '@/api/reviewHistory';
 
 const mocks = vi.hoisted(() => ({
   fetchLearnerCalendarEvents: vi.fn(), fetchCalendarConnections: vi.fn(), fetchPersonalCalendarAvailability: vi.fn(),
@@ -109,5 +110,28 @@ describe('learner review booking availability feedback', () => {
     resolveNearby(['10:00']);
     expect(await screen.findByText('No bookable times on Wed, 3 Mar 2027')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Tue, 2 Mar 2027' })).not.toBeInTheDocument();
+  });
+
+  it('books the selected Aptem Gateway Review through the review booking service', async () => {
+    const gateway: LearnerCalendarEvent = {
+      ...review, id: 'imported-review:gateway', eventKey: 'imported-review:gateway',
+      title: 'Gateway Review', source: 'progress-review', reviewSource: 'aptem', reviewId: '42',
+      importedReview: { id: '42', type: 'Gateway Review', modernVisibility: 'current' } as ImportedReview,
+    };
+    const saved = { ...gateway, calendarEventKey: gateway.eventKey, status: 'scheduled' };
+    mocks.fetchLearnerCalendarEvents.mockResolvedValue({ events: [gateway], bookingCalendar: rules });
+    mocks.fetchReviewSlots.mockResolvedValue(['09:00']);
+    mocks.bookLearnerCalendarSession.mockResolvedValue({ event: saved });
+    const booked = vi.fn();
+    render(<MemoryRouter><MeetingBookingDialog session={gateway} title={gateway.title}
+      learner={{ kind: 'commercial', id: '1' }} rules={rules} onClose={() => undefined} onBooked={booked} /></MemoryRouter>);
+
+    await screen.findByRole('heading', { name: 'Book Gateway Review' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Book session' })).toBeEnabled());
+    await userEvent.click(screen.getByRole('button', { name: 'Book session' }));
+    expect(mocks.bookLearnerCalendarSession).toHaveBeenCalledWith('commercial', '1', expect.objectContaining({
+      sessionType: 'progress-review', reviewId: '42', scheduledDate: '2027-03-01', scheduledTime: '09:00',
+    }));
+    expect(booked).toHaveBeenCalledWith({ event: saved });
   });
 });

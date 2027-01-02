@@ -3,6 +3,7 @@ import type { MeetingAttendance } from '@/api/meetingAttendance';
 import { reviewDisplayTitle } from '@/lib/reviewDisplay';
 import { featuredSession, meetingJoinUrl, meetingStatus } from '../reviews/featuredSession';
 import { reviewAttendanceResult } from '@/lib/reviewAttendance';
+import { isImportedGatewayReview } from '../reviews/meetingBooking';
 
 export type ReviewFilter = 'all' | 'upcoming' | 'past';
 export type ReviewDefinitions = Readonly<Record<string, LearnerReviewDefinition | null>>;
@@ -62,25 +63,32 @@ export function presentReview(session: LearnerCalendarEvent, attendance: Meeting
   const imported = session.importedReview;
   const importedStatus = imported?.status.trim().toLowerCase().replace(/[ _]+/g, '-');
   const importedProgressReview = isAptemProgressReview(session);
+  const importedGateway = isImportedGatewayReview(session);
+  const learnerBookableType = importedProgressReview || importedGateway;
   const hasLocalBooking = Boolean(session.calendarEventKey || attendance?.calendarEventKey);
   const sourceScheduled = Boolean(imported && !hasLocalBooking && !imported.completedDate
     && status === 'scheduled' && importedStatus === 'scheduled');
   const date = (sourceScheduled ? imported?.plannedDate : null) || scheduledDate || session.targetDate || session.date || null;
-  const canBookImported = importedProgressReview && !hasLocalBooking && !imported.completedDate
+  const retryGateway = importedGateway && session.bookingReserved && ['pending', 'failed'].includes(session.syncState || '');
+  const canBookImported = learnerBookableType && imported
+    && (!hasLocalBooking || retryGateway) && !imported.completedDate
+    && (!importedGateway || (!session.organizerManaged && imported.modernVisibility !== 'absent'))
     && !attendance?.attendanceConfirmed && ['not-scheduled', 'scheduled'].includes(storedStatus)
     && ![status, storedStatus, bookingStatus, submittedStatus, importedStatus, session.sourceStatus]
       .some(value => ['completed', 'awaiting-signature', 'in-progress', 'cancelled', 'deleted', 'superseded']
         .includes((value || '').trim().toLowerCase().replace(/[ _]+/g, '-')));
   const importedBooking = Boolean(imported && (session.calendarEventKey || attendance?.calendarEventKey)
     && !imported.completedDate && !['completed', 'awaiting-signature', 'cancelled'].includes(importedStatus || '')
-    && ['progress review', 'progress review (+ skills radar)', 'personal support plan'].includes(imported.type.trim().toLowerCase()));
+    && (importedGateway ? session.syncState === 'synced'
+      : ['progress review', 'progress review (+ skills radar)', 'personal support plan'].includes(imported.type.trim().toLowerCase())));
   const booked = (!imported || importedBooking) && Boolean(scheduledDate) && ['scheduled', 'in-progress'].includes(status)
     && !['not-scheduled', 'planned', 'failed', 'unknown'].includes(bookingStatus);
   const isToday = booked && scheduledDate === today;
   const joinUrl = booked ? meetingJoinUrl({ ...session, meetingLink: attendance ? attendance.meetingLink : session.meetingLink }) : null;
   const base = { session, attendance, status, date, booked, sourceScheduled, isToday, joinUrl,
     // A coach-booked PSP can be joined here; learner booking remains limited to PR.
-    canReschedule: !session.organizerManaged && booked && (!imported || Boolean(importedProgressReview)) && status === 'scheduled' && !attendance?.attendanceConfirmed
+    canReschedule: !session.organizerManaged && booked && (!imported || learnerBookableType)
+      && (!importedGateway || imported?.modernVisibility !== 'absent') && status === 'scheduled' && !attendance?.attendanceConfirmed
       && ![storedStatus, submittedStatus, session.bookingStatus, importedStatus].includes('in-progress') };
   const result = (label: string, description: string, action: ReviewPresentation['action'], past = false, needsAttention = false): ReviewPresentation =>
     ({ ...base, label, description, action, past, needsAttention });
@@ -103,7 +111,9 @@ export function presentReview(session: LearnerCalendarEvent, attendance: Meeting
     if (booked) return result(isToday ? 'Today' : status === 'in-progress' ? 'In progress' : 'Scheduled', 'Review the learner’s progress and agreed next steps.', isToday && joinUrl ? 'join' : 'view', Boolean(date && date < today));
     return result(['not-scheduled', 'planned'].includes(status) ? 'Not scheduled' : 'In preparation', 'The coach is preparing this review. You can read the available details and answer any employer questions.', 'view');
   }
-  if (canBookImported) return result(sourceScheduled ? 'Scheduled' : 'Not scheduled', sourceScheduled
+  if (canBookImported) return result(sourceScheduled ? 'Scheduled' : 'Not scheduled', retryGateway
+    ? 'Your meeting is saved in the LMS. Reopen the booking to retry Microsoft calendar sync.'
+    : sourceScheduled
     ? 'Your review is scheduled in Aptem. Book here only if you need an LMS meeting.'
     : 'Choose a date and time with your coach. The target date is not a confirmed appointment.', 'schedule', false, Boolean(date && date < today));
   const migratedSigning = session.migratedForm && status === 'awaiting-signature';

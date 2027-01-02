@@ -1,4 +1,4 @@
-"""Aptem Personal Support Plan bookings, independent of form templates.
+"""Aptem Personal Support Plan and Gateway appointments independent of forms.
 
 The calendar owns the appointment; source reviews and form answers are never
 written here. Keep the existing imported event key and Graph update/retry path.
@@ -11,13 +11,17 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from .models import CoachCalendarEvent, ImportedReviewInstance
-from .migrated_reviews import initial_local_status
+from .migrated_reviews import initial_local_status, is_gateway_review
 from .review_sources import booking_for_imported_review, ReviewIdentityConflict
 from learner_api.aptem_review_visibility import ABSENT
 
 
 def is_personal_support_plan(review_type):
     return str(review_type or "").strip().casefold() == "personal support plan"
+
+
+def is_form_independent_review(review_type):
+    return is_personal_support_plan(review_type) or is_gateway_review(review_type)
 
 
 def _active_support_status(status):
@@ -44,6 +48,7 @@ def _released_placeholder(record):
 
 def booking_state(owner, learner, review, overlay=None, *, preview_only=False, lock=False):
     from . import views as v
+    from .outlook_review_links import guest_booking
 
     conflict = False
     try:
@@ -54,10 +59,13 @@ def booking_state(owner, learner, review, overlay=None, *, preview_only=False, l
                  and record.learner_id == learner.id and record.event_type == "progress-review"
                  and not record.review_instance_id and not record.review_template_id)
     conflict = conflict or bool(record and not valid)
+    review_type = review.get("type")
+    support = is_personal_support_plan(review_type)
+    active_status = _active_support_status if support else initial_local_status
     active = bool(review.get("modernVisibility") != ABSENT
-                  and is_personal_support_plan(review.get("type"))
-                  and _active_support_status(review.get("status")) and not review.get("completedDate")
-                  and (not overlay or (_active_support_status(overlay.status) and not overlay.completed_at)))
+                  and is_form_independent_review(review_type)
+                  and active_status(review.get("status")) and not review.get("completedDate")
+                  and (not overlay or (active_status(overlay.status) and not overlay.completed_at)))
     verified = bool(valid and record.graph_event_id and v.calendar_record_has_launch_url(record)
                     and record.sync_state == CoachCalendarEvent.SYNC_SYNCED)
     existing_meeting = bool(valid and record.graph_event_id
@@ -65,6 +73,7 @@ def booking_state(owner, learner, review, overlay=None, *, preview_only=False, l
     # The Aptem plan can be in progress while its future appointment has not
     # started. Plan status must not lock that appointment's Schedule/Reschedule.
     mutable = bool(active and not preview_only and not conflict
+                   and (support or not guest_booking(record))
                    and (not record or _released_placeholder(record)
                         or (record.status == CoachCalendarEvent.STATUS_SCHEDULED
                         and record.sync_state in {CoachCalendarEvent.SYNC_PENDING,
@@ -143,9 +152,14 @@ def book(request, instance_id, definition):
         return fail("The learner is no longer assigned to this coach.", status=404)
     rescheduling = request.method == "PATCH"
     permission = "canReschedule" if rescheduling else "canBook"
+    review = definition["historicalReview"]
+    review_type = str(review.get("type") or "").strip().casefold()
+    if not is_form_independent_review(review_type):
+        return fail("This review does not support direct meeting booking.")
+    review_label = "Gateway Review" if is_gateway_review(review_type) else "Personal Support Plan"
     booking = definition.get("booking") or {}
     if not booking.get(permission) and not (not rescheduling and booking.get("canReschedule") and booking.get("booked")):
-        return fail("Reload this Personal Support Plan to check its current booking.")
+        return fail(f"Reload this {review_label} to check its current booking.")
     try:
         payload = v.parse_json_body(request)
         validator = v.ObjectValidator(payload)
@@ -174,7 +188,6 @@ def book(request, instance_id, definition):
         return v.validation_error_response(exc)
 
     desired = (scheduled_date, scheduled_time, duration)
-    review = definition["historicalReview"]
     try:
         record = booking_for_imported_review(learner, review)
         same_persisted_slot = bool(record and record.status == CoachCalendarEvent.STATUS_SCHEDULED
@@ -204,7 +217,7 @@ def book(request, instance_id, definition):
             if (not current or current["instance"]["learnerId"] != learner_id
                     or current["historicalReview"]["id"] != review["id"]
                     or current["historicalReview"].get("modernVisibility") == ABSENT
-                    or not is_personal_support_plan(current["historicalReview"].get("type"))):
+                    or str(current["historicalReview"].get("type") or "").strip().casefold() != review_type):
                 return fail("The imported review association changed. Reload it.")
             record, state = booking_state(owner, learner, current["historicalReview"], overlay, lock=True)
             slot = (record.scheduled_date, record.scheduled_time, record.duration_minutes) if record else None
@@ -213,7 +226,7 @@ def book(request, instance_id, definition):
             if not state[permission]:
                 if not rescheduling and state["canReschedule"] and state["booked"] and slot == desired:
                     return v.JsonResponse(current)
-                return fail("This Personal Support Plan meeting cannot be booked or rescheduled in its current state.")
+                return fail(f"This {review_label} meeting cannot be booked or rescheduled in its current state.")
             pending_previous = getattr(record, "pending_previous_date", None) if record else None
             if rescheduling and pending_previous and slot != desired:
                 return fail("The previous meeting change is still awaiting Microsoft confirmation. Retry that time first.")
@@ -232,7 +245,7 @@ def book(request, instance_id, definition):
             if (not base_event or base_event.get("reviewSource") != "aptem"
                     or int(base_event.get("learnerId") or 0) != learner_id
                     or base_event.get("source") != "progress-review"
-                    or not is_personal_support_plan(base_event.get("importedReviewType"))):
+                    or str(base_event.get("importedReviewType") or "").strip().casefold() != review_type):
                 return fail("The imported calendar event could not be verified.")
             if not record:
                 target_date = v.parse_schedule_date(current["instance"]["targetDate"])
@@ -280,7 +293,7 @@ def book(request, instance_id, definition):
     try:
         record, warning, _attempted = v.synchronize_reserved_calendar_event(record.pk, base_event)
     except Exception:
-        v.logger.exception("personal_support_plan_graph_sync_failed")
+        v.logger.exception("form_independent_review_graph_sync_failed")
         return fail("Teams could not confirm the booking. Reload and retry with the same details.",
                     code="GRAPH_UPDATE_FAILED" if rescheduling else "GRAPH_CREATE_FAILED", status=502)
     if warning or record.sync_state != CoachCalendarEvent.SYNC_SYNCED or not record.graph_event_id or not v.calendar_record_has_launch_url(record):

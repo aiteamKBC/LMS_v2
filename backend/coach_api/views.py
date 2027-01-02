@@ -67,6 +67,7 @@ from coach_api.migrated_reviews import (
     booking_event_type as migrated_booking_event_type,
     bookable_source_status,
     has_lms_completion_history,
+    is_gateway_review,
     programme_key as migrated_programme_key,
     render_sections as render_migrated_sections,
     review_family as migrated_review_family,
@@ -6802,6 +6803,11 @@ def overlay_calendar_record(base_event: dict, record: CoachCalendarEvent | None,
     return event
 
 
+def is_progress_review_invitation(base_event):
+    return (clean_text(base_event.get("source")).lower() == "progress-review"
+            and not is_gateway_review(base_event.get("importedReviewType")))
+
+
 def build_graph_event_payload(record: CoachCalendarEvent, base_event: dict) -> dict:
     settings = get_graph_settings()
     if not record.scheduled_date or not record.scheduled_time:
@@ -6846,7 +6852,7 @@ def build_graph_event_payload(record: CoachCalendarEvent, base_event: dict) -> d
     else:
         intro = f"You have been invited to a scheduled {title.lower()}."
         details.append(("Target date", format_date(record.target_date)))
-    if source == "progress-review" and employer_email:
+    if is_progress_review_invitation(base_event) and employer_email:
         details.append(("Employer attendee", f"{employer_name} ({employer_email})"))
 
     # Each row is one <p> carrying "Label: value" as a single text flow rather
@@ -6929,7 +6935,7 @@ def build_graph_event_payload(record: CoachCalendarEvent, base_event: dict) -> d
         )
 
     add_required_attendee(learner_email, learner_name)
-    if source == "progress-review":
+    if is_progress_review_invitation(base_event):
         add_required_attendee(employer_email, employer_name)
     # Graph never emails the organizer, so the coach would otherwise only ever
     # find the session sitting on their calendar -- no invitation, nothing to
@@ -7046,7 +7052,7 @@ def with_progress_review_employer(record: CoachCalendarEvent, base_event: dict) 
     the employer. Resolve it the same way the Curriculum path does: from the
     learner's linked Employer, then the source row's contact columns.
     """
-    if clean_text(base_event.get("source")).lower() != "progress-review":
+    if not is_progress_review_invitation(base_event):
         return base_event
     if clean_email(base_event.get("employerEmail") or base_event.get("managerEmail")):
         return base_event
@@ -7143,7 +7149,7 @@ def sync_calendar_event_to_graph(record: CoachCalendarEvent, base_event: dict) -
             payload = {key: full_payload[key] for key in ('subject', 'start', 'end')}
             event_key = urllib_parse.quote(record.graph_event_id, safe="")
             event_path = f"users/{owner_key}/events/{event_key}"
-            if (clean_text(base_event.get("source")).lower() == "progress-review"
+            if (is_progress_review_invitation(base_event)
                     and clean_text(base_event.get("importedReviewType")).casefold() != "personal support plan"):
                 try:
                     payload.update(refreshed_progress_review_fields(
@@ -17024,8 +17030,8 @@ def _imported_review_definition(owner_email: str, event_key: str, *, preview_onl
             "meetingLink": calendar.meeting_link if booked else None,
             "syncState": calendar.sync_state if association_valid else None,
         }
-    from .personal_support_booking import is_personal_support_plan, booking_state
-    if is_personal_support_plan(review.get("type")):
+    from .personal_support_booking import is_form_independent_review, booking_state
+    if is_form_independent_review(review.get("type")):
         from learner_api.booking_calendar import booking_calendar_payload
         definition["bookingCalendar"] = booking_calendar_payload()
         _calendar, definition["booking"] = booking_state(
@@ -17280,8 +17286,8 @@ def coach_review_instance_book(request, instance_id):
         return coach_error(request, code="UNAUTHORIZED", message="Imported review not found for this coach.", status=404)
     if (definition.get("historicalReview") or {}).get("modernVisibility") == ABSENT:
         return coach_error(request, code="BOOKING_CONFLICT", message="This review is no longer in Aptem's current reviews.", status=409)
-    from .personal_support_booking import is_personal_support_plan, book
-    if is_personal_support_plan((definition.get("historicalReview") or {}).get("type")):
+    from .personal_support_booking import is_form_independent_review, book
+    if is_form_independent_review((definition.get("historicalReview") or {}).get("type")):
         return book(request, instance_id, definition)
     if request.method == "PATCH":
         from .migrated_rescheduling import reschedule
