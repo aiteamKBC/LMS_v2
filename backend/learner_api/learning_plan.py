@@ -537,6 +537,13 @@ def _saved_modules(learner):
     return stored_training_plan(learner)
 
 
+def _supplementary_course_fields(entry):
+    # This per-assignment link controls the plan display and totals. Content and
+    # progress still use the original moduleId.
+    course_id = _s(entry.get("supplementaryFreeCourseId"))
+    return {"supplementaryFreeCourseId": course_id} if course_id else {}
+
+
 def _orphan_module(entry):
     """A saved module with no catalogue match, in the standard shape.
 
@@ -660,11 +667,14 @@ def _totals(modules, meetings=None, *, kind='commercial'):
     """Plan totals. Module hours and meeting hours are reported separately as
     well as combined, so the modal can show each table its own subtotal and
     still print one figure for the whole commitment."""
-    core_modules = [module for module in modules if not module.get('isFreeCourse')]
-    free_courses = [module for module in modules if module.get('isFreeCourse')]
+    free_courses = [module for module in modules if module.get('isFreeCourse') or module.get('supplementaryFreeCourseId')]
+    core_modules = [module for module in modules if not (module.get('isFreeCourse') or module.get('supplementaryFreeCourseId'))]
     module_hours = total_hours(m.get('hours') for m in core_modules)
     free_hours = round(sum(float(m.get('hours') or 0) for m in free_courses), 2)
-    planned_free_hours = round(sum(float(m.get('hours') or 0) for m in planned_modules(free_courses, kind)), 2)
+    planned_free_hours = round(sum(
+        float(m.get('hours') or 0) for m in planned_modules(free_courses, kind)
+        if not m.get('supplementaryFreeCourseId')
+    ), 2)
     meeting_hours = round(sum(float(m.get("hours") or 0) for m in (meetings or [])), 2)
     return {
         "moduleCount": len(core_modules),
@@ -816,6 +826,7 @@ def _serialize(learner):
             {**(by_id.get(_s(m.get("moduleId")))
                 or off_programme.get(_s(m.get("moduleId")))
                 or _orphan_module(m)),
+             **_supplementary_course_fields(m),
              **({'assignmentMode': 'explicit'} if m.get('assignmentMode') == 'explicit' else {})}
             for m in saved
         ]
@@ -999,7 +1010,10 @@ def learning_plan(request, pk):
         if module_id not in catalogue and module_id not in retained:
             return _error(f"Module '{module_id}' is not in the module catalogue.", 400)
         seen.add(module_id)
-        resolved.append(dict(catalogue.get(module_id) or retained[module_id]))
+        resolved.append({
+            **(catalogue.get(module_id) or retained[module_id]),
+            **_supplementary_course_fields(retained.get(module_id, {})),
+        })
 
     # Is this save agreeing to the learner's group, or overriding it?
     #
@@ -1323,6 +1337,7 @@ def module_learners(request, module_id):
             resolved.append(dict(
                 catalogue.get(plan_id)
                 or _orphan_module(saved_by_id.get(plan_id) or {"moduleId": plan_id}),
+                **_supplementary_course_fields(saved_by_id.get(plan_id, {})),
                 **({'assignmentMode': 'explicit'} if any(entry.get('assignmentMode') == 'explicit' for entry in saved) else {}),
             ))
 
