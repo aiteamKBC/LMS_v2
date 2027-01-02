@@ -28,19 +28,23 @@ function card(id: string, title: string, hours: number | null, extra: Partial<My
 }
 
 describe('learning plan module targets', () => {
-  it('shows the programme record and known hours while saving only the editable assignments', async () => {
+  it.each([
+    { caseName: 'commercial plan with a per-learner exclusion', learnerType: 'commercial', exclusion: 'F1', total: 134, hoursLabel: 'Excluded from planned hours' },
+    { caseName: 'commercial plan with the ordinary assignment', learnerType: 'commercial', exclusion: undefined, total: 164, hoursLabel: '30h in current plan' },
+    { caseName: 'apprenticeship plan with the ordinary assignment', learnerType: 'apprenticeship', exclusion: undefined, total: 164, hoursLabel: '30h in current plan' },
+  ] as const)('classifies the KSB course and preserves the saved hours in a $caseName', async ({ learnerType, exclusion, total, hoursLabel }) => {
     const data: LearningPlanResponse = {
       learner: { id: '1', name: 'Example learner', programme: 'Example', programmeId: 'P1',
-        cohort: 'Example cohort', group: 'Example group', programmeStatus: 'Active', learnerType: 'commercial' },
+        cohort: 'Example cohort', group: 'Example group', programmeStatus: 'Active', learnerType },
       plan: [
         { moduleId: 'M1', moduleTitle: 'Supplementary course', hours: 30, groupName: '',
-          programmeId: 'P1', programmeName: 'Example', supplementaryFreeCourseId: 'F1' },
+          programmeId: 'P1', programmeName: 'Example', supplementaryFreeCourseId: exclusion },
         { moduleId: 'M2', moduleTitle: 'Programme module', hours: 134, groupName: 'Example group',
           programmeId: 'P1', programmeName: 'Example' },
       ],
       standaloneCourses: [{ moduleId: 'NATIVE-F1', freeCourseId: 'F1', courseName: 'Supplementary course' }],
       preset: [], available: [], programmes: [], saved: false, freeCourses: [],
-      totals: { moduleCount: 1, moduleHours: 134, meetingCount: 0, meetingHours: 0, totalHours: 134 },
+      totals: { moduleCount: exclusion ? 1 : 2, moduleHours: total, meetingCount: 0, meetingHours: 0, totalHours: total },
     };
     const catalogue = catalogueFor(data.learner, [
       card('current:M2', 'Programme module', 134, { source: 'current' }),
@@ -54,7 +58,7 @@ describe('learning plan module targets', () => {
     const fetchPlan = vi.fn(async (input, init?: RequestInit) => {
       const path = String(input);
       if (path === '/learner_api/learning-plan/1/') return Response.json({ ...data, saved: init?.method === 'PATCH' });
-      if (path === '/learner_api/my-learning/commercial/1/') return Response.json(catalogue);
+      if (path === `/learner_api/my-learning/${learnerType}/1/`) return Response.json(catalogue);
       if (path.endsWith('/curriculum/free-programmes/FREE-COURSES/modules/')) return Response.json([]);
       throw new Error('Unexpected API request');
     });
@@ -74,13 +78,13 @@ describe('learning plan module targets', () => {
     expect(screen.getByText('567h')).toBeVisible();
     expect(screen.getByText(/4 modules · 2 free courses/)).toBeVisible();
     const course = screen.getByText('Supplementary course');
-    expect(within(course.closest('li')!).getByText('Excluded from planned hours')).toBeVisible();
+    expect(within(course.closest('li')!).getByText(hoursLabel)).toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'Programme modules' })).queryByText('Supplementary course')).not.toBeInTheDocument();
     const oldFree = within(screen.getByText('Historical free course').closest('li')!);
     expect(oldFree.getByText('Old LMS')).toBeVisible();
     expect(oldFree.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.getByText('Programme module').closest('tr')).toBeVisible();
-    expect(screen.getAllByText('134h').length).toBeGreaterThan(1);
-    expect(screen.queryByText('164h')).not.toBeInTheDocument();
+    expect(screen.getByText(`${total}h`, { selector: 'strong' }).parentElement).toHaveTextContent(`${total}h current plan`);
 
     fireEvent.click(screen.getByRole('button', { name: 'Save learning plan' }));
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
