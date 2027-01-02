@@ -66,7 +66,10 @@ describe('Smart Reminders in-app integration', () => {
     expect(requests.filter(path => path === '/learner_api/calendar/commercial/125/')).toHaveLength(1);
     expect(requests.filter(path => path.startsWith('/learner_api/review-sessions/'))).toHaveLength(1);
     const list = screen.getByRole('region', { name: 'Smart reminder list' });
-    expect(within(list).getAllByRole('button', { name: 'Reschedule' })).toHaveLength(2);
+    // Both upcoming bookings now retain Join and offer Reschedule, alongside
+    // the two existing missed-meeting recovery actions (MCM and PR).
+    expect(within(list).getAllByRole('button', { name: 'Reschedule' })).toHaveLength(4);
+    expect(within(list).getAllByRole('link', { name: 'Join Meeting' })).toHaveLength(2);
     expect(within(list).getAllByRole('heading', { name: 'Progress Review' })).toHaveLength(2);
     expect(within(list).queryByRole('link', { name: 'Reschedule' })).not.toBeInTheDocument();
   });

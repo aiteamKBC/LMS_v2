@@ -12,9 +12,12 @@ export function StudioMeetingAction({ meeting, details = false, onNavigate }: { 
   const data = useStudioCoaching();
   if (!data) return null;
   if (data.preview) return <span className="text-sm">Read-only learner preview</span>;
-  if (meeting.joinUrl) return <a data-studio-tone="coaching" className={actionClass} href={meeting.joinUrl} target="_blank" rel="noopener noreferrer">Join Meeting</a>;
-  if (details && !meeting.bookingAction) return <span className="text-sm">{meeting.statusLabel}</span>;
-  return <button data-studio-tone="coaching" type="button" className={actionClass} onClick={() => { onNavigate?.(); data.open(meeting.key, Boolean(meeting.bookingAction)); }}>{meeting.primaryLabel}</button>;
+  return <div className={`flex flex-wrap items-center gap-2 ${details && meeting.canReschedule ? 'w-full justify-between' : ''}`}>
+    {meeting.joinUrl ? <a data-studio-tone="coaching" className={actionClass} href={meeting.joinUrl} target="_blank" rel="noopener noreferrer">Join Meeting</a>
+      : details && !meeting.bookingAction ? <span className="text-sm">{meeting.statusLabel}</span>
+      : <button data-studio-tone="coaching" type="button" className={actionClass} onClick={() => { onNavigate?.(); data.open(meeting.key, Boolean(meeting.bookingAction)); }}>{meeting.primaryLabel}</button>}
+    {meeting.canReschedule && <button data-studio-tone="coaching" type="button" className={actionClass} onClick={() => { onNavigate?.(); data.open(meeting.key, true); }}>Reschedule</button>}
+  </div>;
 }
 
 export function StudioMeetingInformation({ meeting }: { meeting: StudioMeeting }) {

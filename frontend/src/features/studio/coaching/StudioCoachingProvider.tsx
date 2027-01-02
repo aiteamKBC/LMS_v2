@@ -62,7 +62,7 @@ function AccountCoaching({ identity, preview, children }: { identity: StudioLear
   const open = (key: string, booking = false) => {
     requestLoad();
     const meeting = meetings.all.find(item => item.key === key);
-    if (!meeting || (booking && (preview || !meeting.bookingAction))) return;
+    if (!meeting || (booking && (preview || (!meeting.bookingAction && !meeting.canReschedule)))) return;
     setNotice(''); setGuidanceResult(null);
     setSelection({ key, booking });
   };
