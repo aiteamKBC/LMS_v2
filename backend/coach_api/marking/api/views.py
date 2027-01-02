@@ -29,7 +29,10 @@ from coach_api.validation import ValidationError
 from coach_api.validation import validation_error_response
 from datetime import timedelta
 from django.db import DatabaseError
-from django.db import connections
+from django.db import connections, transaction
+from coach_api.feedback_edit import EDIT_ACTION, archive_replaced_feedback, save_feedback_edit
+from learner_api.assignment_attempts import document
+from learner_api.feedback_amendments import feedback_state
 from django.db.models.functions import Lower
 from django.db.models.functions import Trim
 from django.http import JsonResponse
@@ -94,6 +97,8 @@ def coach_marking_queue(request, submission_id=None):
             row = dict(zip(columns, value))
             try:
                 item = detail_context(serialize_marking_submission(row))
+                item.update(feedback_state(document(row["full_submission"]), row["status"],
+                                           row["coach_feedback"], row["reviewed_at"]))
                 # A monthly report is reviewed in two tabs (steps 2-4, steps 5-8);
                 # the step content for both travels with the detail only.
                 sections = monthly_sections(row)
@@ -112,6 +117,8 @@ def coach_marking_queue(request, submission_id=None):
             if payload.get('action') == 'review_ksbs':
                 from coach_api.ksb_review import save_review
                 return save_review(request, submission_id, allowed_learner_ids, payload)
+            if payload.get('action') == EDIT_ACTION:
+                return save_feedback_edit(request, submission_id, allowed_learner_ids, payload)
             validator = ObjectValidator(payload)
             decision = validator.text(
                 "decision",
@@ -147,7 +154,8 @@ def coach_marking_queue(request, submission_id=None):
             return validation_error_response(exc)
 
         try:
-            with connections["enrolment"].cursor() as cur:
+            with transaction.atomic(using="enrolment"), connections["enrolment"].cursor() as cur:
+                archive_replaced_feedback(cur, request, submission_id, allowed_learner_ids, feedback, PENDING_KSB_REVIEW_SQL)
                 cur.execute(
                     """
                     update "Learner"."learning_reflection_submissions"

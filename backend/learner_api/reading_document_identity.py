@@ -4,6 +4,7 @@ No storage writes, URL fetches, invented versions or changes to the shared file
 server. Unknown documents remain unsupported. Verify again on every
 notebook request, including PUT, rather than caching a mutable path as identity.
 """
+from azure.core.exceptions import AzureError
 import hashlib
 import re
 from html.parser import HTMLParser
@@ -105,7 +106,7 @@ def _embedded_pdf_version(reading, links, document=None):
         # Retain historical single-file hashes. Multi-file notebooks have a
         # stable document identity even when two paths contain identical bytes.
         return hashlib.sha256(f'reading-document:v1\n{path}\n{checksum}'.encode()).hexdigest() if len(paths) > 1 else checksum
-    except (OSError, upload_storage.UploadStorageReadError):
+    except (OSError, AzureError, upload_storage.UploadStorageReadError):
         return None
 
 
@@ -160,5 +161,5 @@ def verified_pdf_version(reading, document=None):
             if hasattr(chunks, 'close'):
                 chunks.close()
         return expected if count == size and count > 0 and digest.hexdigest() == expected else None
-    except (OSError, upload_storage.UploadStorageReadError):
+    except (OSError, AzureError, upload_storage.UploadStorageReadError):
         return None

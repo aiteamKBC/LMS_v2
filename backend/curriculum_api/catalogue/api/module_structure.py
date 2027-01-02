@@ -294,7 +294,7 @@ def curriculum_module_structure(
                 result = save_module_authoring_structure(
                     resolved_catalogue_id, full_payload, write_changed_only=True,
                     light=source_rows is not None, stored_rows=source_rows,
-                    stored_structure=stored_structure, build_result=False,
+                    stored_structure=stored_structure, build_result=False, exception_request=request,
                 )
             else:
                 if collaboration_enabled(resolved_catalogue_id):
@@ -302,7 +302,7 @@ def curriculum_module_structure(
                     lease_error = check_structure_save(request, resolved_catalogue_id, stored_guard, payload, payload)
                     if lease_error is not None:
                         return lease_error
-                result = save_module_authoring_structure(resolved_catalogue_id, payload)
+                result = save_module_authoring_structure(resolved_catalogue_id, payload, exception_request=request)
             if module_catalogue_id.startswith('training-module-'):
                 link_training_row_to_catalogue(
                     module_catalogue_id.replace('training-module-', '', 1),

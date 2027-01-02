@@ -31,6 +31,7 @@ describe('learner lecture progress cards', () => {
     expect(screen.getByRole('link', { name: /Modules completed/ })).toHaveTextContent('1 of 2');
     expect(screen.getByRole('link', { name: /Activities completed/ })).toHaveTextContent('1 of 2');
     expect(screen.getByRole('progressbar', { name: 'OTJ progress' })).toHaveAttribute('aria-valuenow', '50');
+    expect(screen.getByText('Planned OTJH').parentElement).toHaveTextContent('20 h');
   });
 
   it('shows an explicit free-course read failure and retries without fabricating zero counts', () => {

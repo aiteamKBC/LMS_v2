@@ -325,7 +325,7 @@ def available_ksb_codes(payload):
     from .components import component_ksb_codes
     model = CommercialUser if payload.get("learnerKind") == "commercial" else EnrolmentUser
     source = model.all_learners.filter(pk=payload.get("learnerId")).first()
-    profile = learner_profile_for_source(source, payload.get("learnerId"), active_only=True) if source else None
+    profile = learner_profile_for_source(source, payload.get("learnerId"), active_only=True, heal=False) if source else None
     from .active_users import current_curriculum_ksb_items_for_learner
     programme_items = current_curriculum_ksb_items_for_learner(profile, source=source) if source else []
     return set(component_ksb_codes(payload.get("activityId"))) | {k["code"] for k in (programme_items or (profile.ksbs if profile else []))}
@@ -519,6 +519,8 @@ def complete_saved_assignment(kind, learner_id, component_id, record, save_progr
                           timeTrackingSource=f"{tracking_source}:{source}")
             save_progress()
             lineage = _reflection_lineage(learner_id, component_id)
+            if not all(lineage.get(key) for key in ("progress_entry_id", "component_ref", "module_ref", "week_ref")):
+                raise ValueError("The assignment's learner, module and week could not be verified. Your draft is safe.")
             payload.update(submissionMode="submit", qualityScore=100, qualityChecks=checks,
                            otjhConfirmed=True, signedDeclaration=True,
                            dateCompleted=_completion_date(record),
@@ -533,6 +535,9 @@ def complete_saved_assignment(kind, learner_id, component_id, record, save_progr
                 'UPDATE "Learner"."learning_reflection_submissions" '
                 "SET status = 'submitted_for_tutor_review', full_submission = %s::jsonb, quality_score = 100, "
                 "submitted_at = now(), coach_feedback = NULL, reviewed_by = NULL, reviewed_at = NULL, date_completed = %s, otjh_confirmed = true, signed_declaration = true, "
-                "progress_entry_id = %s WHERE id = %s",
-                [json.dumps(payload), payload["dateCompleted"], lineage["progress_entry_id"], row[0]],
+                "progress_entry_id = %s, component_ref = %s, programme_ref = NULLIF(%s, ''), "
+                "cohort_ref = NULLIF(%s, ''), group_ref = NULLIF(%s, ''), module_ref = %s, week_ref = %s WHERE id = %s",
+                [json.dumps(payload), payload["dateCompleted"], lineage["progress_entry_id"],
+                 lineage["component_ref"], lineage["programme_ref"], lineage["cohort_ref"],
+                 lineage["group_ref"], lineage["module_ref"], lineage["week_ref"], row[0]],
             )

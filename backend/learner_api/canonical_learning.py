@@ -595,8 +595,14 @@ def progress_records_with_completion(records, current):
     for record in records:
         if str(record['id']) in superseded:
             continue
-        if record.get('kind') == 'weekly_page_reading':
-            record = {**record, 'hours_only': True, 'completed': False}
+        # project_current already selects one effective native assignment
+        # attempt using its tutor decision. Do not reintroduce the discarded
+        # raw attempts (whose legacy accepted default is True). Imported or
+        # consolidated ledger records remain untouched.
+        if (record.get('component_type') == 'assignment'
+                and is_unsynchronised_direct_save(record)
+                and str(record['id']) not in by_id):
+            continue
         latest = by_id.get(str(record['id']), {})
         fields = ('completed', 'achieved_score', 'total_score', '_completed_quiz_routes')
         if is_unsynchronised_direct_save(record) or latest.get('retake_timing_applied'):
@@ -1601,16 +1607,51 @@ def point_ratio(done, total):
 
 
 def read_ksb_point_counts(learner_id):
-    """Compact activity/code pairs; acceptance owns points, not activity status.
+    """Stored ledger pairs plus the existing reviewed native-assignment projection.
 
-    Student completion enrichment never replaces stored acceptance or adds
-    records (progress_records_with_completion), so no evidence hydration is
-    needed to reproduce its KSB counts here.
+    Native saves have no consolidated seconds/decision yet. Their raw accepted
+    default is not a tutor decision, and superseded attempts are evidence, not
+    additional credit. Keep imported/consolidated pairs on the existing path.
     """
     from .progress_cache import value
-    sql = point_counts_sql()
+    native = query('''SELECT p.id,l.enrolment_id
+        FROM "Learner".learner_progress_entries p
+        JOIN "Learner".learners l ON l.id=p.learner_id
+        WHERE p.learner_id=%s AND p.deleted_at IS NULL AND p.component_type='assignment'
+          AND p.component_link_source IN ('direct','quiz_ref')
+          AND coalesce(p.source_system,'')='' AND p.actual_seconds IS NULL
+          AND NOT EXISTS (SELECT 1 FROM "Learner".learner_activity_reporting_segments s
+                          WHERE s.progress_id=p.id AND s.learner_id=p.learner_id)''', [learner_id])
+    native_ids = [item['id'] for item in native]
+    sql = point_counts_sql(exclude_native=True)
     alias = repository._query_alias.get() or repository.DB
-    return value(sql, [alias], learner_id, lambda: query(sql, [learner_id]))
+    counts = value(sql, [alias, native_ids], learner_id, lambda: query(sql, [learner_id, native_ids]))
+    if not native:
+        return counts
+    owner = require_profile(native[0]['enrolment_id'])
+    if int(owner['id']) != int(learner_id):
+        raise ServiceError('The learner progress owner is ambiguous.', 'ssot_identity_required', 409)
+    from .ksb_domain import official_progress_relation
+    official = query(f'''SELECT k.progress_id,k.ksb_code AS code,
+        k.ksb_description AS description FROM {official_progress_relation()} k
+        WHERE k.progress_id=ANY(%s) ORDER BY k.progress_id,k.position''', [native_ids])
+    descriptions = {item['code']: item['description'] for item in official}
+    eligible = {}
+    for item in official:
+        eligible.setdefault(item['progress_id'], set()).add(item['code'])
+    # Do not cache tutor decisions under the progress-only cache version.
+    # entries_for reuses the same retry/marking rules as the learner dashboard.
+    projected = [record for record in entries_for(owner, lineage_only=True)
+                 if record['id'] in native_ids]
+    by_code = {item['code']: dict(item) for item in counts}
+    for record in projected:
+        for code in set(record.get('ksbs') or []) & eligible.get(record['id'], set()):
+            item = by_code.setdefault(code, {'code': code, 'description': descriptions.get(code, ''),
+                                             'evidenceCount': 0, 'completed': 0, 'pointsAchieved': 0})
+            item['evidenceCount'] += 1
+            item['pointsAchieved'] += record.get('accepted') is True
+            item['completed'] += counts_as_completed(record)
+    return list(by_code.values())
 
 
 def metrics_from_records(records, monthly_targets, *, include_ksb_points=False):

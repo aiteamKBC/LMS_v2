@@ -484,7 +484,8 @@ export default function LearnerOverview() {
           moduleLabel={plan.label}
           modules={plan.modules.map(module => ({ id: module.id, title: module.title,
             href: moduleHref(module.id) }))}
-          modulePlaceholder={scheduleRead.loading || scheduleRead.error ? planPlaceholder : 'No current module'}
+          modulesReady={Boolean(scheduleRead.data) && !scheduleRead.error}
+          modulePlaceholder={planPlaceholder}
           allModulesHref={programmeProgressHref}
           actionCards={actionCards}
           employer={knownLearner?.employer || EMPTY_VALUE}

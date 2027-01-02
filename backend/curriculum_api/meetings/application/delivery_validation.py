@@ -15,6 +15,8 @@ def teams_non_delivery_reason(
     holidays = get_holiday_rows_safe() if holiday_rows is None else (holiday_rows or [])
     policy = None
     closure_plan = {}
+    approved = None
+    used_exceptions = set()
     if module_catalogue_id:
         module_policy, policy_holidays = load_module_policy()
         module = authoring_module_exists(module_catalogue_id) or {}
@@ -43,7 +45,17 @@ def teams_non_delivery_reason(
             non_delivery_reason, = load_non_delivery_reason()
             reason = non_delivery_reason(local.date(), policy, holidays)
         from curriculum_api.catalogue.application.live_holiday_policy import closed_date_reason
-        reason = closed_date_reason(closure_plan, local.date()) or reason
+        closure = closed_date_reason(closure_plan, local.date())
+        if closure and not reason:
+            from curriculum_api.reading_week import approved_days
+            if approved is None:
+                approved = approved_days(module, closure_plan)
+            day = local.date().isoformat()
+            component_id = str(target.get('componentId') or '').strip() if isinstance(target, dict) else ''
+            if day in approved and day not in used_exceptions and (not component_id or component_id == approved[day]):
+                used_exceptions.add(day)
+                continue
+        reason = closure or reason
         if reason:
             session_number = parse_int(
                 target.get('session_number') or target.get('sessionNumber'), 0,

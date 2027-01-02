@@ -2,6 +2,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { StudioWeeklyReadingTimer } from './StudioWeeklyReadingTimer';
 import { StrictMode } from 'react';
+import { pendingOwnedTimingMilliseconds } from '@/lib/ownedTiming';
 
 let serial = 0;
 let calls: { url: string; body: any }[];
@@ -118,7 +119,8 @@ it('keeps the existing signed session when reopening a historical week in anothe
   render(<StudioWeeklyReadingTimer {...props} />); await advance(0); await advance(10000);
   expect(calls.filter(c => c.url.includes('/studio-reading/') && c.body)).toHaveLength(0);
   expect(observations().every(c => c.body.trackingToken === session.trackingToken)).toBe(true);
-  expect(localStorage.getItem(evidenceKey)).toBe('[]');
+  expect(localStorage.getItem(evidenceKey)).toBe('[[0,300000]]');
+  expect(Number(localStorage.getItem(evidenceKey.replace('learner-owned-intervals:', 'learner-owned-ack:')))).toBe(300000);
   expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual(old);
   expect(screen.queryByRole('alert')).toBeNull();
 });
@@ -138,6 +140,22 @@ it.each(['month_signed', 'month_locked', 'month_finalized'])('stops all automati
   await advance(120000); view.unmount(); await advance(0);
   expect(observations()).toHaveLength(count);
   expect(Object.fromEntries(Object.keys(localStorage).map(k => [k, localStorage.getItem(k)]))).toEqual(retained);
+});
+
+it('retains intervals on timing_busy and recovers on the existing renewal schedule', async () => {
+  render(<StudioWeeklyReadingTimer {...props} />); await advance(0);
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+    code: 'timing_busy', error: 'Another timing save is in progress. Your intervals are kept.',
+  }), { status: 409 }));
+  await advance(55000);
+  expect(screen.getByRole('alert')).toHaveTextContent('intervals are kept');
+  expect(pendingOwnedTimingMilliseconds(session)).toBe(55000);
+  act(() => document.dispatchEvent(new Event('keydown')));
+  await advance(15000);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('Running')).toBeVisible();
+  expect(intervals()).toContainEqual([0, 70000]);
+  expect(pendingOwnedTimingMilliseconds(session)).toBe(0);
 });
 
 it('updates the local display each second while one slow checkpoint is pending', async () => {
@@ -176,6 +194,8 @@ it('does not claim Running, observe or queue heartbeats before the initial recei
   expect(screen.queryByRole('alert')).toBeNull();
   await act(async () => finish()); await advance(0);
   expect(screen.getByText('Running')).toBeVisible();
+  // Teardown releases the lease too; only the initial receipt was meant to stall.
+  vi.mocked(fetch).mockImplementation(implementation);
 });
 
 it('does not start duplicate sessions during StrictMode effect replay', async () => {

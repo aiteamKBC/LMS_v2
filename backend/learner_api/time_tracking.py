@@ -121,13 +121,18 @@ def issue_tracking_session(*, activity_kind, activity_id, learner_kind, learner_
         "sessionId": claims["sessionId"],
         "countingMode": counting_mode,
     }
-    if persistent:
-        from .timing_drafts import checkpoint
-        session.update(checkpoint(session['trackingToken'], activity_kind=activity_kind, activity_id=activity_id,
-            learner_kind=learner_kind, learner_id=learner_id, seconds=0))
-    if ownership:
-        from .owned_timing import start
-        session.update(start(session, claims, started_at))
+    from contextlib import nullcontext
+    from django.db import transaction
+    # A busy ownership acquisition must not leave an inaccessible signed draft.
+    # Legacy clients retain their existing checkpoint transaction boundary.
+    with transaction.atomic(using='enrolment') if ownership else nullcontext():
+        if persistent:
+            from .timing_drafts import checkpoint
+            session.update(checkpoint(session['trackingToken'], activity_kind=activity_kind, activity_id=activity_id,
+                learner_kind=learner_kind, learner_id=learner_id, seconds=0))
+        if ownership:
+            from .owned_timing import start
+            session.update(start(session, claims, started_at))
     return session
 
 
@@ -259,6 +264,8 @@ def start_time_tracking(request):
             ownership=True,
         )
     except TrackingSessionError as exc:
+        if exc.code == 'timing_busy':
+            return JsonResponse({'error': str(exc), 'code': exc.code}, status=409)
         return _error(str(exc), 400)
     from django.conf import settings
     from django.middleware.csrf import get_token

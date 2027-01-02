@@ -1,3 +1,4 @@
+import { clearLearningViewSelection } from '@/features/learning-view/session';
 import { AuthContext, useAuth, type AuthState, type RbacContextValue } from './useAuth.helpers';
 export type { AuthState, RbacContextValue } from './useAuth.helpers';
 import { createContext, useContext, useState, useCallback, useMemo, useEffect, type ReactNode } from 'react';
@@ -16,7 +17,6 @@ import { installSessionExpiryHandler, resetSessionExpiryNotice } from '@/lib/ses
 import { useToastOptional } from '@/hooks/useToast';
 import { clearAllCachedResources } from '@/api/cachedRequest';
 import { clearUnmatchedReview, unmatchedReviewLoginPath } from '@/lib/unmatchedReviewIntent';
-import { clearLearningViewSelection } from '@/features/learning-view/session';
 import { feedbackSignInQuery } from '@/lib/feedbackSignIn';
 
 // ============================================================
@@ -96,6 +96,7 @@ const SIGNED_OUT: AuthState = {
 };
 
 function signedOutState(): AuthState {
+  clearLearningViewSelection();
   syncPersonalLearningAccount(null);
   rememberSignedInLearner(undefined, undefined);
   clearLearningViewSelection();

@@ -54,7 +54,7 @@ def resolved_live_session_date(
     """
     # A booked additional meeting owns its date even in the primary slot.
     # Main-calendar overrides cannot reschedule that separate event.
-    if clean_str(settings.get('extraTeamsMeetingUrl')):
+    if clean_str(settings.get('extraTeamsMeetingUrl')) or settings.get('readingWeekApproval'):
         return stored_date
     slots = week_slots if isinstance(week_slots, list) else []
     planned = slots[offset] if offset < len(slots) else {}

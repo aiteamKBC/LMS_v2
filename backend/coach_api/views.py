@@ -88,6 +88,9 @@ from coach_api.validation import (
     validate_month,
     validation_error_response,
 )
+from coach_api.feedback_edit import (
+    EDIT_ACTION, MARKING_FEEDBACK_MAX_LENGTH, NOT_DRAFT, archive_replaced_feedback, save_feedback_edit,
+)
 from coach_api.feedback_format import feedback_plain_text, sanitize_feedback
 from config.retry import retry_call
 from config.observability import metric_event

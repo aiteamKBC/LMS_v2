@@ -59,6 +59,8 @@ def module_delivery_session_plan(
     raise_calendar_unavailable,
     holiday_details_by_date,
     parse_delivery_days,
+    holidays_resolved=False,
+    include_reading_week_exceptions=True,
 ):
     """The module's dated plan, clocks, closures and explicit exceptions.
 
@@ -76,7 +78,7 @@ def module_delivery_session_plan(
     delivery_days = ', '.join(slot['day'] for slot in weekly) or module.get('session_week_day') or module.get('week_days') or module.get('delivery_days') or ''
     # A module-specific closure must not change other modules in its cohort.
     own_holidays = parse_json_value(module.get('session_holidays') or module.get('sessionHolidays'), [])
-    if (module.get('calendar_policy') or module.get('calendarPolicy') or
+    if not holidays_resolved and (module.get('calendar_policy') or module.get('calendarPolicy') or
             module.get('module_catalogue_id') or module.get('catalogueId') or 'holidayCalendar' in module):
         holidays = read_module_holidays(module, holidays)
     if any(item.get('_calendarError') for item in (holidays or [])):
@@ -97,6 +99,9 @@ def module_delivery_session_plan(
         weekday = WEEKDAY_INDEX[str(first_day).lower()] if first_day else (0 if delivery_days else start.weekday() if start else 0)
         result = with_closed_weeks(plan, holiday_details_by_date(applied_holidays), start,
                                    module.get('end_date') or module.get('endDate'), weekday)
+        if include_reading_week_exceptions and result.get('closedWeeks') and isinstance(result.get('weeks'), list):
+            from curriculum_api.reading_week import project_calendar_exceptions
+            result = project_calendar_exceptions(module, result)
         return apply_session_overrides(result, module)
 
     if calendar_weeks:

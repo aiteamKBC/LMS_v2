@@ -1,7 +1,8 @@
 import { useActivityGuidanceWorkflow } from '@/features/studio/ai/guidance';
 import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { useExplicitDialogDismissal } from '@/components/feature/DialogDismissalPolicy';
-import { useComponentActivityLifecycle, completionTimeFor, decodeInlineText, type TimeSource } from './useComponentActivityLifecycle';
+import { useComponentActivityLifecycle, completionTimeFor, decodeInlineText, nextActivityRoute, type TimeSource } from './useComponentActivityLifecycle';
+import { useMyLearningModule } from '@/api/myLearning';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { fileProbe } from './page.helpers';
 import { LearnerLoadError } from '@/components/feature/LearnerLoadError';
@@ -13,12 +14,12 @@ import { ManualTimeSummary } from '@/components/feature/ManualTimeConfirmation';
 import { fetchAttachmentResource, fetchPdfResource } from '@/api/pdfResource';
 
 import { SessionResults } from '@/components/feature/SessionResults';
-import { narrationFromHtml, narrationFromPdf, ReadingNarrationError, ReadingPdfNarrationContext, useReadingNarration, type PdfPageReader, type NarrationOptions } from './readingNarration';
+import { narrationFromHtml, narrationFromPdf, ReadingNarrationError, ReadingPdfNarrationContext, useReadingNarration, type PdfPageReader, type NarrationOptions, type NarrationNavigation } from './readingNarration';
 import { parsePersonalLearning } from '@/lib/personalLearning';
 import { PreviousLearningNotice } from '@/pages/learner/my-learning/PreviousLearningNotice';
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AppIcon } from '@/components/feature/AppIcon';
-import { Mic } from 'lucide-react';
+import { Eraser, Mic } from 'lucide-react';
 
 import DOMPurify from 'dompurify';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
@@ -53,7 +54,7 @@ import { ComponentAccessNotice } from '@/components/feature/ComponentAccessNotic
 import { CompletionTimeDialog } from '@/components/feature/CompletionTimeDialog';
 
 import { RowsSkeleton } from '@/components/feature/Skeletons';
-import { ActivitySidebar } from './ActivitySidebar';
+import { PresentedActivitySidebar as ActivitySidebar } from './PresentedActivitySidebar';
 import { ActivityPlanDetails } from './ActivityPlanDetails';
 import { optionalVideoTimePrompt } from '@/utils/activityPlan';
 import { AudioYouTubeAlternative } from './AudioYouTubeAlternative';
@@ -77,6 +78,7 @@ import { ReadingSurface } from './ReadingSurface';
 import { ReadingParagraphContext, paragraphReadingHtml } from './readingParagraphs';
 import { ReadingAttachmentText } from './ReadingAttachmentText';
 import { PdfReadingText } from './PdfReadingText';
+import { PdfSideNavigation } from './PdfSideNavigation';
 import { extractScannedPage } from './readingOcr';
 import { clearReadingHighlights, highlightReadingSelection, readingHighlightColourHex, ReadingToolsContext, READING_HIGHLIGHT_COLOURS, DEFAULT_READING_PREFERENCES, readStoredJson, type ReadingAnnotations, type ReadingPreferences, type ReadingColourMode, type ReadingFont, type ReadingHighlightColour } from './readingAccessibility';
 
@@ -195,9 +197,16 @@ export function ActivityReflection({ activity }: { activity: ComponentActivityLi
           </div>);
 }
 
-export default function ComponentViewPage({ studio }: { studio?: { kind: LearnerKind; id: string; componentId: string; readOnly: boolean; backHref: string } } = {}) {
+export default function ComponentViewPage({ studio }: { studio?: { kind: LearnerKind; id: string; componentId: string; readOnly: boolean; backHref: string; presentationOnly?: boolean } } = {}) {
   const activity = useComponentActivityLifecycle(studio);
   const { kind, id, componentId, timerStorageKey, searchParams, navigate, canProgress, componentAccess, detail, loading, loadError, setLoadRevision, phase, setPhase, realDuration, setRealDuration, setPlayerPlaying, setUnsupported, setWallElapsed, expiredTiming, timingSyncError, manualTimeSeconds, setManualTimeSeconds, recordingWatchSeconds, setRecordingWatchSeconds, timeSource, setTimeSource, submitting, recoveringTiming, timingNotice, lectureReflectionSaved, setReflectionInitialTab, repeating, setRetakeOpen, timeDecision, refreshError, rewardNotice, evidenceFiles, setPendingEvidenceFileName, confirmingEvidenceRemoval, setConfirmingEvidenceRemoval, removingEvidence, evidenceInputId, completedIds, ctx, component, recordedEvent, onContentReady, marking, verdict, meta, learnerKsbs, contentKind, isVideo, isLiveSession, liveSessionTimeLocked, canUseComponent, canRecordTime, timeLockMessage, hasActivityPanel, isAssignment, isPlainAssignment, completed, attendedLecture, recordingAttempt, nextActivity, completedTime, liveSessionRetakeLocked, noun, savedAssignment, openable, evidenceCount, usesManualTimeOnly, manualTimeMissing, criteria, finishDisabled, moduleTitle, weekTitle, weekLabel, backHref, parsed, pageTitle, activityEvidenceContext, visibleEvidenceFile, evidenceFileLabel, evidenceFileStatus, removeEvidenceFile, openEvidenceFile, elapsedSeconds, submittedTimeSeconds, restartTiming, finishConsuming, finalizeSubmit } = activity;
+  const navigationModule = component?.moduleId ? `current:${component.moduleId}` : moduleTitle ? `unlinked:${moduleTitle}` : undefined;
+  const navigationRead = useMyLearningModule(kind === 'commercial' || kind === 'apprenticeship' ? kind : undefined,
+    studio ? undefined : id, navigationModule, false, true, true);
+  const presentedNext = !navigationRead.error && navigationRead.data
+    ? navigationRead.data.showRequiredActivitiesOnly
+      ? nextActivityRoute(navigationRead.data.detail, componentId, kind, id) : nextActivity
+    : null;
   const activityHeading = component && (
     <div className={isVideo ? layoutStyles.videoHeading : 'min-w-0'}>
       <span className={isVideo
@@ -275,6 +284,7 @@ export default function ComponentViewPage({ studio }: { studio?: { kind: Learner
                   onProgress={() => undefined}
                   onPlayingChange={setPlayerPlaying}
                   onContentReady={onContentReady}
+                  singleSlideDownload={Boolean(studio)}
                   onEnded={() => setPlayerPlaying(false)}
                   onUnsupported={() => setUnsupported(true)}
                 />
@@ -474,8 +484,8 @@ export default function ComponentViewPage({ studio }: { studio?: { kind: Learner
                   {refreshError && <p role="alert" className="mt-2 text-xs text-amber-900">{refreshError}</p>}
                   {rewardNotice && <p role="status" className="mt-2 text-xs text-amber-900">{rewardNotice}</p>}
                   <div className="mt-3 flex flex-wrap items-center gap-3">
-                    {!studio && nextActivity && <button type="button" onClick={() => navigate(nextActivity.href)} className="rounded-lg bg-emerald-700 px-3 py-2 text-left text-xs font-semibold text-white hover:bg-emerald-800">
-                      Next activity: {nextActivity.label}
+                    {!studio && presentedNext && <button type="button" onClick={() => navigate(presentedNext.href)} className="rounded-lg bg-emerald-700 px-3 py-2 text-left text-xs font-semibold text-white hover:bg-emerald-800">
+                      Next activity: {presentedNext.label}
                     </button>}
                     {!repeating && !liveSessionRetakeLocked && <button type="button" onClick={() => setRetakeOpen(true)} className="text-xs font-semibold text-emerald-800 underline">Record another attempt</button>}
                   </div>
@@ -611,6 +621,7 @@ export default function ComponentViewPage({ studio }: { studio?: { kind: Learner
             {/* The list beside the activity — shared with the quiz page, which
                 is another way into the same week. */}
             {!studio && <ActivitySidebar
+              presentation={navigationRead}
               weekComponents={ctx?.weekComponents ?? []}
               weekTitle={weekTitle}
               moduleTitle={moduleTitle}
@@ -1034,6 +1045,7 @@ export interface ReadingListenControls {
   speaking: boolean; paused: boolean; onRead: (options?: NarrationOptions) => void;
   stop: () => void; pause: () => void; resume: () => void;
   error?: string | null;
+  navigation?: NarrationNavigation;
 }
 
 function AccountReadingMaterial({
@@ -1250,7 +1262,7 @@ function AccountReadingMaterial({
 
   return (
     <>
-      {renderListening?.({ speaking, paused: narration.paused, onRead: readAloud, stop: stopNarration, pause: narration.pause, resume: narration.resume, error: narration.speechError })}
+      {renderListening?.({ speaking, paused: narration.paused, onRead: readAloud, stop: stopNarration, pause: narration.pause, resume: narration.resume, error: narration.speechError, navigation: narration.navigation })}
       {showToolbar && <ReadingAccessibilityToolbar
         preferences={preferences}
         onChange={(next) => { setPreferences(next); setSaved(false); }}
@@ -1489,7 +1501,7 @@ export function InlineAttachmentPreview(props: Parameters<typeof AccountAttachme
   return <AccountAttachmentPreview key={`${storage.accountId ?? 'preview'}:${props.url}`} {...props} />;
 }
 
-function AccountAttachmentPreview({ url, title, fileName, readingPreferences, annotationKey, versionedAnnotations = false, allowAnnotatedDownload = false, pdfTools = true, compactDocument = false, onReady }: {
+function AccountAttachmentPreview({ url, title, fileName, readingPreferences, annotationKey, versionedAnnotations = false, allowAnnotatedDownload = false, pdfTools = true, compactDocument = false, showFileCard = true, onReady }: {
   onReady?: () => void;
   url: string;
   title: string;
@@ -1501,6 +1513,8 @@ function AccountAttachmentPreview({ url, title, fileName, readingPreferences, an
   /** Fit PDF pages to the available width and show the zoom percentage. */
   pdfTools?: boolean;
   compactDocument?: boolean;
+  /** A surrounding slide header may already offer this same file. */
+  showFileCard?: boolean;
 }) {
   const { key: readingStorageKey } = useReadingStorage();
   const readingTools = useContext(ReadingToolsContext);
@@ -1633,12 +1647,12 @@ function AccountAttachmentPreview({ url, title, fileName, readingPreferences, an
   return (
     <>
       <DocumentEmbed url={url} title={title} fileName={fileName} onReady={onReady} />
-      <div className="mt-3">
+      {showFileCard && <div className="mt-3">
         {/* DocumentEmbed above draws the deck itself where it can, so the card
             below offers the file rather than apologising for a missing
             preview. */}
         <AttachedFileCard url={url} fileName={fileName} previewed />
-      </div>
+      </div>}
     </>
   );
 }
@@ -1658,6 +1672,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
   compactDocument?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pdfSurfaceRef = useRef<HTMLDivElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
@@ -1683,6 +1698,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
   const onAnnotationsDirty = readingTools?.onDirty;
   const pdfReaderId = useId();
   const [textView, setTextView] = useState(false);
+  const sideNavigation = Boolean(readingTools) && !textView;
   const ocrDocument = useMemo(() => ({ pdf, pages: new Map<number, string>() }), [pdf]);
   const ocrText = ocrDocument.pages;
   const ocrRequest = useRef<AbortController | null>(null);
@@ -1943,15 +1959,24 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
     );
   }
 
+  const clearPageMarksButton = readingTools && !textView && (
+    <button type="button" aria-label="Clear marks on this page"
+      disabled={!(highlights[pageNumber] || []).length}
+      onClick={() => { setHighlights(current => ({ ...current, [pageNumber]: [] })); setAnnotationsSaved(false); }}
+      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-40">
+      <Eraser aria-hidden="true" className="h-4 w-4" /> Clear page marks
+    </button>
+  );
+
   return (
     <div data-studio-document={compactDocument || undefined} className="overflow-hidden rounded-xl border border-background-300 bg-background-100 shadow-sm">
       {compactDocument ? <div className="studio-document-toolbar" role="group" aria-label={`${title} document controls`}>
         <span className="sr-only">{title}</span>
         {readingPreferences && <label><span className="sr-only">Reading view</span><select aria-label="Reading view" value={textView ? 'text' : 'pdf'} onChange={event => setTextView(event.target.value === 'text')}><option value="pdf">Original PDF</option><option value="text">Text reading view</option></select></label>}
         <div className="studio-document-pages">
-          <button aria-label="Previous page" disabled={pageNumber <= 1} onClick={() => setPageNumber(value => Math.max(1, value - 1))}><AppIcon className="ri-arrow-left-s-line" /></button>
+          {!sideNavigation && <button aria-label="Previous page" disabled={pageNumber <= 1} onClick={() => setPageNumber(value => Math.max(1, value - 1))}><AppIcon className="ri-arrow-left-s-line" /></button>}
           <span>Page {pageNumber} of {pageCount || 1}</span>
-          <button aria-label="Next page" disabled={pageNumber >= (pageCount || 1)} onClick={() => setPageNumber(value => Math.min(pageCount || 1, value + 1))}><AppIcon className="ri-arrow-right-s-line" /></button>
+          {!sideNavigation && <button aria-label="Next page" disabled={pageNumber >= (pageCount || 1)} onClick={() => setPageNumber(value => Math.min(pageCount || 1, value + 1))}><AppIcon className="ri-arrow-right-s-line" /></button>}
         </div>
         <div className="studio-document-zoom">
           <button aria-label="Zoom out" disabled={textView || (fitWidth && scale <= .75)} onClick={() => setScale(value => Math.max(.75, value - .25))}><AppIcon className="ri-subtract-line" /></button>
@@ -1961,6 +1986,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
         </div>
         <details className="studio-document-options"><summary>Document tools</summary><div>
           <button aria-pressed={markerActive} disabled={textView} onClick={() => setMarkerActive(value => !value)}><AppIcon className="ri-mark-pen-line" />Marker</button>
+          {clearPageMarksButton}
           <button aria-label={speaking ? 'Stop reading page' : 'Read page aloud'} aria-pressed={speaking} onClick={() => void readCurrentPage()}><Mic size={16} />{speaking ? 'Stop narration' : 'Read page aloud'}</button>
           {!textView && <button onClick={saveHighlights}><AppIcon className="ri-save-line" />{annotationsSaved ? 'Saved' : 'Save marks'}</button>}
           {allowAnnotatedDownload && !textView && <button disabled={exporting} onClick={() => void downloadAnnotatedPdf()}><AppIcon className="ri-download-2-line" />{exporting ? 'Preparing…' : 'Download highlighted PDF'}</button>}
@@ -1985,6 +2011,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
           >
             <AppIcon className="ri-mark-pen-line" /> Marker
           </button>
+          {clearPageMarksButton}
           <button type="button" onClick={() => void readCurrentPage()} className={`group relative grid h-9 w-9 place-items-center rounded-lg border ${speaking ? 'border-violet-500 bg-violet-600 text-white' : 'border-background-300 bg-white text-foreground-700 hover:bg-background-50'}`} aria-label={speaking ? 'Stop reading page' : 'Read page aloud'} aria-pressed={speaking}>
             <Mic size={18} aria-hidden="true" />
             <span role="tooltip" className="pointer-events-none absolute top-full left-1/2 z-30 mt-2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-900 px-3 py-2 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
@@ -2013,7 +2040,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
             <output aria-label="PDF zoom level" className="text-xs font-semibold tabular-nums">{Math.round(scale / 1.25 * 100)}%</output>
             <button type="button" disabled={textView} onClick={() => setScale(1.25)} className="h-9 rounded-lg border border-background-300 bg-white px-3 text-xs font-bold text-foreground-700 disabled:cursor-not-allowed disabled:opacity-40">Fit width</button>
           </>}
-          <button
+          {!sideNavigation && <><button
             type="button"
             onClick={() => setPageNumber((value) => Math.max(1, value - 1))}
             disabled={pageNumber <= 1}
@@ -2030,7 +2057,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
             aria-label="Next page"
           >
             <AppIcon className="ri-arrow-right-s-line" />
-          </button>
+          </button></>}
           {!textView && <button type="button" onClick={saveHighlights} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700">
             <AppIcon className="ri-save-line" /> {annotationsSaved ? 'Saved' : 'Save marks'}
           </button>}
@@ -2047,7 +2074,8 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
       {narration.speechError && <p role="alert" className="p-3 text-sm text-red-700">{narration.speechError}</p>}
       {readingPreferences && pdf && <PdfReadingText pdf={pdf} pageNumber={pageNumber} active={textView} ocrText={ocrText}
         storageKey={annotationIdentity ? readingStorageKey(`${annotationIdentity}:${url}`, 'pdf-text-highlights') : null} preferences={preferences} />}
-      <div hidden={textView}>
+      <div ref={pdfSurfaceRef} hidden={textView} className={sideNavigation ? 'relative px-12' : undefined}>
+      {sideNavigation && <PdfSideNavigation containerRef={pdfSurfaceRef} pageNumber={pageNumber} pageCount={pageCount || 1} onChange={setPageNumber} />}
       <ReadingSurface
         preferences={preferences}
         label="Original PDF page"
@@ -2093,7 +2121,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
             {draftHighlight && <rect x={draftHighlight.x * 1000} y={draftHighlight.y * 1000} width={draftHighlight.width * 1000} height={draftHighlight.height * 1000} fill={readingHighlightColourHex(preferences.highlightColour)} fillOpacity="0.4" stroke="#4b5563" strokeWidth="2" />}
           </svg>
         </div>
-        {(highlights[pageNumber] || []).length > 0 && (
+        {!readingTools && (highlights[pageNumber] || []).length > 0 && (
           <button type="button" onClick={() => { setHighlights((current) => ({ ...current, [pageNumber]: [] })); setAnnotationsSaved(false); }} className="mx-auto mt-3 block text-xs font-bold text-red-600 hover:underline">Clear marks on this page</button>
         )}
       </ReadingSurface>
@@ -2143,10 +2171,12 @@ function ComponentContent(props: Parameters<typeof ComponentBody>[0]) {
   return <ComponentBody {...props} />;
 }
 
-export function ComponentBody({ component, contentKind, parsed, title, onDuration, onProgress, onPlayingChange, onEnded, onUnsupported, onContentReady, preview = false, readingCompanion = false, renderAudio }: {
+export function ComponentBody({ component, contentKind, parsed, title, onDuration, onProgress, onPlayingChange, onEnded, onUnsupported, onContentReady, preview = false, readingCompanion = false, singleSlideDownload = false, renderAudio }: {
   onContentReady?: () => void;
   preview?: boolean;
   readingCompanion?: boolean;
+  /** Studio keeps the primary deck download in its header; Tab View is unchanged. */
+  singleSlideDownload?: boolean;
   renderAudio?: (player: ReactNode, ref: RefObject<HTMLAudioElement | null>) => ReactNode;
   component: JourneyComponent;
   contentKind: ReturnType<typeof componentContentKind>;
@@ -2293,7 +2323,8 @@ export function ComponentBody({ component, contentKind, parsed, title, onDuratio
           )}
         </div>
         {component.resourceUrl ? (
-          <InlineAttachmentPreview url={component.resourceUrl} title={title} fileName={component.fileName} onReady={onContentReady} />
+          <InlineAttachmentPreview url={component.resourceUrl} title={title} fileName={component.fileName} onReady={onContentReady}
+            showFileCard={!(singleSlideDownload && component.downloadAllowed)} />
         ) : (
           <p className="text-sm text-foreground-500">{component.fileName ? <>Slide deck: <span className="font-semibold text-foreground-700">{component.fileName}</span>. </> : ''}Review your slide deck for this week, then record your reflection below.</p>
         )}

@@ -17,6 +17,7 @@ from coach_api.recordings.infrastructure.recordings_categories import category, 
 from coach_api.recordings.infrastructure.recordings_links import occurrence_id
 from coach_api.recordings_calendar import (
     _event_instant,
+    _instant,
     cancelled_bookings,
     compare_coach_calendar,
     load_coach_calendar,
@@ -182,9 +183,13 @@ def coaching_recordings_calendar(request):
                            'invalidEvents': result['invalidEvents']})
         visible = [row for row in result['meetings'] if not learner_id or learner_id in row['learnerIds']]
         external = {}
-        events_by_id = {event['id']: event for event in events if isinstance(event, dict) and event.get('id')}
+        occurrences = {}
+        for event in events:
+            if isinstance(event, dict) and event.get('id'):
+                occurrences.setdefault((event['id'], _event_instant(event.get('start'))), event)
         for row in visible:
-            row['category'], row['categorySource'] = category(row, events_by_id[row['calendarEventId']], lectures)
+            event = occurrences[row['calendarEventId'], _instant(row['startsAt'])]
+            row['category'], row['categorySource'] = category(row, event, lectures)
             context = calendar_context(email, row['calendarEventId'], row['startsAt'], row['endsAt'])
             row['meetingId'] = occurrence_id(context)
             row['recordingsReference'] = calendar_reference(context)

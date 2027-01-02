@@ -631,7 +631,9 @@ def next_title(items, today):
     return next((i['title'] for i in entries if not i['completed']), None)
 
 
-def assemble_cards(native, current, courses, definitions, done, started, hours, metadata, records, modules, credits, *, search=None, include_activity_items=False, show_current_replacements=False, ksb_mappings=None):
+def assemble_cards(native, current, courses, definitions, done, started, hours, metadata, records, modules, credits,
+                   *, search=None, include_activity_items=False, show_current_replacements=False,
+                   ksb_mappings=None, mark_replacement_history=False):
     """Programme-wide counts with the same explicit import/replacement identities as My Learning."""
     from .progress_transfer_policy import merged_percent
     from .progress_demo import credit as demo_credit
@@ -779,6 +781,8 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
         group = metadata['previous_learning_groups'].get(subject['id']) or replacement_groups.get(subject['id'])
         if subject['source'] == 'legacy' and group in by_id and by_id[group]['source'] == 'current':
             subject['previousLearningFor'] = group
+            if mark_replacement_history and replacement_groups.get(subject['id']) == group:
+                subject['replacementHistory'] = True
         if metadata['imported_courses'].get(subject['id']):
             subject['importedCourseRef'] = metadata['imported_courses'][subject['id']]
         historical_ref = (approved.get(subject['id']) or {}).get('courseRef') or links.get(subject['id']) or subject['id']
@@ -1115,7 +1119,8 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
                 ksb_mappings = {**read_catalogue_ksb_mappings(owner, definitions), **ksb_mappings}
     with projection_stage('card_aggregation'):
         cards, summary = assemble_cards(native, metadata['current_subjects'], courses, definitions, done, started, hours, metadata, records, modules, credits,
-                                       show_current_replacements=True, ksb_mappings=ksb_mappings)
+                                       show_current_replacements=True, ksb_mappings=ksb_mappings,
+                                       mark_replacement_history=progress_only)
         if not progress_only:
             planned_modules = with_legacy_targets(cards, modules)
             for card in cards:
@@ -1175,7 +1180,6 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
         # Native module identity is encoded by its stable navigation ID.
         if card['source'] == 'current':
             card.pop('moduleId', None)
-    # Programme totals follow metrics(), not selected-week sums.
     with projection_stage('programme_hours'):
         planned = canonical.programme_planned_hours(source.pk, owner=owner) if journal_enabled() else None
         if not journal_enabled():

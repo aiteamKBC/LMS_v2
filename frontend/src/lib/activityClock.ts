@@ -1,7 +1,9 @@
 /** Count elapsed study time independently of browser interval throttling.
  * The caller starts/stops media clocks on actual playing/waiting/pause events.
  */
-export function startActivityClock({ countInBackground, pauseOnUnload = false, onElapsed, remainder, onInterval, onActive, onError }: {
+export function startActivityClock({ countInBackground, pauseOnUnload = false, onElapsed, remainder, onInterval, onActive, onError, waitForActive = true }: {
+  /** Prepared video sessions already permit observed playback during a save. */
+  waitForActive?: boolean;
   /** Reconnect persistent ownership before counting after a suspended page. */
   onActive?: (active: boolean) => Promise<void>;
   onError?: (error: Error) => void;
@@ -17,15 +19,15 @@ export function startActivityClock({ countInBackground, pauseOnUnload = false, o
   let suspended = false;
   let unloading = false;
   let stopped = false;
-  let ready = !onActive;
+  let ready = !onActive || !waitForActive;
   let generation = 0;
   const synchronize = () => {
     if (!onActive) return;
     const revision = ++generation;
     const active = !stopped && !suspended && (countInBackground || visible);
-    ready = false;
+    if (waitForActive) ready = false;
     void onActive(active).then(() => {
-      if (revision === generation && active) { last = performance.now(); ready = true; }
+      if (waitForActive && revision === generation && active) { last = performance.now(); ready = true; }
     }).catch(error => onError?.(error));
   };
   const flush = () => {

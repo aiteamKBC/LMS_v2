@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { serializeTimingRequest } from '@/lib/timingRequests';
 import { Clock, Pause } from 'lucide-react';
 import type { TimeTrackingSession } from '@/api/timeTracking';
 import { anchorOwnedTiming, flushOwnedTiming, flushOwnedTimingOnUnload, isClosedTimingMonth, observeOwnedTiming, pendingOwnedTimingMilliseconds, type TimingReceipt } from '@/lib/ownedTiming';
@@ -43,7 +44,8 @@ export function StudioWeeklyReadingTimer({ kind, learnerId, moduleId, weekId, pa
         setError(`Reading time is paused because the monthly log${month} is ${state}. No time was changed. Your unsaved draft is retained for review; automatic retries have stopped.`);
       } else {
         const status = (failure as { status?: number })?.status;
-        if (status && status >= 400 && status < 500 && status !== 429) {
+        const busy = (failure as { code?: string })?.code === 'timing_busy';
+        if (status && status >= 400 && status < 500 && status !== 429 && !busy) {
           stopped = true; eligible = false; leaseDeadline = 0; setRunning(false);
         }
         renewAt = performance.now()+15000;
@@ -141,9 +143,9 @@ export function StudioWeeklyReadingTimer({ kind, learnerId, moduleId, weekId, pa
       const stored = localStorage.getItem(storageKey);
       if (stored) session = { ...JSON.parse(stored), csrfToken: csrf.csrfToken };
       else {
-        const response = await fetch(endpoint, { method: 'POST', credentials: 'include',
+        const response = await serializeTimingRequest(kind, learnerId, () => fetch(endpoint, { method: 'POST', credentials: 'include',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf.csrfToken },
-          body: JSON.stringify({ activityId, timingProtocol: 1 }) });
+          body: JSON.stringify({ activityId, timingProtocol: 1 }) }));
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || 'Reading time could not start.');
         session = data;

@@ -32,6 +32,8 @@ def scope(request, kind, learner_id, ref):
     from .identity import learner_profile_for_source
     from .weekly_certificate import parse_week_ref
     require_reading_account(request, learner_id)
+    from .programme_access import learning_access
+
     module_id, week_id = parse_week_ref(ref)
     model = SOURCE_MODELS.get(kind)
     if model is None:
@@ -39,6 +41,8 @@ def scope(request, kind, learner_id, ref):
     source = model.all_learners.only(*WEEKLY_SOURCE_FIELDS).filter(pk=learner_id).first()
     if source is None or source.learner_type != kind:
         raise ServiceError('Unknown learner.', 'not_found', 404)
+    if learning_access(source)['blocked']:
+        raise ServiceError('Study timing opens when your programme starts.', 'programme_not_started', 403)
     if learner_profile_for_source(source, learner_id, active_only=True, heal=False) is None:
         raise ServiceError('Your learner profile must be active.', 'learner_profile_inactive', 409)
     payload = read_dashboard_weekly(source, learner_id, module_id=module_id, physical_week_id=week_id,
@@ -92,17 +96,35 @@ def monthly_intervals(spans):
     return result
 
 
-def persist(cursor, claims, spans, now):
+def prepare_checkpoint(claims):
+    """Fresh full assignment authorization before acquiring timing ownership."""
     from . import canonical_learning as canonical
-    from .manual_time_corrections import require_open_month
-    from .timing_ownership import merged
     owner = canonical.require_profile(int(claims['learnerId']))
     if owner['learner_type'] != claims['learnerKind']:
         raise ServiceError('Learner identity changed.', 'identity_review_required', 409)
-    # Same row/order lock as native progress writes, before reporting locks.
-    cursor.execute('SELECT id FROM "Learner".learners WHERE id=%s FOR UPDATE', [owner['id']])
+    with connections['enrolment'].cursor() as cursor:
+        require_checkpoint_scope(cursor, claims, owner)
+    return owner
+
+
+def persist(cursor, claims, spans, now, *, owner=None):
+    from .manual_time_corrections import require_open_month
+    from .timing_ownership import merged
+    owner = owner if owner is not None else prepare_checkpoint(claims)
+    if owner['learner_type'] != claims['learnerKind']:
+        raise ServiceError('Learner identity changed.', 'identity_review_required', 409)
+    # Monthly signing takes the Created_users lock. Share it before taking
+    # the canonical entry-order lock, so signing cannot race this new credit.
+    # NOWAIT rolls this entire checkpoint back rather than holding ownership
+    # behind another long-running writer. The client retains its intervals.
+    cursor.execute('SELECT id FROM enrolment."Created_users" WHERE id=%s FOR UPDATE NOWAIT',
+                   [int(claims['learnerId'])])
     if cursor.fetchone() is None:
         raise ServiceError('Learner profile unavailable.', 'not_found', 404)
+    cursor.execute('SELECT lifecycle_status,enrolment_id FROM "Learner".learners WHERE id=%s FOR UPDATE NOWAIT', [owner['id']])
+    identity = cursor.fetchone()
+    if not identity or identity != ('active', int(claims['learnerId'])):
+        raise ServiceError('Learner identity changed.', 'identity_review_required', 409)
     require_checkpoint_scope(cursor, claims, owner)
     context = claims['context']
     months = monthly_intervals(spans)
@@ -142,7 +164,7 @@ def persist(cursor, claims, spans, now):
         # Taking a progress row first can deadlock a concurrent month signoff.
         if row:
             locked = query('''SELECT id,source_payload FROM "Learner".learner_progress_entries
-                WHERE id=%s AND learner_id=%s AND source_system=%s AND deleted_at IS NULL FOR UPDATE''',
+                WHERE id=%s AND learner_id=%s AND source_system=%s AND deleted_at IS NULL FOR UPDATE NOWAIT''',
                 [row['id'], owner['id'], SOURCE])
             if len(locked) != 1 or locked[0]['source_payload'] != row['source_payload']:
                 raise ServiceError('Reading evidence changed. Retry to reload it.', 'record_changed', 409)
@@ -205,6 +227,7 @@ def persist(cursor, claims, spans, now):
 
 @learner_self_only(kwarg='pk')
 def start(request, kind, pk):
+    from .time_tracking import TrackingSessionError
     if request.method == 'GET':
         from django.utils import timezone
         response = JsonResponse({'csrfToken': get_token(request), **recording_month(timezone.now())})
@@ -225,5 +248,9 @@ def start(request, kind, pk):
         return JsonResponse(session)
     except ServiceError as exc:
         return JsonResponse({'error': str(exc), 'code': exc.code}, status=exc.status)
+    except TrackingSessionError as exc:
+        if exc.code == 'timing_busy':
+            return JsonResponse({'error': str(exc), 'code': exc.code}, status=409)
+        return JsonResponse({'error': 'Invalid assigned week.'}, status=400)
     except (ValueError, TypeError):
         return JsonResponse({'error': 'Invalid assigned week.'}, status=400)

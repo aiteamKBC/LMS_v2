@@ -4,7 +4,7 @@ Navigation and learner-intelligence keep their canonical full readers. This sele
 uses the current active-week ordinal contract and the same availability/presentation
 helpers. The persistent retriever independently rechecks authorization and revisions.
 """
-from .context import authorize, project
+from .context import authorize, project, resolve
 from .sources import SAFE_TYPES
 from .knowledge.store import Store, decoded
 from learner_api import canonical_learning
@@ -19,8 +19,13 @@ from learner_api.module_placement_sql import current_module_sql
 from old_otjh.service import ServiceError
 
 
-def resolve_teaching(account, kind, pk, selection):
+def resolve_teaching(account, kind, pk, selection, *, question=''):
     authorize(account, kind, pk)
+    from .week_reference import REFERENCE, READING
+    if question and (REFERENCE.search(question) or READING.search(question)):
+        result = resolve(account, kind, pk, selection, question=question)
+        result['_teachingOnly'] = True
+        return result
     # Reading-week/legacy selectors retain the established full resolver.
     if not selection or not selection['weekId'].startswith('slot:'):
         return None
@@ -107,4 +112,6 @@ def resolve_teaching(account, kind, pk, selection):
     week=dict(moduleId=module,weekId=row['id'],kind='live-session',slotNumber=ordinal,title=row['title'],weekNumber=ordinal)
     result=project(kind,{'modules':[{'id':module,'title':row['module_title']}]},week,activities,points,selection.get('activityId'))
     result['_teachingOnly']=True
-    return result
+    from .assignment_scope import ResolvedAssignment, ResolvedContext
+    return ResolvedContext(result, ResolvedAssignment(owner['id'], kind, pk, module, row['id'],
+        frozenset(a['id'] for a in activities)))

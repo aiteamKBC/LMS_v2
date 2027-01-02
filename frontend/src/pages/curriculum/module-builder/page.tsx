@@ -196,6 +196,7 @@ import {
   // Which authored weeks a ticked holiday falls on. States the fact only --
   // the plan is unchanged, and what the week becomes is the author's call.
   weeksTouchedByHoliday,
+  moduleWeekPlanOffset,
   // Live sessions left behind on an old date when their week was re-planned.
   // States the fact; the correction is a button the author presses.
   moduleLiveSessionDateDrift,
@@ -264,6 +265,7 @@ import { coverSrcSet } from '../../../lib/coverImage';
 // uses) can reuse them without importing this page.
 import { Checkbox, NumberInput, ReadOnlyInput, SelectInput, TextArea, TextInput
 } from './formInputs';
+import { nextReadingWeekDate } from './readingWeek';
 import { TeamsMeetingModal } from './TeamsMeetingModal';
 import { ReplaceTeamsLinksDialog } from './ReplaceTeamsLinksDialog';
 import { RestoreTeamsDataDialog } from './RestoreTeamsDataDialog';
@@ -2165,6 +2167,11 @@ function ModuleBuilderContent() {
     // `componentType` is the authoring type; `type` carries a human label that
     // several activity types share (see LibraryComponent).
     const liveSessions = picked.filter(source => source.componentType === 'live-session').length;
+    if (liveSessions && workingModule?.weekStructure.find(week => week.id === weekId)?.liveSessionsClosed) {
+      await showCurriculumAlert({ title: 'Reading week', icon: 'warning',
+        text: 'Add the live session directly in the target week to confirm its date. You can reuse other components separately.' });
+      return;
+    }
     if (!(await confirmLiveSessionSlotOverflow(weekSlotOverflow(weekId, liveSessions)))) return;
     let lastComponentId = '';
     updateWorkingModule(module => ({
@@ -2178,7 +2185,7 @@ function ModuleBuilderContent() {
     }));
     if (lastComponentId) setSelection({ kind: 'component', weekId, componentId: lastComponentId });
     setReusePickerWeekId(null);
-  }, [updateWorkingModule, confirmLiveSessionSlotOverflow, weekSlotOverflow, workingModule?.isFreeCourse]);
+  }, [updateWorkingModule, confirmLiveSessionSlotOverflow, weekSlotOverflow, workingModule]);
 
   // Clone a week in place: the twin lands directly beneath its source, carrying
   // every component in full except the live session (`duplicateWeekInModule`
@@ -2214,6 +2221,11 @@ function ModuleBuilderContent() {
   // are linked to each other. A recording copied on its own keeps its link:
   // the session it names is still in this module.
   const copyComponentToAnotherWeek = useCallback((component: ModuleComponent, targetWeekId: string) => {
+    if (component.type === 'live-session' && workingModuleRef.current?.weekStructure.find(week => week.id === targetWeekId)?.liveSessionsClosed) {
+      void showCurriculumAlert({ title: 'Reading week', icon: 'warning',
+        text: 'Add a live session directly in this week to confirm a teaching date. Copying does not transfer an approval.' });
+      return;
+    }
     let copyId = '';
     updateWorkingModule(module => {
       const sourceWeek = module.weekStructure.find(week => week.components.some(item => item.id === component.id));
@@ -3490,7 +3502,10 @@ function ModuleBuilderContent() {
   // saved yet) the dates the rest of the module already runs to. Only a change
   // in the count moves the module's end date -- opening a module is not an edit
   // to when it finishes.
-  const plannedWeekCountRef = useRef<{ catalogueId: string; weeks: number; sessions?: number } | null>(null);
+  const deliveryCalendarKey = JSON.stringify([workingModule?.calendarPolicy, workingModule?.startDate, workingModule?.endDate,
+    workingModule?.groupId, workingModule?.weeklySchedule, workingModule?.weekStructure.flatMap(week =>
+      week.components.filter(item => item.settings?.readingWeekApproval).map(item => item.id))]);
+  const plannedWeekCountRef = useRef<{ catalogueId: string; weeks: number; sessions?: number; calendar: string } | null>(null);
   const workingModuleCatalogueId = workingModule?.catalogueId || '';
   const workingModuleWeekCount = workingModule?.weekStructure.length || 0;
   const workingModuleFlatSessionCount = workingModule && moduleUsesSessionRows(workingModule)
@@ -3509,21 +3524,21 @@ function ModuleBuilderContent() {
       return undefined;
     }
     const planned = plannedWeekCountRef.current;
-    if (planned?.catalogueId === workingModuleCatalogueId && planned.weeks === workingModuleWeekCount && planned.sessions === workingModuleFlatSessionCount) return undefined;
-    const countChanged = planned?.catalogueId === workingModuleCatalogueId;
-    plannedWeekCountRef.current = { catalogueId: workingModuleCatalogueId, weeks: workingModuleWeekCount, sessions: workingModuleFlatSessionCount };
+    if (planned?.catalogueId === workingModuleCatalogueId && planned.weeks === workingModuleWeekCount && planned.sessions === workingModuleFlatSessionCount && planned.calendar === deliveryCalendarKey) return undefined;
+    const countChanged = planned?.catalogueId === workingModuleCatalogueId && planned.weeks !== workingModuleWeekCount;
+    plannedWeekCountRef.current = { catalogueId: workingModuleCatalogueId, weeks: workingModuleWeekCount, sessions: workingModuleFlatSessionCount, calendar: deliveryCalendarKey };
     let active = true;
     void loadModuleWeekSessionPlan(workingModuleCatalogueId, workingModuleWeekCount).then(plan => {
       if (!active || !plan) return;
       setWeekSessionPlanState({ catalogueId: workingModuleCatalogueId, plan });
       setWorkingModule(current => (
         current && current.catalogueId === workingModuleCatalogueId && current.weekStructure.length === workingModuleWeekCount
-          ? applyModuleWeekSessionPlan(current, plan, { followEndDate: countChanged })
+          ? applyModuleWeekSessionPlan(current, plan, { followEndDate: countChanged, stored: serverCopyRef.current?.components })
           : current
       ));
     });
     return () => { active = false; };
-  }, [workingModuleCatalogueId, workingModuleWeekCount, workingModuleFlatSessionCount]);
+  }, [workingModuleCatalogueId, workingModuleWeekCount, workingModuleFlatSessionCount, deliveryCalendarKey]);
 
   // How many live sessions each week holds, in week order. Adding one is the
   // edit that creates a session needing a date, and nothing about the week
@@ -3551,7 +3566,7 @@ function ModuleBuilderContent() {
     if (!workingModuleSessionPlan || !workingModuleCatalogueId) return;
     setWorkingModule(current => (
       current && current.catalogueId === workingModuleCatalogueId
-        ? applyModuleWeekSessionPlan(current, workingModuleSessionPlan, { followEndDate: false })
+        ? applyModuleWeekSessionPlan(current, workingModuleSessionPlan, { followEndDate: false, stored: serverCopyRef.current?.components })
         : current
     ));
   }, [workingModuleLiveSessionShape, workingModuleSessionPlan, workingModuleCatalogueId]);
@@ -3615,6 +3630,44 @@ function ModuleBuilderContent() {
       active = false;
     };
   }, [noticeAlert]);
+
+  const prepareLive = async (component: ModuleComponent) => {
+    const current = workingModuleRef.current;
+    const week = current?.weekStructure.find(item => item.id === component.weekId);
+    if (!current || !week) return false;
+    const plan = sessionPlanRef.current;
+    if (!plan && current.startDate && serverCopyRef.current) {
+      await showCurriculumAlert({ title: 'Check the delivery plan first', icon: 'warning',
+        text: 'The schedule is not available yet. Wait for it to load or reopen the module before adding a session.' });
+      return false;
+    }
+    if (!plan) return true;
+    const number = weeksTouchedByHoliday(current, plan).get(week.id)?.[0]?.weekNumber
+      || current.weekStructure.indexOf(week) + 1 - (current.weekBoundaryMode === 'calendar' ? 0 : moduleWeekPlanOffset(current, plan.sessions));
+    const choice = nextReadingWeekDate(current, week, plan, number);
+    if (!choice && !week.liveSessionsClosed) return true;
+    const slot = choice?.slot;
+    if (!slot || !['admin', 'staff'].includes(auth.account?.role || '')) {
+      await showCurriculumAlert({ title: 'Reading week', icon: 'warning', text: !slot
+        ? 'There is no free teaching date outside the holiday this week. Choose another week. Your materials are unchanged.'
+        : 'Only authorised staff can approve an exceptional live session.' });
+      return false;
+    }
+    const labels = choice.window.holidays.map(h => h.label + ' (' + h.startDate + ')').join(', ');
+    const accepted = await showCurriculumConfirm({
+      title: 'Add an exceptional session?',
+      text: `Reading week due to ${labels}. Allow only ${slot.day}, ${slot.date} for ${current.title} (${current.group || 'this group'})? The week stays a reading week. Saving does not send invitations.`,
+      icon: 'warning', confirmButtonText: 'Add exceptional session', cancelButtonText: 'Cancel', onConfirm: async () => {},
+    });
+    if (!accepted) return false;
+    if (workingModuleRef.current !== current || sessionPlanRef.current !== plan) {
+      await showCurriculumAlert({ title: 'The module changed', text: 'Review the updated dates and try again.', icon: 'warning' });
+      return false;
+    }
+    component.settings = { ...component.settings, sessionDate: slot.date, sessionDay: slot.day,
+      readingWeekRequest: component.id, teamsMeetingScope: 'main' };
+    return true;
+  };
 
   if (workingModule) {
     return (
@@ -3826,6 +3879,8 @@ function ModuleBuilderContent() {
               pointsByType={componentPointsByType}
               plannedSessions={workingModuleSessionPlan?.sessions}
               plannedSlots={workingModuleSessionPlan?.slots}
+              closedWeeks={workingModuleSessionPlan?.closedWeeks}
+              prepareLive={prepareLive}
               expandedWeekIds={expandedWeekIds}
               onExpandedWeekIdsChange={setExpandedWeekIds}
               allowMultipleExpanded={ALLOW_MULTIPLE_EXPANDED_WEEKS}
@@ -3987,10 +4042,14 @@ function ModuleBuilderContent() {
               const week = workingModule.weekStructure.find(item => item.id === lessonPickerWeekId);
               if (!week) return;
               // Each live session arrives with its session recording right after it, linked.
-              const components = withLinkedRecordings(createNamedComponents(week, types), () => createNamedComponent(week, 'recording-placeholder'));
+              const picked = createNamedComponents(week, types);
+              for (const component of picked) {
+                if (component.type === 'live-session' && !await prepareLive(component)) return;
+              }
+              const components = withLinkedRecordings(picked, () => createNamedComponent(week, 'recording-placeholder'));
               if (!components.length) return;
               const liveSessions = components.filter(component => component.type === 'live-session').length;
-              if (!(await confirmLiveSessionSlotOverflow(weekSlotOverflow(week.id, liveSessions)))) return;
+              if (!picked.some(c => c.settings.readingWeekRequest) && !(await confirmLiveSessionSlotOverflow(weekSlotOverflow(week.id, liveSessions)))) return;
               updateWorkingModule(module => ({
                 ...module,
                 weekStructure: module.weekStructure.map(item => item.id === week.id ? { ...item, components: [...item.components, ...components] } : item),
@@ -4729,7 +4788,7 @@ function programmeRecordArchived(programme: CurriculumProgramme | null): boolean
 // expanding a week renders its parts timeline (the shared WeekComponentRail,
 // nested variant) indented underneath, so the week list and "the week, in
 // order" view are one nested panel instead of two side-by-side ones.
-function CourseStructure({ pointDrafts, readOnly = false, module, selection, dragState, onDragState, onSelectWeek, onSelectComponent, onAddWeek, onAddWeekFromTemplate, onDeleteWeek, onDuplicateWeek, onDropReorder, onComponentsChange, onCopyComponentToWeek, onMoveComponentToWeek, recordingLinks, onWeekHolidayNoteChange, onReuseComponents, onCreateTeamsMeeting, onReplaceTeamsLinks, onRestoreTeamsData, focusedComponentId = '', pointsByType, plannedSessions, plannedSlots, expandedWeekIds, onExpandedWeekIdsChange, allowMultipleExpanded = false }: {
+function CourseStructure({ pointDrafts, readOnly = false, module, selection, dragState, onDragState, onSelectWeek, onSelectComponent, onAddWeek, onAddWeekFromTemplate, onDeleteWeek, onDuplicateWeek, onDropReorder, onComponentsChange, onCopyComponentToWeek, onMoveComponentToWeek, recordingLinks, onWeekHolidayNoteChange, onReuseComponents, onCreateTeamsMeeting, onReplaceTeamsLinks, onRestoreTeamsData, focusedComponentId = '', pointsByType, plannedSessions, plannedSlots, closedWeeks, prepareLive, expandedWeekIds, onExpandedWeekIdsChange, allowMultipleExpanded = false }: {
   pointDrafts: WeekPointDrafts;
   readOnly?: boolean;
   module: ModuleCatalogueItem;
@@ -4778,6 +4837,8 @@ function CourseStructure({ pointDrafts, readOnly = false, module, selection, dra
    * only a notice on the week that owns them.
    */
   plannedSlots?: ModuleWeekSessionPlan['slots'];
+  closedWeeks?: ModuleWeekSessionPlan['closedWeeks'];
+  prepareLive: (component: ModuleComponent) => Promise<boolean>;
   expandedWeekIds: Set<string>;
   onExpandedWeekIdsChange: (next: Set<string>) => void;
   allowMultipleExpanded?: boolean;
@@ -4882,7 +4943,7 @@ function CourseStructure({ pointDrafts, readOnly = false, module, selection, dra
   // Which authored weeks have a delivery day a ticked holiday falls on. The
   // plan is unchanged by it -- the week keeps its date and its live session --
   // this is only where the rail hangs the notice.
-  const holidayNoticesByWeekId = weeksTouchedByHoliday(module, { sessions: plannedSessions, slots: plannedSlots });
+  const holidayNoticesByWeekId = weeksTouchedByHoliday(module, { sessions: plannedSessions, slots: plannedSlots, closedWeeks });
 
   const [collapsedMonthIds, setCollapsedMonthIds] = useState<Set<string>>(new Set());
   const toggleMonthCollapsed = (monthId: string) => {
@@ -5316,6 +5377,7 @@ function CourseStructure({ pointDrafts, readOnly = false, module, selection, dra
                       warns and stops there -- the session keeps its date, its
                       week and its Teams meeting. */}
                   <WeekComponentRail
+                    prepareLive={prepareLive}
                     pointStructure={{ points: pointDrafts.get(module.catalogueId || module.id, week.id)?.points || [],
                       onChange: points => { if (!readOnly) pointDrafts.update(module.catalogueId || module.id, week.id, () => points); } }}
                     componentSectionKey={componentId => pointDrafts.get(module.catalogueId || module.id, week.id)?.points
@@ -5347,7 +5409,7 @@ function CourseStructure({ pointDrafts, readOnly = false, module, selection, dra
                     pointsByType={pointsByType}
                     variant="nested"
                     weekSessionDate={week.sessionDate}
-                    holidayDates={module.weekBoundaryMode === 'calendar' ? [] : weekHolidayNotices.map(slot => slot.date)}
+                    holidayDates={weekHolidayNotices.flatMap(slot => slot.holidays.map(holiday => holiday.startDate))}
                     dateDriftByComponentId={dateDriftByComponentId}
                     onReuseComponents={() => onReuseComponents(week.id)}
                     otherWeeks={module.weekStructure

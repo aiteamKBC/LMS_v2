@@ -5,6 +5,7 @@ import { useEffect } from 'react';
 import type { WeeklyLearningDetail } from '@/api/weeklyLearning';
 import StudioWeeklyPage from './StudioWeeklyPage';
 import { referenceActivity, weekMatches } from './model';
+import { posterPreview } from '../home/posterPreview';
 
 const mocks = vi.hoisted(() => ({ state: {} as Record<string, unknown>, mounted: vi.fn(), unmounted: vi.fn(), details: vi.fn() }));
 const account = vi.hoisted(() => ({ id: 'timer-test-account', role: 'staff', subjectId: 42, learnerType: 'commercial' }));
@@ -34,6 +35,18 @@ function Location() { const l = useLocation(); return <output data-testid="locat
 function view(path = '/studio/week/M1/slot%3AM1%3A2') { return render(<MemoryRouter initialEntries={[path]}><Location /><Routes><Route path="/studio/week/:moduleId/:weekId" element={<StudioWeeklyPage />} /><Route path="/studio/week/:moduleId/:weekId/point/:pointId" element={<StudioWeeklyPage />} /><Route path="/studio/week/:moduleId/:weekId/activity/:activityId" element={<StudioWeeklyPage />} /><Route path="/studio/week/:moduleId/:weekId/point/:pointId/activity/:activityId" element={<StudioWeeklyPage />} /></Routes></MemoryRouter>); }
 beforeEach(() => { localStorage.clear(); account.role = 'staff'; account.learnerType = 'commercial'; mocks.state = state(); vi.clearAllMocks(); mocks.details.mockResolvedValue({ components: [] }); vi.stubGlobal('scrollTo', vi.fn()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+it.each(['commercial', 'apprenticeship'])('hides all filter controls under the saved presentation policy (%s)', kind => {
+  const current = state();
+  mocks.state = { ...current, identity: { kind, id: '42' }, weekly: { ...current.weekly,
+    real: { ...plan, showRequiredActivitiesOnly: true } } };
+  view('/studio/week/M1/slot%3AM1%3A2?requiredOnly=false&filter=all');
+  expect(screen.queryByRole('group', { name: 'Activity filter' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'All activities' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Required only' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Show all activities' })).toBeNull();
+  expect(screen.getByText('Showing required activities and related quizzes.')).toBeVisible();
+});
 
 it.each(['commercial', 'apprenticeship'])('keeps the monthly shortcuts at the page end even without a certificate (%s)', kind => {
   account.role = 'learner'; account.learnerType = kind;
@@ -489,7 +502,7 @@ it('moves explicitly assigned narration into the Reading Room and retains the we
   expect(screen.queryByRole('button', { name: 'Open Reading Room' })).toBeNull();
   fireEvent.click(page.container.querySelector('[data-component-id="R1"] button')!);
   expect(await screen.findByRole('region', { name: 'Canonical activity' })).toHaveTextContent('R1');
-  expect(page.container.querySelector('main')).not.toBeVisible();
+  expect(page.container.querySelector('main')).not.toBeInTheDocument();
 });
 
 it.each(['?activity=G', '?resource=G', '/point/P1?tab=reading&activity=G', '/activity/G', '/point/P1/activity/G'])('blocks navigation-only deep links (%s) without mounting timing or completion engines', async suffix => {

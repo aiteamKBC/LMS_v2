@@ -71,7 +71,7 @@ def graph_target(context, event):
     return recent_read('meeting-target', [get_graph_settings(), organizer, meeting_key(link)], resolve, timeout=600), organizer
 
 
-def fetch_recordings(context, event):
+def fetch_recordings(context, event, *, recover=False):
     """Small recording discovery; attendance never delays a ready recording."""
     from coach_api.shared.infrastructure.graph_client import get_graph_settings, microsoft_graph_request
     from coach_api.meetings.infrastructure.graph_records import serialize_coach_meeting_artifact
@@ -81,7 +81,14 @@ def fetch_recordings(context, event):
     files = recent_read('meeting-recordings', [get_graph_settings(), base],
         lambda: collection(microsoft_graph_request, f'{base}/recordings', graph_base),
         timeout=30 if graph_delivery.enabled() else 300)
-    return base, organizer, [serialize_coach_meeting_artifact('recording', row) for row in occurrence_parts(files, window)]
+    selected = occurrence_parts(files, window)
+    if recover and not selected and files:
+        from .recordings_recovery import off_schedule_call
+        proof = off_schedule_call(context, event, base, organizer, files, get_graph_settings().get('tenant_id'))
+        if proof:
+            artifact = serialize_coach_meeting_artifact('recording', files[0])
+            return base, organizer, [{**artifact, 'lmsOffSchedule': proof}]
+    return base, organizer, [serialize_coach_meeting_artifact('recording', row) for row in selected]
 
 
 def fetch_attendance(context, base):

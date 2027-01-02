@@ -163,11 +163,13 @@ export function mayAccessRoute(path: string, account: Pick<AuthUser, 'role' | 'a
   if (['/admin/coach_directory', '/users/coach-directory', '/curriculum/coach-directory'].includes(path)) {
     return STAFF.includes(account.role) && grants.some(grant => ['super-admin', 'enrolment', 'curriculum'].includes(grant ?? ''));
   }
-  if (path === '/users/first-sessions') {
+  if (['/users/first-sessions', '/users/group-checks'].includes(path)) {
     // Enrolment only (super-admin passes everywhere) -- the same grant the API
-    // enforces in learner_api/first_session_bookings.py.
+    // enforces in learner_api/first_session_bookings.py and group_checks.py.
     return STAFF.includes(account.role) && grants.some(grant => ['super-admin', 'enrolment'].includes(grant ?? ''));
   }
+  // A coach's own conversations. The API refuses everybody else, administrators included.
+  if (path === '/coach/messages') return STAFF.includes(account.role) && grants.includes('coach');
   if (path === '/old-otjh/monitor') return STAFF.includes(account.role)
     && grants.some(grant => grant === 'super-admin' || grant === 'record-monitor');
   return rolesForRoute(path).includes(account.role);

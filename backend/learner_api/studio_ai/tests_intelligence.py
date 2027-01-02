@@ -33,6 +33,7 @@ def canonical_fixture():
 
 class IntelligenceTests(SimpleTestCase):
     def setUp(self):
+        self.enterContext(patch('learner_api.studio_eligibility.require_studio_module', return_value='M1'))
         views._rates.clear()
         self.stack = ExitStack(); self.addCleanup(self.stack.close)
         self.owner = self.stack.enter_context(patch.object(subject.canonical, 'require_profile', return_value=OWNER.copy()))

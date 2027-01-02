@@ -68,7 +68,7 @@ function locate(detail: LearnerDetail | null, componentId: string, completedIds:
   return placement && component ? { ...placement, component } : null;
 }
 
-function nextActivityRoute(detail: LearnerDetail | null, currentComponentId: string | undefined, kind: string | undefined, id: string | undefined): { href: string; label: string } | null {
+export function nextActivityRoute(detail: LearnerDetail | null, currentComponentId: string | undefined, kind: string | undefined, id: string | undefined): { href: string; label: string } | null {
   if (!detail || !currentComponentId || !kind || !id) return null;
   const journey = buildLearnerJourney(detail);
   const ordered = journey.flatMap((module) => (
@@ -89,7 +89,8 @@ function nextActivityRoute(detail: LearnerDetail | null, currentComponentId: str
   };
 }
 
-export function useComponentActivityLifecycle(identity?: { kind: string; id: string; componentId: string; readOnly?: boolean; timingPaused?: boolean }) {
+export function useComponentActivityLifecycle(identity?: { kind: string; id: string; componentId: string; readOnly?: boolean; timingPaused?: boolean; presentationOnly?: boolean }) {
+  const studioPresentation = identity?.presentationOnly === true;
   const params = useParams<{ kind: string; id: string; componentId: string }>();
   const { kind, id, componentId } = identity ?? params;
   const timerStorageKey = activityTimerStorageKey(kind, id, componentId);
@@ -200,12 +201,12 @@ export function useComponentActivityLifecycle(identity?: { kind: string; id: str
     let cancelled = false;
     setLoading(true);
     setLoadError(null);
-    fetchLearnerDetail(kind as LearnerKind, id, { componentId, ...(loadRevision ? { revalidate: true } : {}) })
+    fetchLearnerDetail(kind as LearnerKind, id, { componentId, studioPresentation, ...(loadRevision ? { revalidate: true } : {}) })
       .then((d) => { if (!cancelled) setDetail(d); })
       .catch((e) => { if (!cancelled) setLoadError(e instanceof Error ? e.message : 'Could not load component'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [kind, id, componentId, loadRevision]);
+  }, [kind, id, componentId, loadRevision, studioPresentation]);
 
   // Keep completion state derived from the same progress records used by the
   // learner journey. This is also needed by the sidebar's done counts.
@@ -265,7 +266,7 @@ export function useComponentActivityLifecycle(identity?: { kind: string; id: str
       // its position mounted while refreshing the server-owned completion.
       // This is a read responding to invalidation, not another mutation. A
       // forced read invalidates again and synchronously re-enters this listener.
-      void fetchLearnerDetail(kind, id, { componentId, revalidate: true }).then(updated => {
+      void fetchLearnerDetail(kind, id, { componentId, studioPresentation, revalidate: true }).then(updated => {
         if (!disposed && current === sequence) {
           setDetail(updated);
           setRefreshError(null);
@@ -278,7 +279,7 @@ export function useComponentActivityLifecycle(identity?: { kind: string; id: str
     const interval = liveSessionTimeLocked ? window.setInterval(refresh, 30_000) : undefined;
     if (liveSessionTimeLocked) window.addEventListener('focus', refresh);
     return () => { disposed = true; unsubscribe(); window.clearInterval(interval); window.removeEventListener('focus', refresh); };
-  }, [kind, id, componentId, recordedEvent, isLiveSession, liveSessionTimeLocked]);
+  }, [kind, id, componentId, recordedEvent, isLiveSession, liveSessionTimeLocked, studioPresentation]);
   const hasActivityPanel = isVideo || isLiveSession;
   // Every assignment uses the eight-step monthly submission, regardless of
   // legacy author flags elsewhere in the learner's plan.
@@ -460,10 +461,11 @@ export function useComponentActivityLifecycle(identity?: { kind: string; id: str
   // are shared with Studio's Reading Room (see useActivityTimeTracking).
   // Downloading/parsing a document is not study time; wait for its first page.
   const activeMedia = isVideo || isAudio;
-  useActivityTimeTracking({
+  const { preparingVideo, videoConnectionError } = useActivityTimeTracking({
     timer: activityTimer, timerStorageKey, componentId, kind, learnerId: id, isVideo, isAudio, trackingMode,
     startEnabled: phase === 'consume' && recordingAttempt && openable && canRecordTime,
     trackingGeneration,
+    startRevision: loadRevision,
     syncEnabled: recordingAttempt && canRecordTime,
     completionInFlightRef,
     clockActive: !identity?.timingPaused && phase === 'consume' && !retakeOpen && recordingAttempt && canRecordTime && !expiredTiming
@@ -541,7 +543,7 @@ export function useComponentActivityLifecycle(identity?: { kind: string; id: str
     setPhase('consume');
     setRefreshError(null);
     try {
-      const refreshed = await fetchLearnerDetail(kind as LearnerKind, id, { componentId, force: true });
+      const refreshed = await fetchLearnerDetail(kind as LearnerKind, id, { componentId, studioPresentation, force: true });
       if (currentTimingKeyRef.current === savedActivityKey) setDetail(refreshed);
     } catch {
       if (currentTimingKeyRef.current === savedActivityKey) {
@@ -635,7 +637,7 @@ export function useComponentActivityLifecycle(identity?: { kind: string; id: str
       setTimeDecision(null);
       // A refresh failure after a committed completion must not invite the
       // learner to submit the same timing session again.
-      const refreshed = await fetchLearnerDetail(kind as LearnerKind, id, { componentId }).catch(() => {
+      const refreshed = await fetchLearnerDetail(kind as LearnerKind, id, { componentId, studioPresentation }).catch(() => {
         setRefreshError('Your completion was saved. Refresh the page to reload the activity list.');
         return detail;
       });
@@ -681,7 +683,7 @@ export function useComponentActivityLifecycle(identity?: { kind: string; id: str
     });
   };
 
-  return { kind, id, componentId, timerStorageKey, searchParams, navigate, canProgress, componentAccess, detail, loading, loadError, setLoadRevision, phase, setPhase, realDuration, setRealDuration, setPlayerPlaying, setUnsupported, setWallElapsed, expiredTiming, timingSyncError, manualTimeSeconds, setManualTimeSeconds, timeConfirmation, recordingWatchSeconds, setRecordingWatchSeconds, timeSource, setTimeSource, correction, setCorrection, correctionError, setCorrectionError, submitting, recoveringTiming, timingNotice, submitError, lectureReflectionSaved, reflectionInitialTab, setReflectionInitialTab, repeating, setRepeating, retakeOpen, setRetakeOpen, timeDecision, setTimeDecision, timeLimitIssue, setTimeLimitIssue, refreshError, rewardNotice, evidenceFiles, setPendingEvidenceFileName, confirmingEvidenceRemoval, setConfirmingEvidenceRemoval, removingEvidence, evidencePreview, setEvidencePreview, evidenceInputId, completedIds, ctx, component, recordedEvent, onContentReady, marking, verdict, meta, learnerKsbs, contentKind, isVideo, isLiveSession, liveSessionTimeLocked, canUseComponent, canRecordTime, timeLockMessage, hasActivityPanel, isAssignment, isPlainAssignment, completed, attendedLecture, recordingAttempt, nextActivity, completedTime, liveSessionRetakeLocked, noun, savedAssignment, openable, evidenceCount, usesManualTimeOnly, manualTimeMissing, criteria, finishDisabled, moduleTitle, weekTitle, weekLabel, backHref, parsed, pageTitle, activityEvidenceContext, visibleEvidenceFile, evidenceFileLabel, evidenceFileStatus, removeEvidenceFile, openEvidenceFile, elapsedSeconds, submittedTimeSeconds, plannedHours, plannedTimeLabel, restartTiming, finishConsuming, confirmCompletion, finishLectureReflection, finalizeSubmit, submitDeclared };
+  return { kind, id, componentId, timerStorageKey, searchParams, navigate, canProgress, componentAccess, detail, loading: loading || preparingVideo, loadError: loadError || videoConnectionError, setLoadRevision, phase, setPhase, realDuration, setRealDuration, setPlayerPlaying, setUnsupported, setWallElapsed, expiredTiming, timingSyncError, manualTimeSeconds, setManualTimeSeconds, timeConfirmation, recordingWatchSeconds, setRecordingWatchSeconds, timeSource, setTimeSource, correction, setCorrection, correctionError, setCorrectionError, submitting, recoveringTiming, timingNotice, submitError, lectureReflectionSaved, reflectionInitialTab, setReflectionInitialTab, repeating, setRepeating, retakeOpen, setRetakeOpen, timeDecision, setTimeDecision, timeLimitIssue, setTimeLimitIssue, refreshError, rewardNotice, evidenceFiles, setPendingEvidenceFileName, confirmingEvidenceRemoval, setConfirmingEvidenceRemoval, removingEvidence, evidencePreview, setEvidencePreview, evidenceInputId, completedIds, ctx, component, recordedEvent, onContentReady, marking, verdict, meta, learnerKsbs, contentKind, isVideo, isLiveSession, liveSessionTimeLocked, canUseComponent, canRecordTime, timeLockMessage, hasActivityPanel, isAssignment, isPlainAssignment, completed, attendedLecture, recordingAttempt, nextActivity, completedTime, liveSessionRetakeLocked, noun, savedAssignment, openable, evidenceCount, usesManualTimeOnly, manualTimeMissing, criteria, finishDisabled, moduleTitle, weekTitle, weekLabel, backHref, parsed, pageTitle, activityEvidenceContext, visibleEvidenceFile, evidenceFileLabel, evidenceFileStatus, removeEvidenceFile, openEvidenceFile, elapsedSeconds, submittedTimeSeconds, plannedHours, plannedTimeLabel, restartTiming, finishConsuming, confirmCompletion, finishLectureReflection, finalizeSubmit, submitDeclared };
 }
 
 export function decodeInlineText(value: string): string {

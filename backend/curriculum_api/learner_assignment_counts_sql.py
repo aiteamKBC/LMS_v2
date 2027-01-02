@@ -99,6 +99,7 @@ resolved AS (
     SELECT
         learner_id,
         programme,
+        cohort,
         grp,
         group_id,
         -- mappers.stored_training_plan: the first of the two columns holding a
@@ -156,6 +157,7 @@ matched AS (
 SELECT
     r.learner_id,
     r.programme,
+    r.cohort,
     r.grp,
     r.group_id,
     r.ambiguous,

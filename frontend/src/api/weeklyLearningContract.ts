@@ -33,6 +33,9 @@ export type CanonicalSelectedWeek = {
     sessionDate?: string | null; sessionDateTimeUtc?: string | null; teamsLiveSessionId?: string | null }[];
 };
 export type WeeklyLearningResponse = {
+  showRequiredActivitiesOnly?: boolean;
+  requiredActivityIds?: string[];
+  requiredActivityProgress?: { total: number; completed: number; progress: number };
   modules: { id: string; title: string }[];
   weeks: CanonicalWeek[];
   selectedWeek: CanonicalSelectedWeek | null;

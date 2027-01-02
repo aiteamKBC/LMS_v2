@@ -1,4 +1,5 @@
 import catalogue from './platformCapabilities.json';
+import { isContentQuestion } from './contentQuestion';
 import type { CanonicalSelectedWeek, CanonicalWeek } from '@/api/weeklyLearning';
 import { studentWeekId } from '@/api/weeklyLearning';
 import type { WebPointPlan } from '@/api/webWeekPoints';
@@ -13,6 +14,7 @@ export const platformCapabilities = catalogue;
 export type PlatformReply = { text: string; actions: AIAction[]; platformFeatures: string[]; controls: string[]; screenGuidance?: boolean; blocks?: ResponseBlock[] };
 const normalized = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 export function platformMatches(text: string): typeof catalogue {
+  if (isContentQuestion(text)) return [];
   const intent = text.replace(/\bexplain\s+how(?=\s+(?:to\b|(?:do|can|should) i\b))/gi, 'how');
   if (/\bwhat (?:is|are)\b.+\b(?:in|from|according to)\b|\bwhat (?:does|do)\b.+\b(?:say|mean|teach|cover)\b/i.test(text)) return [];
   if (!/\b(how|where|access|open|use|find|play|start|navigate|help|what is|what are|can i|is|are|tell me|why|show|switch|change)\b/i.test(intent)

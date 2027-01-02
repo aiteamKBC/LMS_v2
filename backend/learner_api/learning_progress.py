@@ -18,6 +18,10 @@ def catalogue_progress(cards):
     groups = {}
     for card in cards:
         parent = card.get('previousLearningFor')
+        # Replacement history stays visible in the catalogue and programme
+        # totals. The successor card already owns any approved credit.
+        if parent in by_id and card.get('replacementHistory'):
+            continue
         key = parent if parent in by_id else card['id']
         groups.setdefault(key, []).append(card)
     modules = []
@@ -60,6 +64,7 @@ def read_learning_progress(source, profile, *, owner=None, include_free_courses=
     with learner_journal_reads():
         result = read_catalogue(catalogue_source, getattr(source, 'learner_type', None), owner, progress_only=True)
     snapshot = catalogue_progress(result['modules'])
+    snapshot['assignedModuleIds'] = result.get('assignedModuleIds', [])
     if include_free_courses:
         from .free_course_summary import read_free_course_summary
         try:

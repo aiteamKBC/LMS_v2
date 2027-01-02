@@ -45,7 +45,7 @@ def closed_week_ids(module, weeks, plan):
             if index + 1 - offset in numbers}
 
 
-def without_new_closed_live(module, weeks, stored_components):
+def without_new_closed_live(module, weeks, stored_components, *, request=None):
     """Never trust copied booking settings as proof of a historical component."""
     from curriculum_api.catalogue.domain import authoring_errors
     from curriculum_api.catalogue.domain import content_validation
@@ -61,6 +61,8 @@ def without_new_closed_live(module, weeks, stored_components):
     from curriculum_api.catalogue.domain.component_schedule import clean_str, parse_int, parse_json_value
     stored_by_id = {str(row.get('id')): row for row in stored_components
                     if str(row.get('id')) in retained}
+    from curriculum_api.reading_week import authorise, validate_links
+    approved = authorise(module, indexed, plan, closed, stored_by_id, request)
     content_moves = set()
     for week in weeks:
         for component in week.get('components') or []:
@@ -91,10 +93,17 @@ def without_new_closed_live(module, weeks, stored_components):
                          or closed_date_reason(plan, (component.get('settings') or {}).get('sessionDate')))):
                 raise authoring_errors.ModuleAuthoringValidationError([{'path': f'weekStructure[{index}].components',
                     'message': 'An existing Live session cannot be moved into a holiday week. Its original booking and recording must stay linked.'}])
-    return [{**week, 'components': [component for component in week.get('components') or []
+    result = [{**week, 'components': [component for component in week.get('components') or []
              if content_validation.stored_component_type(component.get('type')) != 'live_session'
              or (str(indexed[index]['id']) not in closed
                  and not closed_date_reason(plan, (component.get('settings') or {}).get('sessionDate')))
              or retained.get(str(component.get('id'))) == str(week.get('id'))
+             or str(component.get('id')) in approved
              or str(component.get('id')) in content_moves]}
             for index, week in enumerate(weeks)]
+    validate_links(module, result, stored_components)
+    if request is not None and any(len(before.get('components') or []) != len(after['components'])
+                                   for before, after in zip(weeks, result)):
+        from curriculum_api.reading_week import refuse
+        refuse('A live session in a reading week needs confirmation. Reload the delivery plan and choose a teaching day.')
+    return result

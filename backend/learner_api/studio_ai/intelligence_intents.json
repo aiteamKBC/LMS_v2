@@ -1,0 +1,12 @@
+[
+  {"id":"certificate","pattern":"\\b(?:certificate|certification)\\b"},
+  {"id":"monthly","pattern":"\\b(?:monthly logs?|monthly requirements?|missing.{0,20}month|monthly (?:otj|hours|targets?)|(?:this|last|next) month.{0,30}(?:hours|target)|(?:hours|targets?).{0,30}(?:this|last|next) month)\\b"},
+  {"id":"submission","pattern":"\\b(?:monthly submission|monthly (?:assignment|requirements?)|missing.{0,20}month)\\b"},
+  {"id":"meetings","pattern":"\\b(?:mcm|monthly coaching|monthly requirements?|missing.{0,20}month|coaching meetings?|progress reviews?|next meeting|upcoming meetings?)\\b"},
+  {"id":"actions","pattern":"\\b(?:outstanding actions?|my reminders?|what (?:is|are|do i have) overdue)\\b"},
+  {"id":"coach","pattern":"\\b(?:assigned coach|my coach|who.{0,12}coach)\\b"},
+  {"id":"ksb","pattern":"\\bksbs?\\b"},
+  {"id":"metrics","pattern":"\\b(?:hours?|otjh?|variance|kpis?|behind|ahead|on track|programme progress|training plan progress|my progress(?!\\s+reviews?\\b))\\b"},
+  {"id":"module","pattern":"\\b(?:module|course).{0,25}(?:progress|completion|complete)|\\b(?:progress|completion).{0,25}(?:module|course)\\b"},
+  {"id":"week","pattern":"\\b(?:completed|incomplete|unfinished|remaining|next|recommend|outstanding|week.{0,15}(?:progress|completion|complete))\\b"}
+]

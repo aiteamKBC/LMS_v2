@@ -155,6 +155,10 @@ def render_uploaded_deck(relative_path, source, stamp=None):
     OOXML deck or cannot be parsed.
     """
     source = Path(source)
+    if stamp and str(stamp).startswith(('local:', 'azure:')):
+        from curriculum_api.catalogue.infrastructure.upload_storage import content_stamp
+        if content_stamp(relative_path) != stamp:
+            raise UnsupportedDeck('This file changed while loading. Please reopen the presentation.')
     suffix = source.suffix.lower()
     if suffix in PDF_SUFFIXES:
         return _cached_render(relative_path, source, stamp, _pdf_model, 'document')

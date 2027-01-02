@@ -2,6 +2,7 @@ import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useToast } from "@/hooks/useToast";
+import { groupCheckMessage, groupCheckPosition } from '@/api/groupChecks';
 import { reviewHandoverMessage } from '@/api/reviewHandover';
 import { fetchProgrammeOptions, fetchCohortOptions, fetchGroupOptions, type CurriculumItem } from '@/api/curriculum';
 import { fetchCaseOwners } from '@/api/staffUsers';
@@ -22,6 +23,7 @@ import type { UserListRow } from '../types';
 import { Modal } from './Modal';
 import { formatError } from "../wizard/steps/fields.helpers";
 import { inputClass, btnPrimary, btnSecondary } from './ui';
+import { LearnerPresentationSettings } from './LearnerPresentationSettings';
 
 // ============================================================================
 // Create *and edit* a learner — the Aptem-shaped form opened from the Users list.
@@ -496,7 +498,8 @@ export function CreateUserModal({ onClose, onCreated, editing, onSaved }: {
         });
         const handoverMessage = reviewHandoverMessage(updated.reviewHandover);
         if (handoverMessage) warning('Coach assignment saved; handover incomplete', handoverMessage);
-        else success('Learner updated', `${name}'s record was saved.`);
+        else if (!updated.groupCheck) success('Learner updated', `${name}'s record was saved.`);
+        if (updated.groupCheck) warning('Saved, but the group needs checking', `${groupCheckMessage(updated.groupCheck)} ${groupCheckPosition(updated.groupCheck)}`);
         onClose();
       } catch (err) {
         if (err instanceof EnrolmentUserApiError && err.existingUser) setEmailConflict(err.existingUser);
@@ -749,6 +752,7 @@ export function CreateUserModal({ onClose, onCreated, editing, onSaved }: {
         <p className="mb-4 text-[12px] text-foreground-500"><LoadingSkeleton label={`Loading ${editing?.name || 'this learner'}'s details…`} variant="rows" /></p>
       )}
       <form onSubmit={handleSubmit} className="space-y-5">
+        {editing && <LearnerPresentationSettings learnerId={editing.id} />}
         {SECTIONS.map((section) => {
           const fields = section.fields.filter((f) => shows(f, kind, phase));
           if (fields.length === 0) return null;

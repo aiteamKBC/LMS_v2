@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { clearAllCachedResources } from '@/api/cachedRequest';
 import Page from './StudioLearningRecordPage';
+vi.mock('@/features/learning-view/StudioEligibilityContext', () => ({ useStudioModuleId: () => 'M1' }));
 
 const auth = vi.hoisted(() => ({ account: { id: 1, role: 'learner', subjectId: 125, learnerType: 'commercial' } as Record<string, unknown> }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth }) }));
@@ -47,6 +48,12 @@ function view(path = '/studio/learning-record') {
   window.history.replaceState({}, '', path);
   return render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/studio/learning-record" element={<Page />} /><Route path="/studio/:kind/:learnerId/learning-record" element={<Page />} /><Route path="*" element={<Location />} /></Routes></MemoryRouter>);
 }
+it('keeps the canonical reader responsible for an explicitly selected module', async () => {
+  view('/studio/learning-record?module=M2');
+  await screen.findByText('Recorded reading');
+  expect(calls.some(path => path.includes('moduleId=M2'))).toBe(true);
+  expect(calls.every(path => path.includes('/commercial/125/') || path.includes('learnerId=125'))).toBe(true);
+});
 it('uses weekly totals, failed quiz attempts and lazily reads saved reflections without issuing or timing', async () => {
   view();
   await screen.findByText('Recorded reading');

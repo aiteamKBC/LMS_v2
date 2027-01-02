@@ -113,7 +113,11 @@ def _lock(cursor, owner):
     cursor.execute("SELECT current_setting('transaction_isolation')")
     if cursor.fetchone()[0] != 'read committed':
         raise OwnershipError('Timing ownership requires READ COMMITTED.')
-    cursor.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ['timing:' + owner])
+    cursor.execute('SELECT pg_try_advisory_xact_lock(hashtextextended(%s,0))', ['timing:' + owner])
+    if not cursor.fetchone()[0]:
+        from .time_tracking import TrackingSessionError
+        raise TrackingSessionError('Another timing save is in progress. Your intervals are kept; retry shortly.',
+                                   code='timing_busy')
     if batch is not None:
         batch['locked'].add(owner)
 
@@ -164,7 +168,7 @@ def _session(state, session_id, token_hash, page):
     return existing
 
 
-def reserve(cursor, *, kind, learner_id, session_id, token_hash, now, page=False, active=True, producer=None):
+def reserve(cursor, *, kind, learner_id, session_id, token_hash, now, page=False, active=True, producer=None, playback=False):
     """Renew online observation eligibility, or release future reservations.
 
     Expired gaps are never filled retrospectively. An ordinary activity's
@@ -177,6 +181,11 @@ def reserve(cursor, *, kind, learner_id, session_id, token_hash, now, page=False
     for day in range(start // DAY_MS, end // DAY_MS + 1):
         state = _load(cursor, owner, day, now)
         current = _session(state, session_id, token_hash, page)
+        if playback:
+            # Online eligibility is separate from an active reservation. A ready,
+            # paused video must not consume time or block another activity.
+            current['playbackWindows'] = merged(current.get('playbackWindows', []) +
+                [[max(start, day * DAY_MS), min(end, (day + 1) * DAY_MS)]])
         producers = current.setdefault('producers', {})
         participant = producer or session_id
         if producer:
@@ -190,7 +199,7 @@ def reserve(cursor, *, kind, learner_id, session_id, token_hash, now, page=False
         _save(cursor, owner, day, state, now)
 
 
-def observe(cursor, *, kind, learner_id, session_id, token_hash, started_at, now, intervals, page=False):
+def observe(cursor, *, kind, learner_id, session_id, token_hash, started_at, now, intervals, page=False, playback=False):
     """Claim previously reserved active intervals once across all sessions.
 
     Requests carry signed-start-relative millisecond intervals. They may replay
@@ -220,7 +229,10 @@ def observe(cursor, *, kind, learner_id, session_id, token_hash, started_at, now
         if state is None:
             continue  # No server lease: cannot invent evidence for offline time.
         current = _session(state, session_id, token_hash, page)
-        requested = intersection(absolute, current['leases'])
+        allowed = current['leases']
+        if playback:
+            allowed = merged(allowed + current.get('playbackWindows', []))
+        requested = intersection(absolute, allowed)
         occupied = []
         for other_id, other in state['sessions'].items():
             if other_id == session_id:
@@ -238,12 +250,16 @@ def verified_intervals(cursor, *, kind, learner_id, session_id, token_hash, star
     """Read the same immutable owned intervals used by observation receipts."""
     owner = identity(kind, learner_id)
     _lock(cursor, owner)
-    _flush(cursor)  # The receipt reads the same persisted evidence as every other caller.
-    cursor.execute('SELECT windows FROM learner_activity_timing_drafts WHERE session_id LIKE %s ORDER BY session_id',
+    # A checkpoint owns these rows until commit. Overlay its pending grants
+    # instead of writing, rereading and writing the same row again.
+    batch = getattr(cursor, '_ownership_checkpoint', None)
+    cursor.execute('SELECT session_id,windows FROM learner_activity_timing_drafts WHERE session_id LIKE %s ORDER BY session_id',
                    [f'ownership:v1:{owner}:%'])
     result = []
     start, end = milliseconds(started_at), milliseconds(now)
-    for (value,) in cursor.fetchall():
+    for key, value in cursor.fetchall():
+        if batch is not None and key in batch['rows']:
+            value = batch['rows'][key]
         state = json.loads(value) if isinstance(value, str) else value
         if not isinstance(state, dict) or state.get('version') != 1:
             raise OwnershipError('Timing ownership evidence needs review.')

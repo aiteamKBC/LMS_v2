@@ -2,13 +2,39 @@
 import importlib
 from types import SimpleNamespace as NS
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, MagicMock
 from learner_api.routers import EnrolmentRouter
 
 MIGRATION = importlib.import_module('studio_knowledge_index.migrations.0001_initial')
 
 
 class MigrationRoutingTests(unittest.TestCase):
+    def test_parent_foreign_keys_require_matching_valid_unique_keys(self):
+        columns = {
+            'modules': ('module_catalogue_id', 'status'),
+            'weeks': ('id', 'module_catalogue_id', 'status', 'title', 'summary', 'learning_outcomes'),
+            'components': ('id', 'module_catalogue_id', 'week_id', 'type', 'title', 'status', 'description', 'settings_json'),
+            'web_week_points': ('week_id', 'module_id', 'points_json', 'revision'),
+        }
+        keys = [('modules', ['module_catalogue_id']), ('components', ['id']), ('weeks', ['id'])]
+        for composite_present in (False, True):
+            with self.subTest(composite_present=composite_present):
+                cursor = MagicMock()
+                cursor.fetchone.side_effect = [(None, None), (True, 'vector', 'sha256', 'uuid')]
+                cursor.fetchall.side_effect = [
+                    [(table, column) for table, names in columns.items() for column in names],
+                    keys + ([('weeks', ['id', 'module_catalogue_id'])] if composite_present else []),
+                ]
+                db = NS(alias='default', vendor='postgresql', pg_version=180000, cursor=MagicMock())
+                db.cursor.return_value.__enter__.return_value = cursor
+                if composite_present:
+                    MIGRATION.preflight(None, NS(connection=db))
+                else:
+                    with self.assertRaisesRegex(RuntimeError, r'weeks\(id,module_catalogue_id\)'):
+                        MIGRATION.preflight(None, NS(connection=db))
+                self.assertTrue(all(call.args[0].lstrip().upper().startswith('SELECT')
+                                    for call in cursor.execute.call_args_list))
+
     def test_only_default_owns_the_new_migrations(self):
         router = EnrolmentRouter()
         for alias in ('default', 'enrolment', 'audit', 'audit_clone', 'kbc_attendance', 'other'):

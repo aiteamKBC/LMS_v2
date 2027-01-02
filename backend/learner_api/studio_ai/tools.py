@@ -2,17 +2,21 @@
 from .context import authorize
 from .navigation import destination
 from .retrieval import Retriever
-from .routing import REGISTRY
+from .routing import REGISTRY, MAX_CONTENT_QUERY_CHARS
 
 
 def compact_context(context):
     """No content bodies/private scope; compact authoritative metadata once per turn."""
     if context.get('_teachingOnly'):
-        return {k:context[k] for k in ('moduleTitle','weekTitle','weekNumber')}
+        return {**{k:context[k] for k in ('moduleTitle','weekTitle')},
+            'weekNumber': context.get('teachingWeekNumber', context['weekNumber']),
+            'deliverySlotNumber': context['weekNumber']}
     active = next((a for a in context['activities'] if a['id'] == context.get('activeActivityId')), None)
     visible = [a for a in context['activities'] if a['id'] == active['id'] or a['id'] in active.get('readingComponentIds', [])] if active else context['activities'][:12]
     points = [p for p in context['learningPoints'] if active['id'] in p['componentIds']] if active else context['learningPoints'][:20]
     return {**{k: context[k] for k in ('moduleId', 'moduleTitle', 'weekId', 'weekTitle', 'weekNumber', 'activeActivityId')},
+        'weekNumber': context.get('teachingWeekNumber', context['weekNumber']),
+        'deliverySlotNumber': context['weekNumber'],
         'activityCount': len(context['activities']), 'catalogLimited': len(visible) < len(context['activities']),
         'pointCount': len(context['learningPoints']), 'pointsLimited': len(points) < len(context['learningPoints']),
         'activities': [{k: a[k] for k in ('id', 'title', 'type', 'status', 'available', 'required',
@@ -59,7 +63,9 @@ class AuthorizedTools:
         spec = next((t['function'] for t in TOOLS if t['function']['name'] == name), None)
         if (self.calls > 12 or not spec or not isinstance(args, dict)
                 or set(args) != set(spec['parameters']['properties'])
-                or any(not isinstance(v, str) or len(v) > 240 for v in args.values())):
+                or any(not isinstance(v, str) or len(v) > (
+                    MAX_CONTENT_QUERY_CHARS if name == 'search_week_content' and key == 'query' else 240)
+                    for key, v in args.items())):
             return {'error': 'Tool request is unavailable.'}
         if name == 'get_current_week_context':
             return compact_context(self.context)

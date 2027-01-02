@@ -152,7 +152,7 @@ export function StudentHomeHeader({ name, homeHref, identity, events, loading, e
     {panel && <Modal title={panel === 'notifications' ? 'Notifications' : panel === 'help' ? 'Help & Support' : 'Settings'}
       onClose={() => setPanel(null)} size="max-w-lg" className={styles.headerDialog} returnFocusRef={panelTrigger}>
       {panel === 'notifications' ? <div className={styles.headerDialogBody}>
-        <p>Reminders from your learning schedule.</p>
+        <p>Reminders from your learning schedule and updates to your coach feedback.</p>
         {notifications.length > 0 && <ul className={styles.headerNotifications}>{notifications.map(event => <li key={event.id}>
           <Link to={event.href} onClick={() => setPanel(null)}><strong>{event.title}</strong><span>{event.detail}</span>
             <time dateTime={event.date!}>{new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'Europe/London' }).format(new Date(event.date!))}</time>

@@ -293,6 +293,7 @@ def read_native_occurrences(source, *, module_ids=None, occurrence_ids=None):
         projected.update(module_catalogue_id=target_module_id, module_title=title)
         if target_module_id != row.get('module_catalogue_id'):
             projected['attendance_source_module_id'] = row.get('module_catalogue_id')
+            projected['native_occurrence_id'] = row['session_id']
             evidence_id = str(row.get('attendance_source_occurrence_id') or row.get('session_id') or '')
             projected['attendance_source_occurrence_id'] = evidence_id
             projected['session_id'] = f'{evidence_id}:{target_module_id}'
@@ -572,7 +573,17 @@ def lecture_register(
         if len(profile_ids) > 1:
             raise ValueError('Attendance requires an unambiguous learner profile.')
         learner_profile_id = profile_ids[0] if profile_ids else None
-    return projection_call('attendance_corrections', _apply_coach_source_adjustments, merged, learner_profile_id, **({} if preloaded is None else {'adjustments': preloaded['adjustments']})) if learner_profile_id is not None else merged
+    if learner_profile_id is not None:
+        merged = projection_call(
+            'attendance_corrections', _apply_coach_source_adjustments, merged, learner_profile_id,
+            **({} if preloaded is None else {'adjustments': preloaded['adjustments']}),
+        )
+    if preloaded is not None:
+        # Staff bulk tools work from a preloaded operational roster and never
+        # read the curriculum per learner. Only the full register is projected.
+        return merged
+    from .holiday_attendance import exclude_holiday_occurrences
+    return projection_call('attendance_schedule', exclude_holiday_occurrences, merged)
 
 
 def _ended_unmarked_status(row, now):
@@ -850,17 +861,18 @@ def _merge_register_duplicates(rows):
         if row.get('session_start_time'):
             matches = [target for target in matches if target.get('session_start_time') == row['session_start_time']]
         candidates[index] = matches
-    suppressed = set()
+    suppressed = {}
     register_outcomes = {}
     for index, matches in candidates.items():
         if len(matches) == 1:
             target_id = session_key(matches[0])
             competing = sum(any(session_key(target) == target_id for target in options) for options in candidates.values())
             if competing == 1:
-                suppressed.add(index)
+                suppressed[index] = target_id
                 if index in linked:
                     register_outcomes[target_id] = rows[index].get('attendance_status')
     merged = []
+    mirrored_targets = set(suppressed.values())
     for index, original in enumerate(rows):
         if index in suppressed:
             continue
@@ -870,6 +882,8 @@ def _merge_register_duplicates(rows):
             row['legacy_ambiguity'] = [session_key(target) for target in matches]
         if row.get('source') == 'microsoft-teams' and session_key(row) in register_outcomes:
             row = _apply_register_outcome(row, register_outcomes[session_key(row)])
+        if row.get('source') == 'microsoft-teams' and session_key(row) in mirrored_targets:
+            row['has_legacy_register_entry'] = True
         merged.append(row)
     return merged
 

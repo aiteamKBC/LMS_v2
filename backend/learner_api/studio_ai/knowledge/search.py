@@ -1,7 +1,9 @@
 """Authorized SQL candidate sets, exact pgvector, FTS and acronym RRF."""
 import struct
 import re
-from .catalog import VISIBLE
+from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
+from learner_api.module_placement_sql import current_module_sql
+from .ranking import question_focus, single_letter_identifiers, definition_patterns
 from .text import scope_allows
 from .store import decoded
 from ..retrieval import STOP, terms
@@ -28,18 +30,18 @@ def authorized_cte():
       JOIN curriculum.weeks w ON w.id=s.week_id AND w.module_catalogue_id=s.module_id
       LEFT JOIN curriculum.components c ON c.id=s.component_id AND c.week_id=s.week_id AND c.module_catalogue_id=s.module_id
       WHERE d.environment_namespace=%s AND s.module_id=%s AND s.week_id=%s
-      AND {VISIBLE.format('m')} AND {VISIBLE.format('w')}
+      AND {current_module_sql('m')} AND {visible_week_sql('w')}
       AND s.state='current' AND s.local_index_state='approved' AND s.external_processing_state='approved'
       AND s.indexed_revision_sha256=studio_knowledge.source_revision(s.module_id,s.week_id,s.component_id)
       AND s.indexed_revision_sha256=s.canonical_revision_sha256
-      AND ((s.component_id=ANY(%s) AND c.id IS NOT NULL AND {VISIBLE.format('c')}
+      AND ((s.component_id=ANY(%s) AND c.id IS NOT NULL AND {visible_child_sql('c')}
         AND EXISTS(SELECT 1 FROM owned a WHERE a.id=s.component_id AND a.mid=s.module_id AND a.wid=s.week_id))
        OR (s.component_id IS NULL AND %s AND EXISTS(SELECT 1 FROM owned_week a WHERE a.mid=s.module_id AND a.wid=s.week_id)
          AND (s.source_kind<>'point' OR (cardinality(s.member_component_ids)>0 AND s.member_component_ids<@%s::text[]
            AND NOT EXISTS(SELECT 1 FROM unnest(s.member_component_ids) member WHERE NOT EXISTS(
              SELECT 1 FROM owned a JOIN curriculum.components member_source ON member_source.id=a.id
                AND member_source.week_id=a.wid AND member_source.module_catalogue_id=a.mid
-             WHERE a.id=member AND a.mid=s.module_id AND a.wid=s.week_id AND {VISIBLE.format('member_source')}
+             WHERE a.id=member AND a.mid=s.module_id AND a.wid=s.week_id AND {visible_child_sql('member_source')}
                AND member_source.type IN ('reading','audio','podcast','video','powerpoint')))))))
     )'''
 
@@ -133,6 +135,7 @@ def lexical_query(question):
     # same chunk. English stemming covers communicate/communication; the simple
     # vector preserves exact abbreviations. Only word tokens enter tsquery text.
     words = terms(question) - {'should', 'whether', 'was', 'were', 'do', 'did', 'help', 'check', 'give', 'their', 'its'}
+    words |= {word.casefold() for word in single_letter_identifiers(question)}
     return ' OR '.join(sorted(words))
 
 
@@ -181,11 +184,21 @@ def expand_context(row):
     return row
 
 
-def retrieve(store, params, source_ids, question, profile=None, vector=None, *, overview=False, transcript=False, deduplicate_sources=False, compact_scope=True, result_limit=None):
+def retrieve(store, params, source_ids, question, profile=None, vector=None, *, overview=False, transcript=False, deduplicate_sources=False, compact_scope=True, result_limit=None, body_only=False, case_components=(), case_terms=()):
     prefix = authorized_cte() + CANDIDATES
     if transcript:
         prefix = prefix.replace('WHERE a.id=ANY', "WHERE a.field_locator='transcript' AND a.id=ANY")
+    if body_only:
+        prefix = prefix.replace('WHERE a.id=ANY', "WHERE (a.resolver_kind='curriculum_upload' OR a.field_locator IN ('readingContent','lessonContent','transcript')) AND a.id=ANY")
     args = params + [source_ids]
+    if case_terms:
+        # A chapter may contain the answer to a named-case question. Filter by
+        # case evidence inside the authorized corpus, never by title alone.
+        prefix = prefix.replace('AND EXISTS(SELECT 1 FROM jsonb_array_elements(a.scope_manifest',
+            '''AND (a.component_id=ANY(%s::text[]) OR NOT EXISTS(
+                SELECT 1 FROM unnest(%s::text[]) pattern WHERE NOT (t.text ~* pattern)))
+            AND EXISTS(SELECT 1 FROM jsonb_array_elements(a.scope_manifest''')
+        args += [list(case_components), [r'\m'+re.escape(term)+r'\M' for term in case_terms]]
     if overview:
         return store.rows(prefix + f'SELECT {occurrence_projection("h",compact_scope)} FROM candidates h ORDER BY ordinal,source_id LIMIT 64',args), []
     lexical_sql = """SELECT u.chunk_text_id,
@@ -198,7 +211,8 @@ def retrieve(store, params, source_ids, question, profile=None, vector=None, *, 
     if profile and vector is not None:
         prefix += ', query_vector AS MATERIALIZED (SELECT %s::vector AS value)'
         lane_args.append(query_vector_text(vector))
-    lane_args += [lexical_query(question)]*4
+    focus = question_focus(question)
+    lane_args += [lexical_query(focus)]*4
     if profile and vector is not None:
         semantic_sql = """SELECT t.chunk_text_id,1-(e.vector <=> q.value) AS score,
           count(*) OVER() AS embedded_total,(SELECT count(*) FROM unique_text) AS total_candidates FROM unique_text t
@@ -210,8 +224,15 @@ def retrieve(store, params, source_ids, question, profile=None, vector=None, *, 
         lane_args += [profile['id'],profile['dimensions']]
     # Evaluate the independent initials/OR-term lane in SQL over ALL authorized
     # candidates. No UUID-prefix scan, text transfer or character-budget cutoff.
-    term_patterns = [r'\m'+re.escape(term)+r'\M' for term in sorted(terms(question))]
-    lane_args += [term_patterns, acronym_patterns(question), comparison_queries(question)]
+    search_terms = terms(focus) | {word.casefold() for word in single_letter_identifiers(focus)}
+    term_patterns = [r'\m'+re.escape(term)+r'\M' for term in sorted(search_terms)[:64]]
+    lane_args += [term_patterns, acronym_patterns(focus)]
+    definitions=definition_patterns(focus,postgres=True)
+    definition_sql=''
+    if definitions:
+        definition_sql='+ 4*(SELECT count(*) FROM unnest(%s::text[]) pattern WHERE body ~* pattern)'
+        lane_args.append(definitions)
+    lane_args.append(comparison_queries(focus))
     # The adapter exposes only the highest ranked window for each source section
     # or physical page. Eliminate its duplicate windows BEFORE expanding and
     # transferring text, retaining exactly the same winning window and ordering.
@@ -219,41 +240,37 @@ def retrieve(store, params, source_ids, question, profile=None, vector=None, *, 
         FROM ranked r JOIN candidates c USING(chunk_text_id)
         ORDER BY c.source_id,c.locator_kind,c.page_start,c.page_end,c.section_path,r.rank DESC,c.chunk_text_id,c.char_start'''
         if deduplicate_sources else 'SELECT c.*,r.rank FROM ranked r JOIN candidates c USING(chunk_text_id)')
-    # Select the same component-diverse winning windows before transporting
-    # expanded passages. Ranking still covers every authorized exact candidate.
+    # Deduplicate physical pages before the transport bound. Source diversity is
+    # a soft passage-selection preference, never a reason to discard an answer.
     if result_limit is not None:
         if type(result_limit) is not int or not 4 <= result_limit <= 32:
             raise ValueError('result_limit')
-        hit_projection = f"""SELECT * FROM (
-          SELECT h.*,row_number() OVER(PARTITION BY h.component_id ORDER BY h.rank DESC,
-            h.chunk_text_id,h.source_id,h.page_start,h.char_start) AS diversity FROM ({hit_projection}) h
-          ) d ORDER BY CASE WHEN diversity=1 THEN 0 ELSE 1 END,rank DESC,chunk_text_id,source_id,page_start,char_start
+        hit_projection = f"""SELECT * FROM ({hit_projection}) d
+          ORDER BY rank DESC,chunk_text_id,source_id,page_start,char_start
           LIMIT {result_limit}"""
     sql = prefix + f""", lexical AS MATERIALIZED ({lexical_sql}),
       semantic AS MATERIALIZED ({semantic_sql}),
-      term_text AS MATERIALIZED (SELECT chunk_text_id,max(text) || ' ' || string_agg(DISTINCT source_title,' ') AS body,
-        string_agg(DISTINCT source_title,' ') AS titles
+      term_text AS MATERIALIZED (SELECT chunk_text_id,max(text) AS body
         FROM candidates GROUP BY chunk_text_id),
       term_scores AS (SELECT chunk_text_id,
         2*(SELECT count(*) FROM unnest(%s::text[]) pattern WHERE body ~* pattern)
-        + 3*CAST(body ~* %s AS integer) AS score FROM term_text),
+        + 3*CAST(body ~* %s AS integer) {definition_sql} AS score FROM term_text),
       acronym AS MATERIALIZED (SELECT * FROM term_scores WHERE score>0 ORDER BY score DESC,chunk_text_id LIMIT 64),
       facet_best AS MATERIALIZED (
         SELECT best.chunk_text_id FROM unnest(%s::text[]) q(query)
         CROSS JOIN LATERAL (SELECT u.chunk_text_id FROM unique_text u JOIN studio_knowledge.chunk_texts t ON t.id=u.chunk_text_id
           JOIN term_text tt ON tt.chunk_text_id=u.chunk_text_id
           WHERE t.tsv_english@@websearch_to_tsquery('english',q.query) OR t.tsv_simple@@websearch_to_tsquery('simple',q.query)
-          ORDER BY ts_rank_cd(to_tsvector('simple',tt.titles),websearch_to_tsquery('simple',q.query)) DESC,
-            (t.tsv_english@@plainto_tsquery('english',replace(q.query,' OR ',' '))) DESC,
+          ORDER BY (t.tsv_english@@plainto_tsquery('english',replace(q.query,' OR ',' '))) DESC,
             ts_rank_cd(t.tsv_english,websearch_to_tsquery('english',q.query))+
             ts_rank_cd(t.tsv_simple,websearch_to_tsquery('simple',q.query)) DESC,u.chunk_text_id LIMIT 1) best),
       lanes AS (
         SELECT chunk_text_id,1.0/(60+row_number() OVER(ORDER BY score DESC,chunk_text_id)) AS score FROM lexical
-        UNION ALL SELECT chunk_text_id,1.0/(60+row_number() OVER(ORDER BY score DESC,chunk_text_id)) FROM semantic WHERE score>0
-        UNION ALL SELECT chunk_text_id,1.0/(60+row_number() OVER(ORDER BY score DESC,chunk_text_id)) FROM acronym),
+        UNION ALL SELECT chunk_text_id,score/(60+row_number() OVER(ORDER BY score DESC,chunk_text_id)) FROM semantic WHERE score>0
+        UNION ALL SELECT chunk_text_id,0.5/(60+row_number() OVER(ORDER BY score DESC,chunk_text_id)) FROM acronym),
       ranked AS MATERIALIZED (SELECT chunk_text_id,sum(score) AS rank FROM (
-        SELECT * FROM lanes UNION ALL SELECT chunk_text_id,1.0 FROM facet_best) balanced
-        GROUP BY chunk_text_id ORDER BY rank DESC,chunk_text_id LIMIT 32),
+        SELECT * FROM lanes UNION ALL SELECT chunk_text_id,1.0/61 FROM facet_best) balanced
+        GROUP BY chunk_text_id ORDER BY rank DESC,chunk_text_id LIMIT 96),
       hits AS MATERIALIZED ({hit_projection})
       SELECT {occurrence_projection('h',compact_scope)},h.rank,
         (SELECT jsonb_agg(jsonb_build_object('text',nt.text,'char_start',n.char_start,'char_end',n.char_end,

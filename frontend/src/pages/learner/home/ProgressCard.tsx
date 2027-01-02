@@ -9,6 +9,7 @@ import { lectureProgressBreakdown } from '../attendance/lectureProgress';
 import type { LiveLearnerReadResult } from '@/hooks/useLiveLearnerRead';
 import type { FreeCourseProgress } from './freeCourseHours';
 import { FreeCourseProgressSummary } from '@/components/feature/FreeCourseProgressSummary';
+import { formatProgrammePlannedHours, programmePlannedHoursLabel } from '../programmePlannedHours';
 
 const numeric = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 });
 const hours = (value: number | null | undefined) => value == null ? '—' : `${numeric.format(value)} h`;
@@ -66,7 +67,7 @@ export function ProgressCard({ data, loading, error, refresh, dashboardHref, lin
           <div><dt><i className={styles.actualDot}/>Training Plan</dt><dd>{figure(hours(otjh?.actual))}</dd></div>
           <div><dt>Free Courses</dt><dd>{freeFigure(freeActual)}</dd></div>
           <div><dt title="Assignment and extra activity hours awaiting tutor review"><i className={styles.submittedDot}/>Submitted</dt><dd>{figure(hours(otjh?.submitted))}</dd></div>
-          <div><dt>Total Planned</dt><dd>{figure(hours(otjh?.planned))}</dd></div>
+          <div><dt>{programmePlannedHoursLabel}</dt><dd>{figure(formatProgrammePlannedHours(otjh?.planned))}</dd></div>
         </dl>
         <p className={styles.hoursExplanation}>Progress = Total Completed ÷ Total Planned.</p>
       </div>

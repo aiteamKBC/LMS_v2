@@ -9,6 +9,7 @@ from learner_api.dashboard_weekly import read_dashboard_weekly, WEEKLY_SOURCE_FI
 from learner_api.learner_detail import SOURCE_MODELS
 from learner_api.web_week_points import project_points
 from curriculum_api.catalogue.api.web_week_points import read_configurations
+from learner_api.studio_read_context import studio_read_scope, current_studio_read
 from .recommendations import semantic_role
 
 
@@ -24,13 +25,17 @@ def authorize(account, kind, pk):
         raise ServiceError('Learner not found.', 'not_found', 404)
 
 
-def resolve(account, kind, pk, selection):
+@studio_read_scope()
+def resolve(account, kind, pk, selection, *, question=''):
     authorize(account, kind, pk)
     owner = canonical_learning.require_profile(pk)
     if owner['learner_type'] != kind:
         raise ServiceError('Learner not found.', 'not_found', 404)
     try:
-        source = SOURCE_MODELS[kind].all_learners.only(*WEEKLY_SOURCE_FIELDS).get(pk=pk)
+        prepared = next((plan for (plan_kind, plan_pk, _), plan in current_studio_read()['plans'].items()
+                         if plan_kind == kind and plan_pk == pk), None)
+        source = (prepared.context.source if prepared is not None else
+                  SOURCE_MODELS[kind].all_learners.only(*WEEKLY_SOURCE_FIELDS).get(pk=pk))
     except ObjectDoesNotExist:
         raise ServiceError('Learner not found.', 'not_found', 404)
     # This is the existing read-only, selected-module Studio projection. No
@@ -42,13 +47,28 @@ def resolve(account, kind, pk, selection):
     week = next((w for w in plan['weeks'] if selected and w['id'] == selected['weekId']), None)
     if not week or week['moduleId'] != selection['moduleId']:
         raise ServiceError('This assigned week is unavailable.', 'not_found', 404)
+    from .week_reference import requested_week
+    target = requested_week(question, plan['weeks'], selection['moduleId'], week)
+    active_id = selection.get('activityId')
+    if target is not None and target['id'] != week['id']:
+        target_id = slot_id(target['moduleId'], dict(type=target['kind'], slotNumber=target['slotNumber']))
+        plan = read_dashboard_weekly(source, pk, module_id=selection['moduleId'],
+            week_id=target_id, prefer_current=False, module_navigation=True, home_projection=True)
+        selected = plan.get('selectedWeek')
+        week = next((w for w in plan['weeks'] if selected and w['id'] == selected['weekId']), None)
+        if not week or week.get('weekId') != target.get('weekId') or week['moduleId'] != selection['moduleId']:
+            raise ServiceError('The requested assigned week could not be verified.', 'not_found', 404)
+        active_id = None  # An open activity belongs to the original selection.
     rows = selected['activities']
     if len(rows) > 150:
         raise ServiceError('This week is too large for Studio AI. Please use the week menu.', 'context_limit', 413)
     physical = week.get('weekId')
     points = project_points([(a['id'], physical, week['moduleId']) for a in rows],
         read_configurations([physical]) if physical else {}).get('weeks', {}).get(physical, {}).get('points', [])
-    return project(kind, plan, week, rows, points, selection.get('activityId'))
+    result = project(kind, plan, week, rows, points, active_id)
+    from .assignment_scope import ResolvedAssignment, ResolvedContext
+    return ResolvedContext(result, ResolvedAssignment(owner['id'], kind, pk,
+        result['moduleId'], result['_physicalWeekId'], frozenset(a['id'] for a in result['activities'])))
 
 
 def project(kind, plan, week, rows, points, active_id=None):
@@ -123,6 +143,8 @@ def project(kind, plan, week, rows, points, active_id=None):
         weekTitle=week['title'][:240], weekNumber=week['weekNumber'],
         activeActivityId=active_id, activities=activities, learningPoints=projected_points)
     result['_physicalWeekId'] = week.get('weekId')
+    from .week_reference import teaching_number
+    result['teachingWeekNumber'] = teaching_number(week)
     selected = plan.get('selectedWeek') or {}
     result['_weekProgress'] = {key: week.get(key) for key in ('progress', 'completedActivities', 'totalActivities')}
     result['_weekContent'] = [('Introduction', selected.get('introduction') or ''),

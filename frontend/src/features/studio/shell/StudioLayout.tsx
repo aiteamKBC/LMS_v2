@@ -47,12 +47,13 @@ function StudioWorkspace() {
   useEffect(() => {
     if (account?.role === 'learner') rememberLearningViewSelection(account.id, 'studio');
   }, [account?.id, account?.role]);
-  useEffect(() => setMenuOpen(false), [location.pathname]);
+  useEffect(() => { setMenuOpen(false); requestMenu(false); }, [location.pathname, requestMenu]);
   const switchToTab = useCallback(() => {
     if (account) rememberLearningViewSelection(account.id, 'tab');
     navigate(kind && learnerId ? `/workspace/learner/${kind}/${learnerId}` : '/learner/home');
   }, [account, kind, learnerId, navigate]);
   const openMenu = () => { requestMenu(); setMenuOpen(true); };
+  const closeMenu = () => { requestMenu(false); setMenuOpen(false); };
   const initials = (account?.displayName || 'Learner').trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase();
   const Content = learningRoute ? 'div' : 'main';
   return <div data-studio-shell data-studio-page={page.id} className={`${tokens.theme} studio-lovable studio-workspace`}>
@@ -62,11 +63,11 @@ function StudioWorkspace() {
       <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3 sm:px-6">
         <button className="grid h-10 w-10 shrink-0 place-items-center rounded-full border bg-card" aria-label="Open Studio navigation" aria-haspopup="dialog" aria-expanded={menuOpen} onClick={openMenu}><Menu size={20} /></button>
         <div className="min-w-0 flex-1"><p className="truncate font-display text-lg font-semibold leading-tight">LMS Studio</p><p className="truncate text-xs text-muted-foreground">{learningRoute ? selected ? `${moduleTitle ?? ''} · Week ${String(selected.weekNumber).padStart(2, '0')}` : 'Your learning week' : page.label}</p></div>
-        <StudioAccountMenu name={account?.displayName || 'Learner'} initials={initials} onOpen={() => setMenuOpen(false)} onSwitchToTab={switchToTab} onLogout={logout} />
+        <StudioAccountMenu name={account?.displayName || 'Learner'} initials={initials} onOpen={closeMenu} onSwitchToTab={switchToTab} onLogout={logout} />
       </div>
     </header>
     <Content id="studio-main-content" tabIndex={-1} className={learningRoute ? '' : 'studio-other-page'}><StudioRouteContent /></Content>
-    {menuOpen && <StudioWeekMenu onClose={() => setMenuOpen(false)} />}
+    {menuOpen && <StudioWeekMenu onClose={closeMenu} />}
     <StudioAI />
   </div>;
 }

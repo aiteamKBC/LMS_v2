@@ -1,3 +1,4 @@
+import type { QuizGradeSettings } from '@/lib/quizGradeSettings';
 import { learningFetch } from '@/lib/personalLearning';
 import { readLearnerJson } from './learnerRead';
 // ============================================================================
@@ -8,7 +9,6 @@ import { readLearnerJson } from './learnerRead';
 import { invalidateLearnerDetailCache } from '@/api/learnerDetail';
 import { CompletionValidationError, type WorkingRuleReason } from '@/lib/completionValidation';
 import { ActivityTimeConflictError } from '@/lib/activityTimeConflict';
-import type { QuizGradeSettings } from '@/lib/quizGradeSettings';
 
 const BASE = '/learner_api/quizzes';
 

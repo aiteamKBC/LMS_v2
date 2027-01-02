@@ -4,6 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { EnrolmentWorkspaceShell as WorkspaceShell } from '@/pages/users/presentation/EnrolmentWorkspaceShell';
 import { roleNavMap } from '@/mocks/navigation';
 import { useToast } from '@/hooks/useToast';
+import { groupCheckMessage, groupCheckPosition } from '@/api/groupChecks';
 import { inputClass, btnPrimary, btnSecondary, EmptyState } from '@/pages/users/components/ui';
 import { EnrolmentHero } from '@/pages/users/presentation/EnrolmentPage';
 import styles from '@/pages/users/presentation/EnrolmentForms.module.css';
@@ -84,7 +85,7 @@ function Labelled({ label, children }: { label: string; children: React.ReactNod
 export default function TrainingPlanPage() {
   const { kind, userId } = useParams<{ kind: Kind; userId: string }>();
   const navigate = useNavigate();
-  const { success, error } = useToast();
+  const { success, error, warning } = useToast();
 
   // Stay inside the learner's own track — the two enrolment sections are separate.
   const trackNav = roleNavMap.apprentice;
@@ -264,12 +265,11 @@ export default function TrainingPlanPage() {
       })),
     }));
     try {
-      if (kind === 'commercial') {
-        await updateCommercialProgramme(userId, { programme, cohort, group, trainingPlan });
-      } else {
-        await updateEnrolmentUser(userId, { programme, cohort, group, trainingPlan });
-      }
-      success('Training plan saved', `Plan for ${learnerName || 'learner'} was saved.`);
+      const saved = kind === 'commercial'
+        ? await updateCommercialProgramme(userId, { programme, cohort, group, trainingPlan })
+        : await updateEnrolmentUser(userId, { programme, cohort, group, trainingPlan });
+      if (saved.groupCheck) warning('Saved, but the group needs checking', `${groupCheckMessage(saved.groupCheck)} ${groupCheckPosition(saved.groupCheck)}`);
+      else success('Training plan saved', `Plan for ${learnerName || 'learner'} was saved.`);
       navigate(backHref);
     } catch (err) {
       error('Could not save training plan', err instanceof Error ? err.message : 'Unexpected error');

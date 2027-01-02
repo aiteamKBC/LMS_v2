@@ -29,6 +29,8 @@ export interface MeetingBookingClient {
 }
 
 type Props = {
+  coachName?: string;
+  calendarHref?: string;
   session: MeetingBookingSession;
   title: string;
   learner: { kind: LearnerKind; id: string };
@@ -40,8 +42,6 @@ type Props = {
   onBooked: (response: BookSessionResponse) => void;
   bookingClient?: MeetingBookingClient;
   /** Optional embedding presentation; canonical booking transport is unchanged. */
-  coachName?: string;
-  calendarHref?: string;
 };
 
 function bookingBounds(date: string, time: string, durationMinutes: number) {

@@ -6,6 +6,7 @@ import { invalidateLearnerReads } from '@/api/learnerRead';
 import { StudioCoachingProvider } from '../coaching/StudioCoachingProvider';
 import { StudioRemindersProvider } from '../reminders/StudioRemindersProvider';
 import StudioAssignmentsPage from './StudioAssignmentsPage';
+vi.mock('@/features/learning-view/StudioEligibilityContext', () => ({ useStudioModuleId: () => 'M1' }));
 
 // The transport is entirely synthetic. Real page hooks, providers, grouping,
 // details and history run; no learner, database or external service is touched.

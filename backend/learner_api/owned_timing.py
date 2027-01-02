@@ -1,8 +1,7 @@
 """Signed observations shared by ordinary activities and Studio weekly reading."""
 import json
-from contextlib import nullcontext
 from time import perf_counter
-from django.db import connections, transaction
+from django.db import connections, transaction, OperationalError
 from django.http import JsonResponse
 from django.utils import timezone
 from login.permissions import learner_self_or_admin
@@ -23,15 +22,20 @@ def identity(token, claims):
                 page=claims['activityKind'] == 'weekly_reading')
 
 
+def is_playback_video(claims):
+    return claims['activityKind'] == 'video' and claims['countingMode'] == 'active_playback'
+
+
 def start(session, claims, now):
     with transaction.atomic(using='enrolment'), connections['enrolment'].cursor() as cursor:
         # Preparing an activity (including an unopened mounted view) is not
-        # active study. Updated activity clocks acquire their lease before
-        # counting, so a paused player cannot suppress unrelated page reading.
+        # active study. Video preparation allows later playback observations
+        # without reserving reading time while the player is paused.
         ownership.reserve(cursor, **identity(session['trackingToken'], claims), now=now,
-                          active=claims['activityKind'] == 'weekly_reading')
+                          active=claims['activityKind'] == 'weekly_reading', playback=is_playback_video(claims))
     return dict(timingProtocol=1, learnerKind=claims['learnerKind'], learnerId=claims['learnerId'],
-                activityKind=claims['activityKind'], activityId=claims['activityId'], elapsedMilliseconds=0)
+                activityKind=claims['activityKind'], activityId=claims['activityId'], elapsedMilliseconds=0,
+                **({'playbackPrepared': True} if is_playback_video(claims) else {}))
 
 
 def evidence(token, claims, started_at, now):
@@ -45,18 +49,26 @@ def record(token, claims, started_at, *, intervals, active, now=None, producer=N
     require_owned(claims)
     if type(active) is not bool:
         raise ValueError('Supply an active timing state.')
+    owner = None
+    if claims['activityKind'] == 'weekly_reading':
+        from .weekly_reading import prepare_checkpoint
+        # Authorization is fresh for every request, never a session cache.
+        # The expensive authoritative plan read must not hold timing/row locks.
+        owner = prepare_checkpoint(claims)
     now = now or timezone.now()
     with transaction.atomic(using='enrolment'), connections['enrolment'].cursor() as cursor, \
-            (ownership.checkpoint(cursor) if claims['activityKind'] == 'weekly_reading' else nullcontext()):
+            ownership.checkpoint(cursor):
         scope = identity(token, claims)
-        ownership.observe(cursor, **scope, started_at=started_at, now=now, intervals=intervals)
-        ownership.reserve(cursor, **scope, now=now, active=active, producer=producer)
+        playback = is_playback_video(claims)
+        ownership.observe(cursor, **scope, started_at=started_at, now=now, intervals=intervals, playback=playback)
+        ownership.reserve(cursor, **scope, now=now, active=active, producer=producer, playback=playback)
         spans = ownership.verified_intervals(cursor, **scope, started_at=started_at, now=now)
         result = {'sessionId': claims['sessionId'], 'verifiedSeconds': sum(b-a for a,b in spans)//1000,
-                  'elapsedMilliseconds': max(0, int((now-started_at).total_seconds()*1000))}
+                  'elapsedMilliseconds': max(0, int((now-started_at).total_seconds()*1000)),
+                  **({'playbackPrepared': True} if playback else {})}
         if scope['page']:
             from .weekly_reading import persist
-            result.update(persist(cursor, claims, spans, now))
+            result.update(persist(cursor, claims, spans, now, owner=owner))
             result['pausedByActivity'] = ownership.other_activity_active(cursor, kind=scope['kind'], learner_id=scope['learner_id'], now=now)
             result['leaseExpiresElapsedMilliseconds'] = result['elapsedMilliseconds'] + (ownership.LEASE_MS if active else 0)
     return result
@@ -110,5 +122,10 @@ def observations(request):
         return JsonResponse({'error': str(exc), 'code': exc.code, **details}, status=exc.status)
     except TrackingSessionError as exc:
         return JsonResponse({'error': str(exc), 'code': exc.code}, status=409)
+    except OperationalError as exc:
+        if getattr(exc.__cause__, 'sqlstate', None) != '55P03':
+            raise
+        return JsonResponse({'error': 'Another save is in progress. Your intervals are kept; retry shortly.',
+                             'code': 'timing_busy'}, status=409)
     except (ValueError, UnicodeDecodeError) as exc:
         return JsonResponse({'error': str(exc)}, status=400)

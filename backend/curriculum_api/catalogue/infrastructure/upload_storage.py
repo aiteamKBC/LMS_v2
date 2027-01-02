@@ -305,7 +305,11 @@ def local_copy(relative_path):
     handle = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
     try:
         with handle:
-            client.download_blob().readinto(handle)
+            if suffix.lower() in {'.pptx', '.ppsx', '.pptm', '.ppsm'}:
+                from .presentation_download import download
+                download(client, handle)
+            else:
+                client.download_blob().readinto(handle)
     except Exception:
         Path(handle.name).unlink(missing_ok=True)
         return None, lambda: None

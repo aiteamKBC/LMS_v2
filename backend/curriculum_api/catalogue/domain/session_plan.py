@@ -24,7 +24,7 @@ def holiday_date_set(holidays, *, parse_date=_default_parse_date):
     dates = set()
     for item in holidays or []:
         if isinstance(item, dict):
-            start = parse_date(item.get('startDate') or item.get('start_date') or item.get('date'))
+            start = parse_date(item.get('startDate') or item.get('start_date') or item.get('date') or item.get('holiday_date'))
             end = parse_date(item.get('endDate') or item.get('end_date') or item.get('date')) or start
         else:
             start = parse_date(item)

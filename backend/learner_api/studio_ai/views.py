@@ -20,6 +20,7 @@ from .tools import AuthorizedTools
 from .provider import configured_client, ProviderUnavailable
 from .agent import stream_answer, stream_answer_async
 from . import intelligence
+from learner_api.studio_read_context import studio_read_scope
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,7 @@ def private(response):
 
 @require_http_methods(['GET', 'POST'])
 @csrf_protect
+@studio_read_scope()
 def chat(request, kind, pk):
     client = None
     async_mode = isinstance(request, ASGIRequest)
@@ -123,12 +125,16 @@ def chat(request, kind, pk):
         client, model = configured_client(async_mode=async_mode)
         from .knowledge.config import option
         from .routing import teaching_query
+        from .week_reference import REFERENCE, READING
+        question = messages[-1]['content']
+        topic = teaching_query(messages)
+        week_question = question if REFERENCE.search(question) or READING.search(question) else topic or question
         context = None
-        if option('STUDIO_KNOWLEDGE_MODE', 'legacy') == 'hybrid' and teaching_query(messages):
+        if option('STUDIO_KNOWLEDGE_MODE', 'legacy') == 'hybrid' and topic:
             from .teaching_context import resolve_teaching
-            context = resolve_teaching(account, kind, pk, selection)
+            context = resolve_teaching(account, kind, pk, selection, question=week_question)
         if context is None:
-            context = resolve(account, kind, pk, selection)
+            context = resolve(account, kind, pk, selection, question=week_question)
         tools = AuthorizedTools(account, kind, pk, context)
         from .knowledge.config import enabled
         logger.info('Studio AI runtime mode=%s retriever=%s curriculum_enabled=%s query_embeddings_enabled=%s model=%s',

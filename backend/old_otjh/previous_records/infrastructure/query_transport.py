@@ -23,6 +23,10 @@ def request_read_scope():
     Aliases and the effective journal SQL form part of the key. Never retain
     results between requests or cache a statement containing a write/lock.
     """
+    from learner_api.studio_read_context import current_studio_read
+    if current_studio_read() is not None and _read_scope.get() is not None:
+        yield
+        return
     token = _read_scope.set(({}, RLock()))
     try:
         yield
@@ -65,6 +69,37 @@ def _query_rows(alias, sql, params):
                 if isinstance(row.get(key), str):
                     row[key] = json.loads(row[key])
         return result
+
+
+def studio_query_batch(statements):
+    """Independent canonical SELECTs, retaining alias/routing/request-cache keys."""
+    from learner_api.studio_read_context import current_studio_read, read_batch
+    from learner_api.journal_sources import retained_journal_sql
+    alias = _query_alias.get() or DB
+    scope = _read_scope.get()
+    if current_studio_read() is None or scope is None or connections[alias].vendor != 'postgresql':
+        return [query(sql, params) for sql, params in statements]
+    prepared = [(retained_journal_sql(sql), params) for sql, params in statements]
+    if any(not re.match(r'\s*SELECT\b', sql, re.I) or re.search(
+            r'\b(INSERT|UPDATE|DELETE|MERGE|nextval|setval)\b|FOR\s+(SHARE|UPDATE)', sql, re.I)
+            for sql, _ in prepared):
+        raise ValueError('Studio batching accepts independent SELECTs only')
+    keys = [(alias, sql, json.dumps(params, default=str, sort_keys=True)) for sql, params in prepared]
+    cache, lock = scope
+    with lock:
+        missing = dict((key, statement) for key, statement in zip(keys, prepared) if key not in cache)
+        if missing:
+            from curriculum_api.catalogue.infrastructure.course_storage_reads import read_sql
+            results = read_batch(connections[alias], [(read_sql(sql, connections[alias]), params)
+                for sql, params in missing.values()])
+            # Match _query_rows' registered JSON text-loader handling.
+            for result in results:
+                for row in result:
+                    for field in ('required_months', 'metadata'):
+                        if isinstance(row.get(field), str):
+                            row[field] = json.loads(row[field])
+            cache.update(zip(missing, results))
+        return [deepcopy(cache[key]) for key in keys]
 
 
 def source_query(sql, params=()):

@@ -78,6 +78,64 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it('prepares the signed video session before making playback available', async () => {
+  let connect!: (value: unknown) => void;
+  fixture.start.mockReturnValue(new Promise(resolve => { connect = resolve; }));
+  const page = view();
+  await waitFor(() => expect(fixture.start).toHaveBeenCalledOnce());
+  expect(page.container.querySelector('video')).toBeNull();
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:00');
+  await act(async () => connect({ sessionId: 'prepared', trackingToken: 'synthetic',
+    startedAt: new Date().toISOString(), countingMode: 'active_playback', persistent: true }));
+  await waitFor(() => expect(page.container.querySelector('video')).not.toBeNull());
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:00');
+});
+
+it('offers a retry when video timing preparation fails without starting playback', async () => {
+  fixture.start.mockRejectedValueOnce(new Error('Timing service unavailable'));
+  const page = view();
+  await screen.findByRole('button', { name: 'Try again' });
+  expect(page.container.querySelector('video')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(page.container.querySelector('video')).not.toBeNull());
+  expect(fixture.start).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText('Timing service unavailable')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:00');
+});
+
+it.each([false, true])('records playback during a slow activation (paused before response: %s)', async pauseEarly => {
+  const session = { sessionId: `slow-video-${pauseEarly}`, trackingToken: 'synthetic',
+    startedAt: new Date().toISOString(), countingMode: 'active_playback' as const, persistent: true,
+    timingProtocol: 1, playbackPrepared: true, activityKind: 'video' as const,
+    activityId: 'MEDIA', learnerKind: 'commercial', learnerId: '42' };
+  fixture.start.mockResolvedValue(session);
+  const page = await ready();
+  vi.useFakeTimers();
+  const { anchorOwnedTiming } = await import('@/lib/ownedTiming');
+  anchorOwnedTiming(session);
+  let acknowledge!: (value: Response) => void;
+  const reply = () => new Response(JSON.stringify({ sessionId: session.sessionId,
+    verifiedSeconds: pauseEarly ? 5 : 27, elapsedMilliseconds: 27000, playbackPrepared: true }));
+  const fetcher = vi.fn().mockReturnValueOnce(new Promise(resolve => { acknowledge = resolve; }))
+    .mockImplementation(async () => reply());
+  vi.stubGlobal('fetch', fetcher);
+  const video = page.container.querySelector('video')!;
+  fireEvent.playing(video);
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:05');
+  if (pauseEarly) fireEvent.pause(video);
+  await act(async () => vi.advanceTimersByTimeAsync(17000));
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent(pauseEarly ? '00:00:05' : '00:00:22');
+  await act(async () => { acknowledge(reply()); await vi.advanceTimersByTimeAsync(0); });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  fireEvent.pause(video);
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent(pauseEarly ? '00:00:05' : '00:00:27');
+  const spans = fetcher.mock.calls.flatMap(([, init]) => JSON.parse(init.body).intervals as [number, number][]);
+  expect(spans.length).toBeGreaterThan(0);
+  expect(Math.max(...spans.map(([, end]) => end))).toBe(pauseEarly ? 5000 : 27000);
+});
+
 it('plays the linked reading companion without a second timer, progress write or completion action', async () => {
   fixture.type = 'podcast'; fixture.source = '/synthetic.wav';
   const stop = vi.fn(); const read = vi.fn();
@@ -124,7 +182,7 @@ it('offers actual asynchronously loaded voices, speed, pause/resume and stop wit
   const controls = listenControls();
   const renderPanel = () => <MemoryRouter><StudioReadingListening kind="commercial" learnerId="42" companions={[]} controls={{ ...controls }} /></MemoryRouter>;
   const page = render(renderPanel());
-  expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Read aloud' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Stop' })).toBeDisabled();
   expect(within(screen.getByLabelText('Voice')).getAllByRole('option')).toHaveLength(1);
   getVoices.mockReturnValue([voice]); act(() => events.dispatchEvent(new Event('voiceschanged')));
@@ -133,10 +191,10 @@ it('offers actual asynchronously loaded voices, speed, pause/resume and stop wit
   fireEvent.click(screen.getByRole('button', { name: 'Read aloud' }));
   expect(controls.onRead).toHaveBeenCalledWith({ voice, rate: 1.25 });
   controls.speaking = true; page.rerender(renderPanel());
-  expect(screen.getByRole('button', { name: 'Read aloud' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Read aloud' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Pause' })); expect(controls.pause).toHaveBeenCalledOnce();
   controls.paused = true; page.rerender(renderPanel());
-  expect(screen.getByRole('status')).toHaveTextContent('Read-aloud paused');
+  expect(screen.getByRole('status')).toHaveTextContent('Paused');
   fireEvent.click(screen.getByRole('button', { name: 'Resume' })); expect(controls.resume).toHaveBeenCalledOnce();
   controls.stop.mockClear(); fireEvent.click(screen.getByRole('button', { name: 'Stop' })); expect(controls.stop).toHaveBeenCalledOnce();
 });
@@ -183,6 +241,41 @@ it('restores the exact Tab View session/draft on refresh without a second start'
   expect(fixture.start).not.toHaveBeenCalled();
   expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:02:05');
   expect(fixture.checkpoint.mock.calls[0][0]).toMatchObject({ sessionId: 'tab-session' });
+});
+
+it('starts the Bunny activity clock from initial playback without a seek and never credits a paused seek', async () => {
+  fixture.source = 'https://iframe.mediadelivery.net/embed/123/synthetic-video?autoplay=false';
+  const page = await ready();
+  const frame = page.container.querySelector('iframe');
+  if (!frame?.contentWindow) throw new Error('Bunny frame did not mount');
+  const source = frame.contentWindow;
+  let paused = false;
+  const emit = (event: string, value?: unknown, listener?: string) => {
+    window.dispatchEvent(new MessageEvent('message', { origin: 'https://iframe.mediadelivery.net', source,
+      data: JSON.stringify({ context: 'player.js', version: '0.0.11', event, value, listener }) }));
+  };
+  vi.spyOn(source, 'postMessage').mockImplementation(message => {
+    const command = JSON.parse(String(message)) as { method: string; listener?: string };
+    if (command.method === 'getPaused') emit('getPaused', paused, command.listener);
+    if (command.method === 'getMuted') emit('getMuted', false, command.listener);
+    if (command.method === 'getVolume') emit('getVolume', 60, command.listener);
+  });
+  vi.useFakeTimers();
+  // Bunny has already started by the time subscriptions arrive: no replay of play.
+  await act(async () => emit('ready'));
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:03');
+  paused = true;
+  act(() => { emit('pause'); emit('timeupdate', { seconds: 240, duration: 600 }); });
+  act(() => vi.advanceTimersByTime(2000));
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:03');
+  paused = false;
+  act(() => emit('play'));
+  act(() => vi.advanceTimersByTime(2000));
+  expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:05');
+  expect(fixture.start).toHaveBeenCalledOnce();
+  expect(fixture.video).not.toHaveBeenCalled();
+  expect(fixture.component).not.toHaveBeenCalled();
 });
 
 it.each(['staff', 'admin'].flatMap(role => ['video', 'podcast'].map(type => ({ role, type }))))('keeps $role $type preview playback read-only, including existing learner storage', async ({ role, type }) => {

@@ -29,6 +29,7 @@ import { resolveSubjectWeek } from './subjectLearning';
 import { subjectActivityHours } from '@/utils/activityPlan';
 import { ActivityPlanDetails } from '../video-watch/ActivityPlanDetails';
 import { coverSrcSet } from '../../../lib/coverImage';
+import type { LearningProgressFacts } from '@/api/myLearning';
 export type { SubjectEntry, Subject, CoverMetadata, UnifiedLearningSummary } from './learningSummary';
 
 
@@ -320,7 +321,8 @@ function ActivityRow({ entry, kind, learnerId, onProgress, defaultOpen = false, 
   </div>;
 }
 
-export function StudentActivityPanel({ data: incomingData, loading, error, onRetry, kind, learnerId, real: incomingReal = null, onProgress, metrics, view = 'catalogue', schedule, scheduleLoading = false, upcomingSessions, moduleProgress, resolvedMetadata, catalogueSubjects }: {
+export function StudentActivityPanel({ data: incomingData, loading, error, onRetry, kind, learnerId, real: incomingReal = null, onProgress, metrics, view = 'catalogue', schedule, scheduleLoading = false, upcomingSessions, moduleProgress, resolvedMetadata, catalogueSubjects, requiredActivitiesOnly = false, progressFacts }: {
+  requiredActivitiesOnly?: boolean; progressFacts?: LearningProgressFacts;
   kind?: string; learnerId?: string; real?: LearnerDetail | null; data: StudentActivityResponse | null;
   loading: boolean; error: string | null; onRetry: () => void; onProgress?: (changes?: { id: string; total: number; completed: number }[]) => void;
   metrics?: LearnerMetrics | null;
@@ -394,10 +396,13 @@ export function StudentActivityPanel({ data: incomingData, loading, error, onRet
     const projected = updatedData ? { ...updatedData, activities: updatedData.activities.map(item => item.activity_id === activityId
       ? { ...item, completed: item.completed || result.completed } : item) } : null;
     const changed = buildUnifiedLearningSummary(projected, real, metadata);
-    onProgress?.(changed.subjects.map(subject => ({ id: subject.id, total: subject.activities.length,
+    onProgress?.(requiredActivitiesOnly ? undefined : changed.subjects.map(subject => ({ id: subject.id, total: subject.activities.length,
       completed: subject.activities.filter(item => item.completed).length })));
   };
   const summary = useMemo(() => buildUnifiedLearningSummary(updatedData, real, metadata), [updatedData, real, metadata]);
+  const accounting = useMemo(() => progressFacts
+    ? buildUnifiedLearningSummary(progressFacts.activity, progressFacts.detail, metadata) : summary,
+  [progressFacts, metadata, summary]);
   const subjects = useMemo(() => catalogueSubjects
     ? [...catalogueSubjects.filter(card => !summary.subjects.some(subject => subject.id === card.id || subject.replacementCourseRef === card.id)), ...summary.subjects]
       .sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
@@ -441,6 +446,12 @@ export function StudentActivityPanel({ data: incomingData, loading, error, onRet
     : planSelection.status === 'undated' ? 'Your training plan needs module dates before a current module can be identified. You can still choose a module below.'
     : 'No scheduled module is available in your learning map. Choose a module below to explore your learning.';
   const weeks = active ? subjectMapWeeks(active, real, metadata, schedule) : [];
+  const accountingSubject = accounting.subjects.find(subject => subject.id === active?.id) ?? active;
+  const accountingWeeks = accountingSubject ? subjectMapWeeks(accountingSubject, real, metadata, schedule) : [];
+  const weekProgress = (week: typeof weeks[number]) => {
+    const full = accountingWeeks.find(item => item.id === week.id) ?? week;
+    return <Progress done={full.activities.filter(entry => entry.completed).length} total={full.activities.length} label="Week progress" />;
+  };
   // The curriculum team's holiday hints for the module on screen. Only weeks
   // they published one for are in here, so a lookup that misses shows nothing.
   const holidayNotes = weekHolidayNotes(activePlan?.curriculumSlots
@@ -450,12 +461,12 @@ export function StudentActivityPanel({ data: incomingData, loading, error, onRet
     : selectedWeek ? resolveSubjectWeek(weeks, selectedWeek) : undefined;
   // The header and course cards describe the same complete catalogue. Programme
   // metrics count ledger records, which can omit activities not yet started.
-  const total = summary.activityCount;
-  const done = summary.completedActivityCount;
-  const percent = summary.percent;
+  const total = accounting.activityCount;
+  const done = accounting.completedActivityCount;
+  const percent = accounting.percent;
   if (!displayed && (error || imageError)) return <LearnerLoadError title="Could not load your subjects" error={error || imageError} onRetry={error ? onRetry : retryMetadata} />;
   if (!displayed) return <SubjectCardsSkeleton />;
-  if (resume && active && !requestedActivity && !loading && !error && !imageError) {
+  if (resume && active && !requiredActivitiesOnly && !requestedActivity && !loading && !error && !imageError) {
     const target = nextIncompleteActivity(active);
     if (target) {
       const href = nativeHref(target.activity, kind, learnerId)
@@ -468,7 +479,7 @@ export function StudentActivityPanel({ data: incomingData, loading, error, onRet
   // and weeks awaiting content keep their material browser available.
   const openingActivity = !resume && !requestedActivity && active && !active.replacementCourseRef && view === 'catalogue' && (!selectedWeek || activeWeek)
     ? subjectOpeningActivity(active, activeWeek) : undefined;
-  const openingHref = openingActivity ? nativeHref(openingActivity, kind, learnerId) : null;
+  const openingHref = !requiredActivitiesOnly && openingActivity ? nativeHref(openingActivity, kind, learnerId) : null;
   if (openingHref) return <Navigate to={openingHref} replace />;
   return <section className={`${styles.workspace} space-y-5`} aria-label="Your subjects" aria-busy={!ready && !error && !imageError}>
     {view === 'map' && <LearningMapHero subject={active} weeks={weeks} kind={kind} learnerId={learnerId} planModule={activePlan} planLabel={activePlan ? planLabel : 'Selected module'} />}
@@ -478,7 +489,7 @@ export function StudentActivityPanel({ data: incomingData, loading, error, onRet
     </header>}
     {imageError && <LearnerLoadError title="Some subject details could not be refreshed" error={imageError} onRetry={retryMetadata} />}
     {error && <LearnerLoadError title="Your learning information could not be refreshed" error={error} onRetry={onRetry} />}
-    {active && <SubjectCertificateAction subject={active} template={certificateConfig.template} csrfToken={certificateConfig.csrfToken} kind={kind} learnerId={learnerId} />}
+    {active && <SubjectCertificateAction subject={accountingSubject ?? active} template={certificateConfig.template} csrfToken={certificateConfig.csrfToken} kind={kind} learnerId={learnerId} />}
     {data?.source_status === 'historical' && data.verification_status !== 'verified' && <Notice tone="attention" role="status" title="Showing saved previous learning" actions={<button type="button" onClick={onRetry} className="min-h-11 rounded-lg border border-primary-200 px-4 py-2 text-sm font-semibold text-primary-700">Try again</button>}>The latest results could not be verified.</Notice>}
     {selected && !active && <p role="alert" className={styles.empty}>This module is not available in your learning plan. <button onClick={() => select()}>Show your modules</button></p>}
     {view === 'map' && <div className={styles.mapToolbar}>
@@ -489,9 +500,11 @@ export function StudentActivityPanel({ data: incomingData, loading, error, onRet
     {view === 'catalogue' && active && (!selectedWeek || activeWeek || activityTarget) ? <>
       <div className="flex flex-wrap items-center justify-between gap-3"><button onClick={() => select()} className={styles.textLink}><ChevronLeft size={17} />All subjects</button><Link to={learningHref('map', kind, learnerId, active.id)} className={styles.textLink}><MapIcon size={17} />View learning map<ArrowRight size={16} /></Link></div>
       <SubjectActivityWorkspace key={`${kind}:${learnerId}:${active.id}`} subject={active} weeks={weeks} requestedWeek={activeWeek?.id}
+        requiredActivitiesOnly={requiredActivitiesOnly}
+        accountingWeeks={progressFacts ? accountingWeeks : undefined}
         requestedActivity={activityTarget?.entry.id} search={search} kind={kind} learnerId={learnerId}
-        progress={<>{active.demoProgress && <p className="mb-2 text-sm">Demo progress for a transfer rehearsal. No study hours or completed activities are claimed.</p>}<Progress done={active.activities.filter(entry => entry.completed).length} total={active.activities.length} showFormula={!active.demoProgress} aggregate={active.aggregateProgress} transferred={active.transferredProgress} /></>}
-        renderWeekProgress={week => <><HolidayNoteHint note={week.weekId ? holidayNotes.get(week.weekId) : undefined} className="mb-2" /><Progress done={week.activities.filter(entry => entry.completed).length} total={week.activities.length} label="Week progress" /></>}
+        progress={<>{active.demoProgress && <p className="mb-2 text-sm">Demo progress for a transfer rehearsal. No study hours or completed activities are claimed.</p>}<Progress done={accountingSubject?.activities.filter(entry => entry.completed).length ?? 0} total={accountingSubject?.activities.length ?? 0} showFormula={!active.demoProgress} aggregate={active.aggregateProgress} transferred={active.transferredProgress} /></>}
+        renderWeekProgress={week => <><HolidayNoteHint note={week.weekId ? holidayNotes.get(week.weekId) : undefined} className="mb-2" />{weekProgress(week)}</>}
         renderActivity={entry => <ActivityRow entry={entry} kind={kind} learnerId={learnerId} direct
           onProgress={(result, activityId) => { if (entry.legacy) recordProgress(activityId || entry.legacy.activity_id, result); }} />} />
     </> : activeWeek ? <>

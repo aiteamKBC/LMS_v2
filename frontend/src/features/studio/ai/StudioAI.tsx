@@ -8,6 +8,7 @@ import { useReferenceStudio } from '../lovable/context';
 import { studioSelectedWeek } from '../learning/model';
 import { weekMatches, referenceActivity, isReadingRoomAudio } from '../lovable/model';
 import { aiDestination } from './navigation';
+import { studioWeekResource } from '../home/studioHomeRead';
 import { useStudioChat } from './useStudioChat';
 import type { AIAction } from './api';
 import { platformGuidance, platformControl, platformCapabilities } from './platformKnowledge';
@@ -67,7 +68,31 @@ function StudioAIConversation({ open, onOpen }: { open: boolean; onOpen: (open: 
   const dismiss = () => {
     onOpen(false); requestAnimationFrame(() => launcher.current?.focus());
   };
-  const navigateAction = (action: AIAction) => {
+  const actionRequest = useRef(0);
+  useEffect(() => () => { actionRequest.current += 1; }, []);
+  const navigateAction = async (action: AIAction) => {
+    if (ready && week && identity && action.moduleId === week.moduleId && action.weekId !== studentWeekId(week)) {
+      if (activityId) {
+        setNavigationError('Use the current activity’s Back or Close control first. Your open work has been kept.'); return;
+      }
+      const target = weekly.real?.weeks.find(w => w.moduleId === action.moduleId && studentWeekId(w) === action.weekId);
+      if (!target) { setNavigationError('This source week is no longer available.'); return; }
+      const request = ++actionRequest.current;
+      setNavigationError('Checking the source week…');
+      try {
+        const plan = await studioWeekResource(action.weekId).fetch(identity.kind, identity.id,
+          { moduleId: action.moduleId, preferCurrent: false, revalidate: true });
+        if (request !== actionRequest.current) return;
+        const verified = studioSelectedWeek(plan);
+        const href = verified && plan.selectedWeek && verified.weekId === target.weekId
+          ? aiDestination(action, verified, plan.selectedWeek, points.data) : null;
+        if (!href) { setNavigationError('This source is no longer available in the requested week.'); return; }
+        setNavigationError(''); dismiss(); navigate(href);
+      } catch {
+        if (request === actionRequest.current) setNavigationError('The source week could not be verified. Please retry.');
+      }
+      return;
+    }
     const selected = weekly.real?.selectedWeek;
     const href = ready && week && selected ? aiDestination(action, week, selected, points.data) : null;
     if (!href || !week || !selected) { setNavigationError('This destination is no longer available in your selected week. Ask again after the week finishes loading.'); return; }

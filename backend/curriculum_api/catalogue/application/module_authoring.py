@@ -18,6 +18,7 @@ def save_module_authoring_structure(
     stored_structure=None,
     build_result=True,
     _legacy_live_ids=None,
+    exception_request=None,
     AUTHORING_ADVANCED_TABLE,
     AUTHORING_COMPLETION_TABLE,
     AUTHORING_COMPONENTS_TABLE,
@@ -402,7 +403,7 @@ def save_module_authoring_structure(
         closure_module.update(dict(zip(CALENDAR_FIELDS, (None, None, 'inherit', []))))
     stored_live_rows = (list(stored_rows.get(AUTHORING_COMPONENTS_TABLE) or []) if light else
         authoring_fetch_all(AUTHORING_COMPONENTS_TABLE, 'module_catalogue_id = %s', [module_catalogue_id]))
-    weeks = without_new_closed_live(closure_module, weeks, stored_live_rows)
+    weeks = without_new_closed_live(closure_module, weeks, stored_live_rows, request=exception_request)
     checklist, quality_score = module_authoring_quality_check({**payload, 'weekStructure': weeks})
     declared_total = otjh_hours_from_minutes(sum(component_expected_otjh_minutes(component)
         for week in weeks for component in week.get('components') or []))

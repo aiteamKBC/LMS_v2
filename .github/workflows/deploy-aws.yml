@@ -36,8 +36,9 @@
 # Calendar schema gate applies only reviewed migrations 0089/0090 from the
 # candidate image, after target and restore-point checks, before live promotion.
 # Other database migrations still require their own reviewed release procedure.
-# Manual rollback: Actions > this workflow > Run workflow > "ref" = an older
-# commit of main.
+# Manual rollback: Actions > "Rollback production" (rollback-production.yml)
+# puts a stored version back without a rebuild. To rebuild an older version
+# instead: this workflow > Run workflow > "ref" = an older commit of main.
 # ------------------------------------------------------------
 name: CI/CD
 
@@ -481,6 +482,15 @@ jobs:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
+      # After a rollback, deploys wait until someone resumes them
+      - name: Stop if deploys are paused by a rollback
+        run: python3 .github/ci/rollback_release.py guard
+
+      # Only until the first release is recorded; never blocks a deploy
+      - name: Record the live version if there is no release history yet
+        continue-on-error: true
+        run: python3 .github/ci/rollback_release.py bootstrap
+
       # ---- backend (only when backend/ changed) ----
       - id: ecr
         if: env.BACKEND == 'true'
@@ -564,6 +574,12 @@ jobs:
       - name: Mark this image as last-good
         if: env.BACKEND == 'true'
         run: bash .github/ci/deploy.sh mark-good
+
+      # Every check passed: the rollback button may offer this version. The
+      # deploy is already good, so a failure here must not undo it.
+      - name: Record this version for the rollback button
+        continue-on-error: true
+        run: python3 .github/ci/rollback_release.py record
 
       # Runs on any failure; it only undoes what was already changed
       # (image promoted -> last-good image back; page uploaded -> previous page).

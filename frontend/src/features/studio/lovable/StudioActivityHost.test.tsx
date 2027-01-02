@@ -18,7 +18,7 @@ it('embeds the canonical slides workspace and preserves it until X', async () =>
   const close = vi.fn();
   render(<MemoryRouter><StudioActivityHost activity={activity} week={week} readings={[]} onOpen={vi.fn()} onClose={close} /></MemoryRouter>);
   await screen.findByText('Canonical slides workspace');
-  expect(state.engine).toHaveBeenCalledWith({ studio: { kind: 'commercial', id: '42', componentId: 'DECK', readOnly: false, backHref: '/studio/week/M1/slot%3AM1%3A1' } });
+  expect(state.engine).toHaveBeenCalledWith({ studio: { kind: 'commercial', id: '42', componentId: 'DECK', readOnly: false, presentationOnly: true, backHref: '/studio/week/M1/slot%3AM1%3A1' } });
   expect(screen.queryByRole('link', { name: 'Open activity' })).toBeNull();
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Keep this' } });
   fireEvent.keyDown(document, { key: 'Escape' });

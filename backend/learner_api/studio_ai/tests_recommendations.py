@@ -49,6 +49,9 @@ def fixture(module, learner_kind='commercial'):
 
 
 class ReviewedModuleRecommendations(SimpleTestCase):
+    def setUp(self):
+        self.enterContext(patch('learner_api.studio_eligibility.require_studio_module', side_effect=lambda kind, pk, module_id=None, **kwargs: module_id))
+
     def test_risk_then_stakeholder_versions_use_verified_semantics_without_mutating_canonical_values(self):
         for module in [*sorted(RISK_MODULES), *sorted(STAKEHOLDER_MODULES)]:
             for kind in ('commercial', 'apprenticeship'):

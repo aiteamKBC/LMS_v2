@@ -50,6 +50,7 @@ from old_otjh.previous_records.infrastructure.query_transport import (  # noqa: 
     request_read_scope,
     source_connection,
     source_query,
+    studio_query_batch,
 )
 from old_otjh.previous_records.infrastructure.identity_reads import (  # noqa: F401 - repository.py stays the patch point
     coach_learners,

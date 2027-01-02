@@ -91,6 +91,19 @@ export function StudioReadingListening({ kind, learnerId, controls, companions, 
           playLabel={controls.paused ? 'Resume' : controls.speaking ? 'Pause' : 'Read aloud'}
           onPlay={() => controls.paused ? controls.resume() : controls.speaking ? controls.pause() : controls.onRead({ voice: selectedVoice, rate })}
           onStop={controls.stop} stopDisabled={!controls.speaking} error={controls.error}
+          timeline={<div>
+            <div className="flex items-center justify-between gap-3 text-xs font-semibold">
+              <label htmlFor={`${id}-position`}>Reading position</label>
+              <span className="tabular-nums">{controls.navigation?.partCount ? `Part ${controls.navigation.partIndex + 1} of ${controls.navigation.partCount}` : 'Not started'}</span>
+            </div>
+            <input id={`${id}-position`} type="range" min={0} max={Math.max(1, (controls.navigation?.partCount ?? 0) - 1)} step={1}
+              value={controls.navigation?.partIndex ?? 0} disabled={(controls.navigation?.partCount ?? 0) < 2}
+              aria-valuetext={controls.navigation?.partCount ? `Part ${controls.navigation.partIndex + 1} of ${controls.navigation.partCount}` : 'Start reading to enable seeking'}
+              aria-describedby={`${id}-position-help`} onChange={event => controls.navigation?.seek(Number(event.target.value))}
+              className="block h-9 w-full cursor-pointer accent-[var(--studio-accent-ink)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--studio-focus)] disabled:cursor-not-allowed disabled:opacity-40" />
+            <p id={`${id}-position-help`} className="text-xs text-[var(--studio-text-muted)]">{controls.navigation?.partCount
+              ? 'Drag to move backward or forward through the reading.' : 'Press play to enable seeking through the reading.'}</p>
+          </div>}
           status={controls.paused ? 'Paused' : controls.speaking ? 'Reading aloud · One reading timer' : 'Choose a voice and press play to read.'}>
         <div className="flex flex-wrap items-end gap-3">
           <label className="min-w-40 flex-1 text-xs font-semibold">Voice<select className={`${selectStyle} mt-1`} value={selectedVoice ? voiceId : ''} onChange={event => { controls.stop(); setVoiceId(event.target.value); }}>

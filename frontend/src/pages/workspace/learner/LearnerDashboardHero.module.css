@@ -101,6 +101,17 @@
 .moduleList li:nth-child(4n + 3) .moduleDot { background: linear-gradient(#8cf594, #32b86e); }
 .moduleList li:nth-child(4n + 4) .moduleDot { background: linear-gradient(#fff394, #f5c94f); }
 .hero .modulePlaceholder { color: #ddccef; font-size: 0.875rem; }
+.hero .moduleEmpty { margin: .35rem 0 .45rem; color: #fff; font-size: .8rem; font-weight: 650; line-height: 1.2; }
+.viewModules { composes: actionButton from '../../../components/lightswind/seasonal-hover-cards.module.css'; }
+.hero .viewModules {
+  width: 100%;
+  margin-top: auto;
+  border-color: rgb(211 177 255 / .58);
+  background: rgb(82 38 143 / .62);
+  color: #fff;
+}
+.hero .viewModules:hover, .hero .viewModules:focus-visible { border-color: #e3d0ff; background: rgb(128 74 212 / .4); color: #fff; }
+.hero .viewModules:focus-visible { outline-offset: 2px; }
 .learningArtwork { position: relative; height: 3rem; transform: scale(0.4); transform-origin: left center; }
 .learningArtwork span { position: absolute; width: 6.25rem; height: 6.25rem; left: 0.55rem; border-radius: var(--lms-radius, 16px); transform: rotateX(55deg) rotateZ(-45deg); border: 2px solid #a064ed; box-shadow: -4px 5px 0 #6433aa, -6px 9px 15px rgb(30 13 70 / 0.25); }
 .learningArtwork span:nth-child(1) { top: 2.5rem; background: linear-gradient(140deg, #a466e8, #432c98); }

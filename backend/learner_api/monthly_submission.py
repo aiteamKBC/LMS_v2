@@ -39,7 +39,7 @@ NOT_IN_PLAN = "Activity not found in this learner's plan."
 
 # What the list renders, groups and filters by. Brief, topics, files and KSBs
 # are read only for the selected assignment (DETAIL_FIELDS).
-LIST_FIELDS = ("componentId", "type", "component", "module", "week", "sessionDate", "expectedOtjh")
+LIST_FIELDS = ("componentId", "moduleId", "weekId", "type", "component", "module", "week", "sessionDate", "expectedOtjh")
 DETAIL_FIELDS = ("componentId", "assignmentTopics", "assignmentBrief", "assignmentBriefHtml", "description",
                  "resourceUrl", "fileName", "downloadAllowed", "files", "ksbMappings")
 # learner-detail's compact projection keeps these even when null.

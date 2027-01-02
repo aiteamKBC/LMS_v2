@@ -1,14 +1,25 @@
 """Assigned Studio projection of canonical shared Week Points."""
+import logging
+
 from django.db import DatabaseError
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 from login.permissions import learner_self_or_staff
+from login.errors import database_unavailable
 from old_otjh.service import ServiceError
 from curriculum_api.catalogue.api.web_week_points import read_configurations
 from .web_week_points import project_points
 from . import canonical_learning
+from .studio_read_context import studio_read_scope
+from .weekly_read_cache import weekly_read_scope
+from old_otjh.repository import request_read_scope
+
+logger = logging.getLogger(__name__)
 
 
+@studio_read_scope()
+@weekly_read_scope()
+@request_read_scope()
 def learner_points(kind, pk):
     owner = canonical_learning.require_profile(pk)
     if kind not in ('commercial','apprenticeship') or owner['learner_type'] != kind:
@@ -39,7 +50,11 @@ def studio_points(request,kind,pk):
         response = JsonResponse(learner_points(kind,pk))
     except ServiceError as exc:
         response = JsonResponse({'error':str(exc)},status=exc.status)
-    except DatabaseError:
-        response = JsonResponse({'error':'Studio Points could not be loaded. Assigned activities remain available.'},status=503)
+    except DatabaseError as exc:
+        response = database_unavailable(
+            'studio_points', exc,
+            message='Studio Points could not be loaded. Assigned activities remain available.',
+            logger=logger, area='Studio Points', status=503,
+        )
     response['Cache-Control'] = 'private, no-store'
     return response

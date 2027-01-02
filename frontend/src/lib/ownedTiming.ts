@@ -1,11 +1,12 @@
 import type { TimeTrackingSession } from '@/api/timeTracking';
+import { serializeTimingRequest } from './timingRequests';
 
 type Span = [number, number];
 export type TimingReceipt = { sessionId: string; verifiedSeconds: number; elapsedMilliseconds: number; weeklySeconds?: number; activityName?: string; pausedByActivity?: boolean;
+  playbackPrepared?: boolean;
   leaseRemainingMilliseconds?: number; serverProcessingMilliseconds?: number; requestStartedAt?: number; receivedAt?: number };
 const producer = crypto.randomUUID();
 const anchors = new Map<string, { at: number; elapsed: number }>();
-const queued = new Map<string, Promise<TimingReceipt | undefined>>();
 const last = new Map<string, number>();
 const failures = new Map<string, Error>();
 const closedMonths = new Map<string, Error>();
@@ -14,19 +15,22 @@ export function isClosedTimingMonth(error: unknown): error is Error & { code: st
 }
 const observedAt = new Map<string, number>();
 const managed = new Map<string, number>();
-const pageSaves = new Map<string, { active: boolean; promise: Promise<TimingReceipt | undefined> }>();
+const pageSaves = new Map<string, { active: boolean; revision: number; promise: Promise<TimingReceipt | undefined> }>();
 const key = (session: TimeTrackingSession) => `learner-owned-intervals:v1:${session.sessionId}:${producer}`;
+const acknowledgedKey = (storedKey: string) => storedKey.replace('learner-owned-intervals:', 'learner-owned-ack:');
 
 export function anchorOwnedTiming(session: TimeTrackingSession, elapsed = 0) {
   if (session.timingProtocol === 1 && !anchors.has(session.sessionId)) anchors.set(session.sessionId, { at: performance.now(), elapsed });
 }
 
-function read(session: TimeTrackingSession): Span[] {
-  const value: unknown = JSON.parse(localStorage.getItem(key(session)) || '[]');
+function readStored(storedKey: string): Span[] {
+  const value: unknown = JSON.parse(localStorage.getItem(storedKey) || '[]');
   if (!Array.isArray(value) || value.some(p => !Array.isArray(p) || p.length !== 2 || p.some(n => !Number.isSafeInteger(n)) || p[0] < 0 || p[1] <= p[0])) {
     throw new Error('Your timing evidence could not be read. Keep this page open and retry.');
   }
-  return value as Span[];
+  const acknowledged = Number(localStorage.getItem(acknowledgedKey(storedKey)) || 0);
+  if (!Number.isSafeInteger(acknowledged) || acknowledged < 0) throw new Error('Your timing receipt needs review. Your draft is kept.');
+  return (value as Span[]).filter(([, b]) => b > acknowledged).map(([a, b]) => [Math.max(a, acknowledged), b]);
 }
 
 export function observeOwnedTiming(session: TimeTrackingSession | null, start: number, end: number, automaticallyFlush = true) {
@@ -38,7 +42,7 @@ export function observeOwnedTiming(session: TimeTrackingSession | null, start: n
   const a = Math.max(0, Math.floor(anchor.elapsed + start - anchor.at));
   const b = Math.floor(anchor.elapsed + end - anchor.at);
   if (b <= a) return;
-  const spans = read(session), tail = spans.at(-1);
+  const spans = readStored(key(session)), tail = spans.at(-1);
   if (tail && a <= tail[1]) tail[1] = Math.max(tail[1], b);
   else spans.push([a, b]);
   localStorage.setItem(key(session), JSON.stringify(spans));
@@ -55,7 +59,7 @@ export function observeOwnedTiming(session: TimeTrackingSession | null, start: n
 export function pendingOwnedTimingMilliseconds(session: TimeTrackingSession): number {
   const spans: Span[] = Object.keys(localStorage)
     .filter(k => k.startsWith(`learner-owned-intervals:v1:${session.sessionId}:`))
-    .flatMap(k => JSON.parse(localStorage.getItem(k) || '[]') as Span[])
+    .flatMap(readStored)
     .sort(([a], [b]) => a-b);
   let end = 0, total = 0;
   for (const [a,b] of spans) { total += Math.max(0, b-Math.max(a,end)); end = Math.max(end,b); }
@@ -66,29 +70,26 @@ export function flushOwnedTiming(session: TimeTrackingSession, active = !managed
   return sendOwnedTiming(session, active, participant);
 }
 
-/** Native clocks retain their immediate unload checkpoint. Weekly reading
- * uses keepalive for every request and queues a final release behind one
- * pending request. Unsent evidence remains persisted if the document closes
- * before that release can run, and is recovered on the next visit. */
+/** Departure shares the learner queue. If the document closes before its
+ * release can run, unacknowledged intervals remain persisted for recovery. */
 export function flushOwnedTimingOnUnload(session: TimeTrackingSession): Promise<TimingReceipt | undefined> {
-  return sendOwnedTiming(session, false, producer, true);
+  return sendOwnedTiming(session, false, producer);
 }
 
-function sendOwnedTiming(session: TimeTrackingSession, active: boolean, participant: string, unloading = false): Promise<TimingReceipt | undefined> {
-  // Page heartbeats coalesce while pending. Retain one latest lease transition,
-  // not an unbounded queue of identical saves. Native activity contracts stay
-  // unchanged; page departure also shares this one in-flight request.
-  if (session.activityKind !== 'weekly_reading') return sendOwnedTimingBatch(session, active, participant, unloading);
+function sendOwnedTiming(session: TimeTrackingSession, active: boolean, participant: string): Promise<TimingReceipt | undefined> {
+  // Coalesce each clock's repeated heartbeat, retaining its latest lease
+  // transition. Different producers still own independent leases.
   const id = `${session.sessionId}:${participant}`;
   const existing = pageSaves.get(id);
-  if (existing) { existing.active = active; return existing.promise; }
-  const state = { active, promise: undefined as unknown as Promise<TimingReceipt | undefined> };
+  if (existing) { existing.active = active; existing.revision += 1; return existing.promise; }
+  const state = { active, revision: 0, promise: undefined as unknown as Promise<TimingReceipt | undefined> };
   state.promise = (async () => {
-    let receipt: TimingReceipt | undefined, sent: boolean;
+    let receipt: TimingReceipt | undefined, sent: boolean, revision: number;
     do {
       sent = state.active;
+      revision = state.revision;
       receipt = await sendOwnedTimingBatch(session, sent, participant);
-    } while (sent !== state.active);
+    } while (sent !== state.active || (revision !== state.revision && pendingOwnedTimingMilliseconds(session) > 0));
     return receipt;
   })();
   pageSaves.set(id, state);
@@ -96,24 +97,20 @@ function sendOwnedTiming(session: TimeTrackingSession, active: boolean, particip
   return state.promise;
 }
 
-function sendOwnedTimingBatch(session: TimeTrackingSession, active: boolean, participant: string, unloading = false): Promise<TimingReceipt | undefined> {
+function sendOwnedTimingBatch(session: TimeTrackingSession, active: boolean, participant: string): Promise<TimingReceipt | undefined> {
   if (session.timingProtocol !== 1) return Promise.resolve(undefined);
   const closed = closedMonths.get(session.sessionId);
   if (closed) return Promise.reject(closed);
-  const previous = queued.get(session.sessionId);
-  const pending = (async () => {
-    if (previous && !unloading) await previous.catch(() => undefined); // Retained evidence is retried, never discarded.
+  const pending = serializeTimingRequest(session.learnerKind, session.learnerId, async () => {
     const closed = closedMonths.get(session.sessionId);
     if (closed) throw closed; // Also stop saves queued before the definitive response.
     // Recover unsent evidence from earlier visits/producers too. The server
     // unions intervals transactionally; retries and concurrent uploads are safe.
     const keys = Object.keys(localStorage).filter(k => k.startsWith(`learner-owned-intervals:v1:${session.sessionId}:`))
-      .filter(k => session.activityKind !== 'weekly_reading' || JSON.parse(localStorage.getItem(k) || '[]').length > 0);
+      .filter(k => readStored(k).length > 0);
     let receipt: TimingReceipt | undefined;
-    const unloadRequests: Promise<void>[] = [];
-    const acknowledged: (() => void)[] = [];
     for (const storedKey of keys.length ? keys : [key(session)]) {
-      const spans: Span[] = JSON.parse(localStorage.getItem(storedKey) || '[]');
+      const spans = readStored(storedKey);
       for (let index = 0; index < Math.max(1, spans.length); index += 256) {
         const send = async () => {
           const closed = closedMonths.get(session.sessionId);
@@ -138,27 +135,21 @@ function sendOwnedTimingBatch(session: TimeTrackingSession, active: boolean, par
           if (!receipt || data.verifiedSeconds >= receipt.verifiedSeconds) receipt = session.activityKind === 'weekly_reading'
             ? { ...data, requestStartedAt, receivedAt: performance.now() } : data;
         };
-        // Every saved producer/batch must be dispatched before unload, including
-        // after a refresh leaves an older empty producer key in localStorage.
-        if (unloading) unloadRequests.push(send());
-        else await send();
+        await send();
       }
       const sentEnd = spans.at(-1)?.[1] ?? 0;
       const clearAcknowledged = () => {
-        const current: Span[] = JSON.parse(localStorage.getItem(storedKey) || '[]');
-        localStorage.setItem(storedKey, JSON.stringify(current.filter(([, b]) => b > sentEnd).map(([a, b]) => [Math.max(a, sentEnd), b])));
+        // Never rewrite another tab's producer buffer while it may append.
+        // A separate receipt watermark cannot erase intervals after sentEnd.
+        const ackKey = acknowledgedKey(storedKey);
+        localStorage.setItem(ackKey, String(Math.max(Number(localStorage.getItem(ackKey) || 0), sentEnd)));
       };
-      if (unloading) acknowledged.push(clearAcknowledged);
-      else clearAcknowledged();
+      clearAcknowledged();
     }
-    await Promise.all(unloadRequests);
-    acknowledged.forEach(clear => clear());
     failures.delete(session.sessionId);
     window.dispatchEvent(new CustomEvent('learner-owned-time-saved', { detail: receipt }));
     return receipt;
-  })();
-  if (!unloading) queued.set(session.sessionId, pending);
-  void pending.finally(() => { if (queued.get(session.sessionId) === pending) queued.delete(session.sessionId); }).catch(() => undefined);
+  });
   return pending;
 }
 

@@ -25,6 +25,7 @@ export interface EmbeddedPlaybackCallbacks {
 // Long enough for a slow provider page to load its player script.
 export const EMBED_HANDSHAKE_TIMEOUT_MS = 15_000;
 const AUDIO_POLL_MS = 1_000;
+let nextPlaybackRequest = 0;
 
 function embedTarget(src: string): { origin: string; protocol: Protocol } | null {
   try {
@@ -64,12 +65,18 @@ export function useEmbeddedVideoPlayback(
     let reported = false;
     let durationKnown = false;
     let audioPoll: ReturnType<typeof setInterval> | null = null;
+    let pendingPlaybackRequest: string | null = null;
 
-    const send = (method: string, value?: unknown) => {
+    const send = (method: string, value?: unknown, listener?: string) => {
       const message = protocol === 'vimeo'
         ? { method, ...(value === undefined ? {} : { value }) }
-        : { context: 'player.js', version: '0.0.11', method, ...(value === undefined ? {} : { value }) };
+        : { context: 'player.js', version: '0.0.11', method, ...(value === undefined ? {} : { value }), ...(listener ? { listener } : {}) };
       frame.current?.contentWindow?.postMessage(JSON.stringify(message), origin);
+    };
+    const requestPlaybackState = (force = false) => {
+      if (pendingPlaybackRequest && !force) return;
+      pendingPlaybackRequest = `lms-playback-${++nextPlaybackRequest}`;
+      send('getPaused', undefined, pendingPlaybackRequest);
     };
     const report = () => {
       // Unknown mute/volume counts as audible: a provider that does not answer
@@ -81,6 +88,8 @@ export function useEmbeddedVideoPlayback(
     };
     const pollAudio = () => { send('getMuted'); send('getVolume'); };
     const setPlaying = (value: boolean) => {
+      // A newer play/pause event wins over an outstanding getter response.
+      pendingPlaybackRequest = null;
       playing = value;
       if (value) stalled = false;
       if (value && !audioPoll) { pollAudio(); audioPoll = setInterval(pollAudio, AUDIO_POLL_MS); }
@@ -117,8 +126,18 @@ export function useEmbeddedVideoPlayback(
       const value = protocol === 'vimeo' && data.event ? data.data : data.value;
       const detail = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
 
+      if (protocol === 'playerjs' && name === 'getPaused') {
+        if (!pendingPlaybackRequest || data.listener !== pendingPlaybackRequest || typeof value !== 'boolean') return;
+        pendingPlaybackRequest = null;
+        subscribe();
+        setPlaying(!value);
+        return;
+      }
       if (name === 'ready' || name === 'ping' || name === 'getPaused') {
         subscribe();
+        // Play may already have happened before the subscriptions reached Bunny.
+        // Read its actual state rather than waiting for another play/seek action.
+        if (protocol === 'playerjs') requestPlaybackState(true);
         if (name === 'getPaused' && typeof value === 'boolean') setPlaying(!value);
         return;
       }
@@ -138,6 +157,7 @@ export function useEmbeddedVideoPlayback(
           break;
         case 'bufferstart':
         case 'seeking':
+          pendingPlaybackRequest = null;
           stalled = true; report();
           break;
         case 'bufferend':
@@ -146,6 +166,10 @@ export function useEmbeddedVideoPlayback(
           break;
         case 'timeupdate':
           progress(detail.seconds, detail.duration);
+          // A timestamp can also be a paused seek. It is only a reason to query
+          // playback, never evidence to start the clock or credit skipped time.
+          if (protocol === 'playerjs' && !playing && !stalled
+              && typeof detail.seconds === 'number' && Number.isFinite(detail.seconds) && detail.seconds >= 0) requestPlaybackState();
           break;
         case 'getDuration':
           progress(undefined, value);
@@ -167,7 +191,9 @@ export function useEmbeddedVideoPlayback(
     window.addEventListener('message', onMessage);
     // A player that loaded before this listener existed has already sent its
     // ready event; asking for its state is the handshake the same way.
-    loadRef.current = () => { send(protocol === 'vimeo' ? 'ping' : 'getPaused'); };
+    loadRef.current = () => { if (protocol === 'playerjs') requestPlaybackState(true); else send('ping'); };
+    // Cached iframes can finish loading before this passive effect is installed.
+    loadRef.current();
     const handshake = setTimeout(() => { if (!connected) cbRef.current.onUnsupported?.(); }, EMBED_HANDSHAKE_TIMEOUT_MS);
     return () => {
       window.removeEventListener('message', onMessage);

@@ -23,7 +23,7 @@ def stamp_week_session_dates(
                 settings = component.get('settings') if isinstance(component.get('settings'), dict) else {}
                 # A separately booked meeting retains its own date, clock and
                 # link when weeks move, including when it is the first session.
-                if clean_str(settings.get('extraTeamsMeetingUrl')):
+                if clean_str(settings.get('extraTeamsMeetingUrl')) or settings.get('readingWeekApproval'):
                     continue
                 # A live session runs on the day its week runs on. The date on
                 # the component is a copy of the plan's, so it follows the plan

@@ -1,3 +1,4 @@
+import contentCases from './contentQuestionCases.json';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -44,6 +45,26 @@ beforeEach(() => {
   });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+it('renders the named-case answer and citations and retains teaching history for follow-ups', async () => {
+  const question = contentCases.teaching[0];
+  mocks.ask.mockImplementation(async (_kind, _id, _selection, _messages, _signal, receive) => {
+    receive({ type: 'delta', text: 'The case describes three possible explanations [S1].' });
+    receive({ type: 'done', actions: [], sources: [citation] });
+  });
+  view(); open(); submit(question);
+  expect(await screen.findByText('[S1] KBC Book Reading')).toBeVisible();
+  expect(screen.queryByText(/Suggested next activity/i)).not.toBeInTheDocument();
+  expect(screen.getByTestId('location')).not.toHaveTextContent('activity=');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled());
+  submit('Could you give a practical example?');
+  await waitFor(() => expect(mocks.ask).toHaveBeenCalledTimes(2));
+  expect(mocks.ask.mock.calls[1][3]).toEqual([
+    { role: 'user', content: question },
+    { role: 'assistant', content: 'The case describes three possible explanations [S1].' },
+    { role: 'user', content: 'Could you give a practical example?' },
+  ]);
+});
 
 it('answers platform questions and follow-ups without a week or provider request', () => {
   mocks.state = { ...state(), weekly: { real: null, loadError: null } };

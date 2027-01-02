@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import LearningViewPage from './LearningViewPage';
 import { clearLearningViewSelection, readLearningViewSelection } from './session';
+import type { ReactNode } from 'react';
+
+// Choice presentation is exercised under verified access; gate boundaries have their own tests.
+vi.mock('./StudioEligibilityGate', () => ({ StudioEligibilityGate: ({ children }: { children: ReactNode }) => children }));
 
 const account = { id: 42, role: 'learner', displayName: 'Test Learner' };
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account } }) }));

@@ -19,7 +19,8 @@ from curriculum_api.catalogue.application.session_plans import holiday_details_b
 from curriculum_api.catalogue.domain.session_plan import parse_delivery_days
 
 
-def module_delivery_session_plan(module, session_count, start, holidays=None, week_count=0):
+def module_delivery_session_plan(module, session_count, start, holidays=None, week_count=0, *,
+                                 holidays_resolved=False, include_reading_week_exceptions=True):
 
     def raise_calendar_unavailable(message):
         from curriculum_api.catalogue.infrastructure.country_calendar_reads import CalendarUnavailable
@@ -35,6 +36,8 @@ def module_delivery_session_plan(module, session_count, start, holidays=None, we
         start,
         holidays,
         week_count,
+        holidays_resolved=holidays_resolved,
+        include_reading_week_exceptions=include_reading_week_exceptions,
         module_weekly_schedule=module_weekly_schedule,
         build_module_session_plan=build_module_session_plan,
         first_weekly_session_day=first_weekly_session_day,

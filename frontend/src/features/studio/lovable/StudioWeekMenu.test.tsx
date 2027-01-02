@@ -75,7 +75,8 @@ describe('Studio assigned-module drawer', () => {
     expect(readLearnerJson).toHaveBeenCalledExactlyOnceWith('/learner_api/studio/commercial/125/home/?preferCurrent=1');
     const drawer = screen.getByRole('dialog', { name: 'Modules & weeks' });
     expect(within(drawer).queryByText('More in Studio')).toBeNull();
-    expect(within(drawer).queryAllByRole('link')).toHaveLength(0);
+    expect(within(drawer).getAllByRole('link')).toHaveLength(1);
+    expect(within(drawer).getByRole('link', { name: 'Calendar' })).toHaveAttribute('href', '/studio/calendar');
     for (const name of ['Coaching & Reviews', 'Notifications', 'Switch to Tab View', 'Sign out']) {
       expect(within(drawer).queryByRole('button', { name })).toBeNull();
     }
@@ -109,7 +110,7 @@ describe('Studio assigned-module drawer', () => {
   it('loads an unopened module on demand and reuses it when reopened', async () => {
     view(); fireEvent.click(await screen.findByRole('button', { name: /Future module/ }));
     await screen.findByRole('button', { name: /FUTURE learning week 1/ });
-    expect(readLearnerJson).toHaveBeenLastCalledWith('/learner_api/studio/commercial/125/home/?preferCurrent=0&moduleId=FUTURE');
+    expect(readLearnerJson).toHaveBeenLastCalledWith('/learner_api/weekly-presentation/commercial/125/?preferCurrent=0&moduleId=FUTURE', { revalidate: true, ttlMs: 0 });
     fireEvent.click(screen.getByRole('button', { name: /Future module/ }));
     fireEvent.click(screen.getByRole('button', { name: /Future module/ }));
     expect(screen.getByRole('button', { name: /FUTURE learning week 1/ })).toBeVisible();

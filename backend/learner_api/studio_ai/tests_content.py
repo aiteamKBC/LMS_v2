@@ -238,6 +238,20 @@ class GroundingTests(SimpleTestCase):
         tools.retriever.citations = {f'S{i}': {} for i in range(1, 6)}
         self.assertEqual(turn.filter_text('[S1] [S2] [S3] [S4] [S5]'), '[S1] [S2] [S3] [S4] [source limit reached]')
 
+    def test_provider_citation_tokens_keep_exact_allowlist_across_every_stream_boundary(self):
+        for value in ('Supported. \ue200cite\ue202S2\ue202S4\ue201','Supported. (S2; S4)','Supported. [S2, S4]'):
+            for split in range(len(value)+1):
+                tools=toolset();tools.retriever.citations={'S2':{'reference':'PDF page 7'},'S4':{'reference':'PDF page 11'}}
+                turn=Turn(tools,[])
+                text=turn.filter_text(value[:split])+turn.filter_text(value[split:])+turn.filter_text('',final=True)
+                self.assertEqual(text,'Supported. [S2][S4]')
+                self.assertEqual([s['reference'] for s in turn.done()['sources']],['PDF page 7','PDF page 11'])
+        for value in ('\ue200cite\ue202S99\ue201','\ue200cite\ue202turn0search1\ue201','\ue200cite\ue202S2'):
+            turn=Turn(toolset(),[])
+            text=''.join(turn.filter_text(character) for character in value)+turn.filter_text('',final=True)
+            self.assertEqual(text,'[unverified source]')
+            self.assertEqual(turn.done()['sources'],[])
+
     def test_sdk_usage_is_distinct_from_conservative_budget(self):
         turn = Turn(toolset(), []); turn.request('mock', 0)
         turn.filter_text(turn.chunk(chunk('Hello', usage=NS(prompt_tokens=123, completion_tokens=9,
@@ -245,6 +259,21 @@ class GroundingTests(SimpleTestCase):
         metrics = turn.done()['metrics']
         self.assertEqual((metrics['inputTokens'], metrics['outputTokens'], metrics['cachedInputTokens']), (123, 9, 64))
         self.assertTrue(metrics['usageComplete'])
+
+    def test_inline_page_citations_validate_the_registered_page_at_every_boundary(self):
+        for value in ('Supported. [S2, PDF page 7]','Supported. (S2, PDF page 7)'):
+            for split in range(len(value)+1):
+                tools=toolset();tools.retriever.citations={'S2':{'reference':'PDF page 7'}}
+                turn=Turn(tools,[])
+                text=turn.filter_text(value[:split])+turn.filter_text(value[split:])+turn.filter_text('',final=True)
+                self.assertEqual(text,'Supported. PDF page 7 [S2]')
+                self.assertEqual(turn.done()['sources'][0]['reference'],'PDF page 7')
+        for value in ('[S2, PDF page 70]','(S2, PDF page 8)','[S99, PDF page 7]'):
+            tools=toolset();tools.retriever.citations={'S2':{'reference':'PDF page 7'}}
+            turn=Turn(tools,[])
+            text=''.join(turn.filter_text(char) for char in value)+turn.filter_text('',final=True)
+            self.assertEqual(text,'[unverified source]')
+            self.assertEqual(turn.done()['sources'],[])
 
     def test_fragmented_tool_arguments_and_iteration_ceiling(self):
         client = MagicMock(); client.with_options.return_value = client

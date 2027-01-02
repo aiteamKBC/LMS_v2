@@ -887,7 +887,7 @@ def canonical_planned_modules(learner):
     return planned_modules(modules, learner_type(learner, profile))
 
 
-def _aptem_subject_modules(learner):
+def read_aptem_subject_rows(learner):
     """Live curriculum modules for the subjects an imported learner is enrolled
     in via Aptem, keyed by module id.
 
@@ -906,12 +906,12 @@ def _aptem_subject_modules(learner):
     Manager Level 6") than the learner sits on, which is precisely why the
     programme-scoped picker never offered them.
 
-    Never raises: the audit database is a separate, optional connection, and a
-    plan must still open when it is unreachable.
+    The audit database is optional. An unavailable mirror leaves the stored
+    plan readable.
     """
     aptem_id = _s(getattr(learner, "aptem_id", ""))
     if not aptem_id:
-        return {}
+        return []
     try:
         with _audit_connection().cursor() as cursor:
             cursor.execute(
@@ -924,13 +924,17 @@ def _aptem_subject_modules(learner):
             titles = [_s(row[0]) for row in cursor.fetchall() if _s(row[0])]
     except Exception:
         logger.warning("Could not read Last_audit subjects for learner %s.", getattr(learner, "pk", "?"))
-        return {}
+        return []
     if not titles:
-        return {}
-    rows = _rows(
+        return []
+    return _rows(
         _LIVE_MODULE_SQL + " AND lower(btrim(title)) = ANY(%s)",
         [[t.strip().lower() for t in dict.fromkeys(titles)]],
     )
+
+
+def _aptem_subject_modules(learner):
+    rows = read_aptem_subject_rows(learner)
     return {m["moduleId"]: m for m in (_module_payload(r, _hours_owner(learner)) for r in rows) if m["moduleId"]}
 
 
@@ -962,6 +966,19 @@ def learner_programme_modules(learner):
 def _hours_owner(learner):
     return {'start_date': _parse_day(getattr(learner, 'start_date', None)),
             'programme': _s(learner.programme)}
+
+
+def _cohort_kwargs(learner, ids):
+    """The cohort a name lookup narrows to; nothing when the group id decides."""
+    if _s(ids.get("group_id")):
+        return {}
+    cohort, cohort_id = _s(getattr(learner, "cohort", "")), _s(ids.get("cohort_id"))
+    kwargs = {}
+    if cohort:
+        kwargs["cohort"] = cohort
+    if cohort_id:
+        kwargs["cohort_id"] = cohort_id
+    return kwargs
 
 
 def learner_group_module_ids(learner):

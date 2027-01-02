@@ -4,7 +4,7 @@ import { ChevronDown } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useWeeklyLearning } from '@/hooks/useWeeklyLearning';
 import type { WeeklyLearningDetail } from '@/api/weeklyLearning';
-import { studioHomeResource } from '../home/studioHomeRead';
+import { weeklyPresentationHome } from '../home/weeklyPresentationRead';
 import { studioSelectedWeek, studioWeekHref } from '../learning/model';
 import { useReferenceStudio } from './context';
 import { StudioDialog } from './StudioDialog';
@@ -46,13 +46,14 @@ function StudioModule({ module, home, onClose }: {
   // Home already owns the current rail. Fetch another module only when opened,
   // explicitly retaining its selection instead of reverting to the current module.
   const requested = useWeeklyLearning(identity?.kind ?? null, identity?.id, expanded && !isCurrent && !opened,
-    module.id, expanded, true, false, studioHomeResource);
+    module.id, expanded, true, false, weeklyPresentationHome);
   const plan = isCurrent ? home : opened ?? requested.real;
   const weeks = plan?.weeks.filter(week => week.moduleId === module.id) ?? [];
   const selected = weekly.real && studioSelectedWeek(weekly.real);
   const partition = selected && opened?.selectedWeek
     ? partitionHomeResources(selected, opened.selectedWeek, points?.data ?? null) : null;
-  const openedProgress = opened?.selectedWeek && partition
+  const openedProgress = opened?.showRequiredActivitiesOnly && opened.requiredActivityProgress
+    ? opened.requiredActivityProgress.progress : opened?.selectedWeek && partition
     ? requiredWeekProgress(opened.selectedWeek, [...partition.groups, ...partition.caseStudies], assignedWeeklyPoster(opened.selectedWeek)?.componentId).progress : null;
   const navigate = useNavigate();
   return <section className="border-b pb-2">

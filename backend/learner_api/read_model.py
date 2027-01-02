@@ -11,7 +11,7 @@ from read_models.repository import get_read_model
 
 MODEL_KEY = 'learner.home'
 SCOPE_TYPE = 'learner'
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 EVENT_REFRESH_REQUESTED = 'learner.home.refresh_requested'
 KINDS = frozenset({'apprenticeship', 'commercial'})
 

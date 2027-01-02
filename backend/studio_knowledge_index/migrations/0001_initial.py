@@ -61,6 +61,25 @@ def preflight(apps, schema_editor):
                          for column in columns if (table, column) not in found)
         if missing:
             raise RuntimeError('Missing canonical prerequisite columns: ' + ', '.join(missing))
+        cursor.execute("""SELECT c.relname,array_agg(a.attname::text ORDER BY key.ordinality)
+            FROM pg_index i JOIN pg_class c ON c.oid=i.indrelid
+            JOIN pg_namespace n ON n.oid=c.relnamespace
+            CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS key(attnum,ordinality)
+            JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=key.attnum
+            WHERE n.nspname='curriculum' AND c.relname IN ('modules','weeks','components')
+              AND i.indisunique AND i.indisvalid AND i.indisready AND i.indimmediate
+              AND i.indpred IS NULL AND i.indexprs IS NULL AND key.ordinality<=i.indnkeyatts
+            GROUP BY c.relname,i.indexrelid""")
+        unique_keys = {(table, frozenset(columns)) for table, columns in cursor.fetchall()}
+        required_keys = {
+            'modules': ('module_catalogue_id',),
+            'weeks': ('id', 'module_catalogue_id'),
+            'components': ('id',),
+        }
+        missing_keys = [f'{table}({",".join(columns)})' for table, columns in required_keys.items()
+                        if (table, frozenset(columns)) not in unique_keys]
+        if missing_keys:
+            raise RuntimeError('Missing canonical prerequisite unique keys: ' + ', '.join(missing_keys))
     # The unchanged DDL additionally validates types and referenced unique keys
     # transactionally. A mismatch rolls back the whole migration, not its parents.
 

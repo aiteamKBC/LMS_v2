@@ -10,6 +10,9 @@ from .knowledge.integration import identity_stamps
 from . import sources
 
 class RuntimeTests(SimpleTestCase):
+    def setUp(self):
+        self.enterContext(patch('learner_api.studio_eligibility.require_studio_module', return_value='M1'))
+
     def test_teaching_does_not_replace_an_unassigned_point_with_the_week(self):
         from .routing import prepare
         tools=toolset();tools.context['_teachingOnly']=True
@@ -49,6 +52,101 @@ class RuntimeTests(SimpleTestCase):
         self.assertEqual(followup[-1]['role'],'system')
         self.assertIn('Do not attach any [S...] citations',followup[-1]['content'])
 
+    def test_long_evidence_repeats_its_own_identity_without_changing_source_text(self):
+        from .agent import labelled_excerpt
+        for sid in ('S2','S4'):
+            text=' '.join(f'The synthetic observation number {i} has its own conditions.' for i in range(60))
+            source={'id':sid,'excerpt':text,'reference':'PDF page 9'}
+            marker='\nEVIDENCE CONTINUED FROM ['+sid+'] ONLY\n'
+            rendered=labelled_excerpt(source)
+            self.assertIn(marker,rendered)
+            self.assertEqual(' '.join(rendered.replace(marker,' ').split()),' '.join(text.split()))
+            self.assertEqual(source['excerpt'],text)
+            self.assertEqual(source['reference'],'PDF page 9')
+
+    def test_invented_quote_is_not_emitted_and_gets_one_bounded_retry(self):
+        from .agent import Turn,generate_answer
+        from .provider import ProviderUnavailable
+        for repaired in (True,False):
+            with self.subTest(repaired=repaired):
+                tools=toolset();tools.context['_teachingOnly']=True
+                tools.prepared_evidence={'sources':[{'id':'S1','title':'Synthetic authority',
+                    'excerpt':'Control remains with the named owner.'}]}
+                tools.retriever.citations={'S1':{'reference':'PDF page 9'}}
+                invalid='The source says “Everyone automatically receives approval.” [S1]'
+                valid='The source says “Control remains with the named owner.” [S1]'
+                client=MagicMock();client.with_options.return_value=client
+                client.chat.completions.create.side_effect=[
+                    stream([chunk(invalid),chunk(finish='stop')]),
+                    stream([chunk(valid if repaired else invalid),chunk(finish='stop')])]
+                events=[];turn=Turn(tools,[{'role':'user','content':'Who controls the decision?'}])
+                if repaired:
+                    events=list(generate_answer(client,'gpt-5.4-mini',turn))
+                    self.assertEqual(events[-1]['metrics']['providerRequests'],2)
+                    self.assertEqual(''.join(e.get('text','') for e in events),valid)
+                else:
+                    events=list(generate_answer(client,'gpt-5.4-mini',turn))
+                    self.assertTrue(turn.quotation_abstained)
+                    self.assertEqual(events[-1]['sources'],[])
+                    self.assertEqual(''.join(e.get('text','') for e in events),
+                        "I couldn't verify a source-supported answer against the retrieved passages.")
+                self.assertEqual(client.chat.completions.create.call_count,2)
+                self.assertNotIn('automatically receives',str(events))
+                repair_evidence=client.chat.completions.create.call_args.kwargs['messages'][-2]
+                self.assertEqual(repair_evidence['role'],'user')
+                self.assertIn('Control remains with the named owner.',repair_evidence['content'])
+                self.assertNotIn('Everyone automatically receives approval',repair_evidence['content'])
+
+    def test_exact_quote_must_belong_to_its_cited_page(self):
+        from .agent import Turn
+        tools=toolset();tools.context['_teachingOnly']=True
+        tools.prepared_evidence={'sources':[
+            {'id':'S1','title':'First reading','excerpt':'The review records observations.'},
+            {'id':'S2','title':'Second reading','excerpt':'The owner approves the change.'}]}
+        tools.retriever.citations={'S1':{'reference':'PDF page 3'},'S2':{'reference':'PDF page 8'}}
+        turn=Turn(tools,[])
+        self.assertIsNone(turn.accept_draft('“The owner approves the change.” [S1]'))
+        self.assertEqual(turn.text,'')
+        self.assertEqual(turn.cited,set())
+        self.assertEqual(turn.accept_draft('“The owner approves the change.” [S2]'),
+            '“The owner approves the change.” [S2]')
+        self.assertEqual(turn.done()['sources'][0]['reference'],'PDF page 8')
+        tools.prepared_evidence['sources'][0]['excerpt']='The observed count was 118 and the allowance was 40,000.'
+        turn=Turn(tools,[])
+        self.assertIsNone(turn.accept_draft('The count was “18”. [S1]'))
+        self.assertIsNone(turn.accept_draft('The allowance was “40”. [S1]'))
+        tools.prepared_evidence['sources'][0]['reference']='PDF page 3'
+        self.assertEqual(turn.accept_draft('See “PDF page 3”. [S1]'),'See “PDF page 3”. [S1]')
+        turn=Turn(tools,[{'role':'user','content':'Could you give a practical example?'}])
+        example='Hypothetical example: a colleague says “Please check the new drawing.”'
+        self.assertEqual(turn.accept_draft(example),example)
+
+    async def test_async_teaching_holds_unverified_text_until_the_retry_succeeds(self):
+        from unittest.mock import AsyncMock
+        from .agent import stream_answer_async
+        tools=toolset();tools.context['_teachingOnly']=True
+        tools.prepared_evidence={'sources':[{'id':'S1','title':'Synthetic approval',
+            'excerpt':'The named owner records the decision.'}]}
+        tools.retriever.citations={'S1':{'reference':'PDF page 4'}}
+        def async_stream(text):
+            result=MagicMock();result.__aenter__=AsyncMock(return_value=result)
+            result.__aexit__=AsyncMock(return_value=False)
+            async def iterate():
+                yield chunk(text)
+                yield chunk(finish='stop')
+            result.__aiter__.side_effect=iterate
+            return result
+        client=MagicMock()
+        client.chat.completions.create=AsyncMock(side_effect=[
+            async_stream("'Approval is automatic.' [S1]"),
+            async_stream('‘The named owner records the decision.’ [S1]')])
+        with patch('learner_api.studio_ai.agent.prepare',return_value=None):
+            events=[event async for event in stream_answer_async(client,'gpt-5.4-mini',tools,
+                [{'role':'user','content':'Who records the decision?'}])]
+        self.assertEqual(client.chat.completions.create.await_count,2)
+        self.assertNotIn('automatic',str(events))
+        self.assertEqual(events[-1]['sources'][0]['reference'],'PDF page 4')
+
     @override_settings(STUDIO_AI_CONTENT_PROVIDER_ENABLED=True)
     def test_teaching_comparison_summary_and_followup_use_one_stream(self):
         for question in ['Compare listening with dashboards.','Summarize this week\'s learning material.']:
@@ -61,7 +159,7 @@ class RuntimeTests(SimpleTestCase):
             self.assertEqual(client.chat.completions.create.call_count,1)
             request=client.chat.completions.create.call_args.kwargs
             self.assertNotIn('tools',request)
-            self.assertEqual(request['reasoning_effort'],'low')
+            self.assertEqual(request['reasoning_effort'],'medium')
         history=[{'role':'user','content':'Compare listening with dashboards.'},{'role':'assistant','content':'Earlier unsupported content.'},
             {'role':'user','content':'Could you give a practical example?'}]
         self.assertEqual(teaching_query(history),history[0]['content'])

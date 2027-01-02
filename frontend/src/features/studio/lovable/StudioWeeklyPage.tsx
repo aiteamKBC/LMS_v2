@@ -26,7 +26,7 @@ import { StudioGuidance, StudioGuidanceProvider } from './StudioGuidance';
 import { tutorConversationActivities } from './tutorConversationMapping';
 import { requiredWeekProgress } from './requiredWeekProgress';
 
-/** All learning activity selection lives in the URL; the selected week stays mounted. */
+/** URL activity selection retains week state without mounting a hidden overview. */
 export default function StudioWeeklyPage() {
   const { auth } = useAuth();
   const { identity, weekly, points, moduleId, weekId, scrollPositions: scroll, pageTimes } = useReferenceStudio();
@@ -36,7 +36,7 @@ export default function StudioWeeklyPage() {
   const location = useLocation();
   const developmentPreview = localCompletionPreview(location.search, window.location.hostname);
   const snapshot = useRef<{ route: string; plan: typeof weekly.real } | null>(null);
-  const route = `${moduleId ?? ''}:${weekId ?? ''}`;
+  const route = `${identity?.kind ?? ''}:${identity?.id ?? ''}:${moduleId ?? ''}:${weekId ?? ''}`;
   if (weekly.real) snapshot.current = { route, plan: weekly.real };
   // A save invalidates the overview cache. Keep the active engine and its result
   // mounted during that background refresh, within this account and route only.
@@ -48,7 +48,8 @@ export default function StudioWeeklyPage() {
   const [showTop, setShowTop] = useState(false);
   const filterScope = JSON.stringify([identity?.kind, identity?.id, moduleId, weekId]);
   const [filter, setFilter] = useState({ scope: filterScope, requiredOnly: false });
-  const requiredOnly = filter.scope === filterScope && filter.requiredOnly;
+  const forcedRequiredOnly = plan?.showRequiredActivitiesOnly === true;
+  const requiredOnly = forcedRequiredOnly || (filter.scope === filterScope && filter.requiredOnly);
   const setRequiredOnly = (value: boolean) => setFilter({ scope: filterScope, requiredOnly: value });
   const routeReady = weekMatches(week, moduleId, weekId);
   const partition = week && presented ? partitionHomeResources(week, presented, points.data) : null;
@@ -112,9 +113,11 @@ export default function StudioWeeklyPage() {
   const resourceTypes = { song: 'song', podcast: 'podcast', chapter_reading: 'book', teaching_slides: 'slides' } as const;
   const resources: Resource[] = (['song', 'podcast', 'chapter_reading', 'teaching_slides'] as const).flatMap(role => partition.resources[role].map(a => ({ ...referenceActivity(a), kind: resourceTypes[role], subtitle: '' })));
   resources.push(...weeklySlides.map(a => ({ ...referenceActivity(a), kind: 'slides' as const, subtitle: '' })));
-  const counts = requiredWeekProgress(presented ?? selected, [...partition.groups, ...partition.caseStudies], activityPoster?.componentId);
+  const counts = forcedRequiredOnly && plan?.requiredActivityIds && plan.requiredActivityProgress
+    ? { ...plan.requiredActivityProgress, requiredIds: new Set(plan.requiredActivityIds) }
+    : requiredWeekProgress(presented ?? selected, [...partition.groups, ...partition.caseStudies], activityPoster?.componentId);
   const { requiredIds } = counts;
-  const visibleIds = requiredOnly ? new Set([...requiredIds, ...(active ? [active.id] : [])]) : undefined;
+  const visibleIds = requiredOnly ? new Set([...requiredIds, ...(!forcedRequiredOnly && active ? [active.id] : [])]) : undefined;
   const isVisible = (a: { id: string }) => !visibleIds || visibleIds.has(a.id);
   const pointVisible = (p: Point) => !visibleIds || p.activities.some(isVisible);
   const shownGroups = groups.filter(pointVisible);
@@ -150,7 +153,7 @@ export default function StudioWeeklyPage() {
   return <StudioGuidanceProvider week={week} selected={selected}>
     {!active && !developmentPreview && canPreviewCompletedWeek(window.location.hostname) && <aside className="border-b border-primary/15 bg-sage px-5 py-3 text-sm"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3"><p>Local development: preview the completed week and sample certificate without changing learner progress.</p><button type="button" className="shrink-0 font-semibold underline" onClick={() => navigate(`${studioWeekHref(week)}?previewCompletedWeek=1`)}>Preview completed week</button></div></aside>}
     {developmentPreview && <aside role="status" className="border-b border-amber-700/30 bg-quiz px-5 py-4 text-sm"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3"><p><strong>Development preview: completed week.</strong> Visual sample only. Activity actions are disabled; progress, KSB and OTJH are unchanged.</p><button className="shrink-0 font-semibold underline" onClick={exitPreview}>Exit preview</button></div></aside>}
-    <main hidden={!!reading} className="pb-24" data-reference-week={week.id}>
+    {!reading && <main className="pb-24" data-reference-week={week.id}>
       <section className="relative overflow-hidden border-b">
         <div className="pattern-grid absolute inset-0 [mask-image:linear-gradient(to_bottom,black,transparent_92%)]" aria-hidden="true" /><Topo className="absolute -left-40 -top-32 h-[560px] w-[560px]" />
         <div className={`studio-week-hero relative mx-auto grid max-w-7xl items-start gap-10 px-4 py-6 sm:px-6 lg:gap-16 ${poster ? 'lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]' : ''}`}>
@@ -175,16 +178,17 @@ export default function StudioWeeklyPage() {
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             {!!resources.length && <h2 id="essentials" className="font-display text-3xl font-medium">Week <span className="italic text-primary">Essentials</span></h2>}
             <div className="studio-week-filter flex flex-col gap-3">
-              <div role="group" aria-label="Activity filter" className="flex rounded-full border border-[#ded2f1] bg-[#fcfaff] p-1">
+              {!forcedRequiredOnly && <div role="group" aria-label="Activity filter" className="flex rounded-full border border-[#ded2f1] bg-[#fcfaff] p-1">
                 {[false, true].map(value => <button key={String(value)} type="button" aria-pressed={requiredOnly === value} onClick={() => setRequiredOnly(value)}
                   className={`min-h-11 min-w-0 flex-1 rounded-full px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#70509a] sm:min-w-36 ${requiredOnly === value ? 'bg-[#f0e9f8] text-[#37245c]' : 'text-[#38516e] hover:bg-[#f5f0fa]'}`}>
                   {value ? 'Required only' : 'All activities'}
                 </button>)}
-              </div>
+              </div>}
               {!!resources.length && <p className="text-sm text-muted-foreground">Companions for the week</p>}
             </div>
           </div>
-          {requiredOnly && <p role="status" className="mt-4 text-sm text-muted-foreground">{requiredIds.size ? 'Showing required activities and related quizzes. Your open activity stays visible.' : 'No required activities in this week.'} <button type="button" className="min-h-11 font-semibold text-primary underline" onClick={() => setRequiredOnly(false)}>Show all activities</button></p>}
+          {forcedRequiredOnly && <p role="status" className="mt-4 text-sm text-muted-foreground">{requiredIds.size ? 'Showing required activities and related quizzes.' : 'No required activities in this week.'}</p>}
+          {requiredOnly && !forcedRequiredOnly && <p role="status" className="mt-4 text-sm text-muted-foreground">{requiredIds.size ? 'Showing required activities and related quizzes. Your open activity stays visible.' : 'No required activities in this week.'} <button type="button" className="min-h-11 font-semibold text-primary underline" onClick={() => setRequiredOnly(false)}>Show all activities</button></p>}
           {!!shownResources.length && <div className="studio-week-essentials-grid mt-6 grid auto-rows-[minmax(190px,auto)] gap-4 md:grid-cols-6">{shownResources.map(r => <EssentialTile key={r.id} r={r} done={r.canonical.status === 'completed'} onOpen={() => open(r)} weeklyLayout={partition.editorial} />)}</div>}
         </section>
         {partition.editorial && selected.liveSession && showSession && <div data-component-id={sessionActivities[0]?.id}><StudioWeekLiveSession week={week} session={selected.liveSession} identity={identity} onRecording={recordingActivity ? () => open(referenceActivity(recordingActivity)) : undefined} /></div>}
@@ -200,7 +204,7 @@ export default function StudioWeeklyPage() {
         <StudioWeekCompletion key={`${identity.kind}:${identity.id}:${week.moduleId}:${week.weekId}:${developmentPreview}`} week={week} nextWeek={nextWeek} developmentPreview={developmentPreview} />
       </div>
       {!active && !developmentPreview && auth.account?.role === 'learner' && String(auth.account.subjectId) === identity.id && auth.account.learnerType === identity.kind && <div className="mx-auto mt-5 max-w-7xl px-4 sm:px-6"><StudioWeeklyActions key={`${identity.kind}:${identity.id}`} /></div>}
-    </main>
+    </main>}
     {!developmentPreview && activeId && !active && <section className="p-6" role="alert">{navigationRequested ? 'This is navigation guidance. Read it in the weekly introduction or Point summary.' : 'This resource is not assigned to the selected week.'} <button onClick={close}>Back to Week</button></section>}
     {active && !inlineAudio && <StudioActivityHost key={reading ? `reading:${identity.kind}:${identity.id}:${week.id}` : active.id} activity={referenceActivity(active)} week={week} onClose={close} readings={actionable.map(referenceActivity).filter(a => a.type === 'reading')} roomActivities={roomActivities ?? actionable.filter(a => a.id === active.id || a.sourceReadingComponentIds?.includes(active.id) || active.sourceReadingComponentIds?.includes(a.id)).map(referenceActivity)} onOpen={open} />}
     {showTop && !active && <button className="fixed bottom-5 right-5 z-30 grid h-12 w-12 place-items-center rounded-full bg-primary text-primary-foreground shadow-soft" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} aria-label="Back to top"><ArrowUp size={20} /></button>}

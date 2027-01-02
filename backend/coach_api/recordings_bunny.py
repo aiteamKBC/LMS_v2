@@ -107,6 +107,7 @@ def enqueue_evidence(job, artifacts):
     if not enabled() or not eligible(job.context):
         return artifacts
     from .recordings_parts import occurrence_parts, artifact_metadata
+    from .recordings_recovery import verified_call
     context = job.context
     base = job.result.get('base') or ''
     if context.get('owner') != job.owner_email or not re.fullmatch(r'users/[^/]+/onlineMeetings/[^/?]+', base):
@@ -116,7 +117,9 @@ def enqueue_evidence(job, artifacts):
     ids = {item['id'] for item in selected}
     output = []
     for artifact in artifacts:
-        if artifact['graph_artifact_id'] not in ids:
+        belongs = (verified_call(job, artifact) if 'lmsOffSchedule' in artifact
+                   else artifact['graph_artifact_id'] in ids)
+        if not belongs:
             raise VideoImportError('The recording belongs to another coaching occurrence.')
         source = 'https://graph.microsoft.com/v1.0/' + base + '/recordings/' + quote(artifact['graph_artifact_id'], safe='') + '/content'
         event_key = calendar_key(context)
@@ -254,7 +257,11 @@ def transfer(asset):
     current = microsoft_graph_request('GET', base + '/recordings/' + quote(asset.scope['graph_artifact_id'], safe=''))
     window = (_instant(context['start']), _instant(context['end']))
     belongs = current.get('id') == asset.scope['graph_artifact_id'] and occurrence_parts([current], window)
-    if current.get('id') == asset.scope['graph_artifact_id'] and not belongs:
+    if 'lmsOffSchedule' in artifact:
+        from .recordings_recovery import verified_call
+        belongs = (bool(current) and not retained_original and organizer == job.owner_email
+                   and verified_call(job, artifact, current=current))
+    elif current.get('id') == asset.scope['graph_artifact_id'] and not belongs:
         # Early/restarted recording parts can sit outside the timetable. Only a
         # fresh complete Graph list may anchor their shared physical call ID.
         from curriculum_api.session_graph import collection

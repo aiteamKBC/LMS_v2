@@ -1,9 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useLocation, useMatch } from 'react-router-dom';
 import { useWeeklyLearning } from '@/hooks/useWeeklyLearning';
 import { useWebPointPlan } from '@/hooks/useWebPointPlan';
 import { useStudioIdentity } from '../learning/useStudioLearning';
-import { studioHomeResource, studioWeekResource } from '../home/studioHomeRead';
+import { weeklyPresentationHome, weeklyPresentationResource } from '../home/weeklyPresentationRead';
 
 export function useReferenceLearning() {
   const identity = useStudioIdentity();
@@ -16,18 +16,20 @@ export function useReferenceLearning() {
   if (learningRoute) lastRoute.current = { moduleId: match?.params.moduleId, weekId: match?.params.weekId };
   const { moduleId, weekId } = lastRoute.current;
   const [menuRequested, setMenuRequested] = useState(false);
+  const requestMenu = useCallback((open = true) => setMenuRequested(open), []);
   const scrollPositions = useRef<Record<string, number>>({});
   // UI-only page clocks survive route changes inside this account's Studio shell.
   const pageTimes = useRef(new Map<string, number>());
   const enabled = !!identity && (learningRoute || menuRequested);
-  const resource = useMemo(() => weekId ? studioWeekResource(weekId) : studioHomeResource, [weekId]);
+  const presentationScope = JSON.stringify([moduleId, identity?.kind, identity?.id, learningRoute]);
+  const resource = useMemo(() => weeklyPresentationResource(weekId, presentationScope), [weekId, presentationScope]);
   const weekly = useWeeklyLearning(identity?.kind ?? null, identity?.id, !!identity,
     moduleId ?? null, enabled, true, !weekId, resource, weekId);
-  // Warm only the canonical current-module menu after primary content arrives.
-  // Keeping this reader in the shell also preserves its state when the drawer closes.
+  // The current-module rail is only needed while the drawer is open. Its
+  // existing cache is reused on reopening without warming it behind a reading.
   const navigation = useWeeklyLearning(identity?.kind ?? null, identity?.id, !!identity,
-    null, enabled && (!!weekly.real || menuRequested), true, true, studioHomeResource);
+    null, !!identity && menuRequested, true, true, weeklyPresentationHome);
   const points = useWebPointPlan(identity?.kind, identity?.id, enabled);
-  return { identity, weekly, navigation, points, moduleId, weekId, learningRoute, scrollPositions, pageTimes, requestMenu: () => setMenuRequested(true) };
+  return { identity, weekly, navigation, points, moduleId, weekId, learningRoute, scrollPositions, pageTimes, requestMenu };
 }
 

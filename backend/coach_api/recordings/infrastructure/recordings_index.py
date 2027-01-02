@@ -32,25 +32,36 @@ def thin_event(owner, event):
     return context, result
 
 
-def publish_calendar_index(key, context, events, source_success_at, *, using=None):
+def publish_calendar_index(key, context, events, source_success_at, *, using=None, preserve_recordings=False):
     """Replace one complete projection; a bad page never publishes a partial view."""
     owner = _email(context['owner'])
     start, end = _instant(context['start']), _instant(context['end'])
     stamp = _instant(source_success_at)
     if not owner or not start or not end or end <= start or not stamp or not isinstance(events, list):
         raise ValueError('Invalid complete calendar index source.')
+    database = using or router.db_for_write(CoachingCalendarIndex) or 'default'
     rows, seen = [], set()
-    for event in events:
+
+    def append(event, *, historical=False):
         occurrence, projected = thin_event(owner, event)
+        if historical:
+            projected.pop('watchEligible', None)
+            projected['lmsHistoricalRecording'] = True
         # Match the calendar comparator's existing first-occurrence semantics.
         identity = (occurrence['event'], occurrence['start'])
         if identity in seen:
-            continue
+            return
         seen.add(identity)
         row_key = sha256((key + '\0' + '\0'.join(identity)).encode()).hexdigest()
         rows.append(CoachingCalendarMeeting(key=row_key, snapshot_id=key,
             starts_at=_instant(occurrence['start']), ends_at=_instant(occurrence['end']), event=projected))
-    database = using or router.db_for_write(CoachingCalendarIndex) or 'default'
+
+    for event in events:
+        append(event)
+    if preserve_recordings:
+        from .recordings_recovery import moved_events
+        for original in moved_events(owner, start, end, [row.event for row in rows], database):
+            append(original, historical=True)
     with transaction.atomic(using=database):
         CoachingCalendarIndex.objects.using(database).update_or_create(key=key, defaults={
             'owner_email': owner, 'starts_at': start, 'ends_at': end,

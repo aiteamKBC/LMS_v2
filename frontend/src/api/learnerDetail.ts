@@ -15,9 +15,9 @@ const detailResource = createCachedResource<LearnerDetail>('learner-detail', key
 const quizDetailResource = createCachedResource<LearnerDetail>('learner-quiz-detail', key =>
   readLearnerJson(`${BASE}/${key.replace(':', '/')}/?content=quiz`));
 const componentResource = createCachedResource<LearnerDetail>('learner-component-detail', async key => {
-  const [kind, id, componentId] = JSON.parse(key) as [LearnerKind, string, string];
+  const [kind, id, componentId, studioPresentation] = JSON.parse(key) as [LearnerKind, string, string, boolean?];
   const detail = await readLearnerJson<LearnerDetail>(
-    `${BASE}/${kind}/${id}/?content=activity&component_id=${encodeURIComponent(componentId)}`);
+    `${BASE}/${kind}/${id}/?content=${studioPresentation ? 'studio-presentation' : 'activity'}&component_id=${encodeURIComponent(componentId)}`);
   if (String(detail.id) !== id || !detail.components?.some(item => item.componentId === componentId)) {
     throw new Error('The server returned a different activity. Please try again.');
   }
@@ -383,10 +383,11 @@ export function invalidateLearnerDetailCache(kind?: LearnerKind, id?: string, sc
 }
 
 /** Share the expensive workspace payload between learner pages. */
-export function fetchLearnerDetail(kind: LearnerKind, id: string, options: { force?: boolean; revalidate?: boolean; componentId?: string; quizView?: boolean } = {}): Promise<LearnerDetail> {
+export function fetchLearnerDetail(kind: LearnerKind, id: string, options: { force?: boolean; revalidate?: boolean; componentId?: string; quizView?: boolean; studioPresentation?: boolean } = {}): Promise<LearnerDetail> {
   if (options.force) invalidateLearnerDetailCache(kind, id);
   if (options.quizView) return quizDetailResource.read(`${kind}:${id}`, { revalidate: options.revalidate });
-  if (options.componentId) return componentResource.read(JSON.stringify([kind, id, options.componentId]), { revalidate: options.revalidate });
+  if (options.componentId) return componentResource.read(JSON.stringify(options.studioPresentation
+    ? [kind, id, options.componentId, true] : [kind, id, options.componentId]), { revalidate: options.revalidate });
   return detailResource.read(`${kind}:${id}`, { revalidate: options.revalidate });
 }
 

@@ -1,0 +1,242 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { ChatMessage, ChatThread } from '@/api/messaging';
+import { CoachSidebar } from '@/components/feature/CoachSidebar';
+import { mayAccessRoute } from '@/lib/routeAccess';
+import CoachMessagesPage from './page';
+
+const live = vi.hoisted(() => ({ handlers: null as any, starts: 0, stops: 0 }));
+const who = vi.hoisted(() => ({ account: { id: 1, access: 'coach' } as any, coach: { hasCoachAccess: true, isViewingAsCoach: false } }));
+vi.mock('@/lib/featureFlags', async original => ({ ...(await original<object>()), COACH_MESSAGING_ENABLED: true }));
+vi.mock('@/api/messagingRealtime', () => ({ listenForMessages: (handlers: unknown) => { live.handlers = handlers; live.starts += 1; return () => { live.stops += 1; }; } }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: who.account }, canSeeNavItem: () => true }) }));
+vi.mock('@/hooks/useCoachIdentity', () => ({ useCoachIdentity: () => who.coach }));
+vi.mock('@/hooks/useToast', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn() }) }));
+vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ children, navItems }: any) => <><CoachSidebar navItems={navItems} userName="" userRole="" mobileOpen={false} onCloseMobile={() => {}} onOpenAccount={() => {}} />{children}</> }));
+
+const at = (minute: number) => `2026-12-29T10:${String(minute).padStart(2, '0')}:00+00:00`;
+const message = (id: number, body: string, extra: Partial<ChatMessage> = {}): ChatMessage =>
+  ({ id, body, sender: 'Learner One', senderRole: 'learner', isMine: false, createdAt: at(id % 60), clientId: null, ...extra });
+const summary = ({ id, body, sender, isMine, createdAt }: ChatMessage) => ({ id, body, sender, isMine, createdAt });
+
+/** A small stand-in for the API. */
+let server: { threads: ChatThread[]; messages: Record<string, ChatMessage[]>; fail: string | null; calls: string[]; hold: Promise<void> | null };
+let account = 100;
+
+async function api(url: string, init: RequestInit = {}) {
+  const path = url.replace('/learner_api/messaging/', '');
+  const body = init.body ? JSON.parse(String(init.body)) : null;
+  server.calls.push(`${init.method} ${path}`);
+  const reply = (data: unknown, status = 200) => ({ ok: status < 300, status, json: async () => data });
+  if (server.fail && path.includes(server.fail)) return reply({ error: 'It broke.' }, 503);
+  if (path === 'directory/') return reply({ coach: null, people: [{ id: '1', name: 'Learner One' }, { id: '2', name: 'Learner Two' }], groups: [{ id: 'G1', name: 'Group A', memberCount: 3 }] });
+  if (path === 'threads/') {
+    if (!body) return reply({ threads: server.threads });
+    const opened = { id: 'new', kind: 'coach', name: 'Learner Two', unread: 0, updatedAt: at(1), lastMessage: null, canSend: true, recipientId: body.recipientId } as ChatThread;
+    server.threads = [...server.threads, opened];
+    server.messages.new = [];
+    return reply(opened);
+  }
+  const [, id, action, query] = path.match(/^(?:threads|messages)\/([^/]+)\/(\w+)\/(.*)$/)!;
+  if (action === 'read') return reply({ readThrough: body.messageId });
+  if (action === 'report') return reply({ id: 1 }, 201);
+  const all = server.messages[id];
+  if (!body) {
+    const before = Number(query.replace('?before=', '')) || Infinity;
+    const older = all.filter(item => item.id < before);
+    const page = older.slice(-50);
+    return reply({ messages: page, before: older.length > 50 ? page[0].id : null });
+  }
+  await server.hold;
+  const existing = all.find(item => item.clientId === body.clientId);
+  if (existing) return reply(existing);
+  const saved = message(900 + server.calls.length, body.body, { isMine: true, sender: 'Coach', senderRole: 'coach', clientId: body.clientId });
+  all.push(saved);
+  return reply(saved, 201);
+}
+
+const thread = (id: string, kind: 'group' | 'coach', other: string, unread: number, last: ChatMessage): ChatThread => ({
+  id, kind, name: other, unread, updatedAt: last.createdAt, lastMessage: summary(last), canSend: true,
+  ...(kind === 'group' ? { groupId: other } : { recipientId: other }),
+});
+
+beforeEach(() => {
+  const group = [message(1, 'Old group text'), message(5, 'Group text')];
+  const one = [message(3, 'From learner one')];
+  server = { threads: [thread('g', 'group', 'G1', 0, group[1]), thread('one', 'coach', '1', 1, one[0])], messages: { g: group, one }, fail: null, calls: [], hold: null };
+  who.account = { id: account += 1, access: 'coach' }; // a new account clears the shared store
+  who.coach = { hasCoachAccess: true, isViewingAsCoach: false };
+  Object.assign(live, { handlers: null, starts: 0, stops: 0 });
+  vi.stubGlobal('fetch', vi.fn(api));
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+const show = async (path = '/coach/messages') => {
+  render(<MemoryRouter initialEntries={[path]}><CoachMessagesPage /></MemoryRouter>);
+  await act(async () => { live.handlers.onStatus('live'); live.handlers.onSync(); });
+  await screen.findByRole('list', { name: 'Conversations' });
+};
+const rows = () => within(screen.getByRole('list', { name: 'Conversations' })).getAllByRole('button').map(row => row.textContent);
+const open = async (name: RegExp) => { fireEvent.click(within(screen.getByRole('list', { name: 'Conversations' })).getByRole('button', { name })); await act(async () => {}); };
+const write = (text: string) => {
+  const box = screen.getByRole('textbox', { name: /^Message to/ });
+  fireEvent.change(box, { target: { value: text } });
+  fireEvent.keyDown(box, { key: 'Enter' });
+};
+const arrive = (threadId: string, previousId: number | null, item: ChatMessage) => act(async () => live.handlers.onMessage({ type: 'message', threadId, previousId, message: item }));
+const badge = () => screen.getAllByRole('link', { name: /Messages/ })[0].textContent;
+
+it('puts unread first, includes learners with no conversation, and searches', async () => {
+  await show();
+  expect(rows().map(row => row?.match(/^(Learner One|Learner Two|Group A)/)?.[0])).toEqual(['Learner One', 'Group A', 'Learner Two']);
+  expect(badge()).toBe('Messages1 unread');
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'two' } });
+  expect(rows()).toHaveLength(1);
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nobody' } });
+  expect(screen.getByText(/matches “nobody”/)).toBeTruthy();
+});
+
+it('marks an opened conversation as read once', async () => {
+  await show();
+  await open(/^Learner One/);
+  expect((await screen.findByRole('log')).textContent).toContain('From learner one');
+  await waitFor(() => expect(badge()).toBe('Messages'));
+  expect(server.calls.filter(call => call.includes('/read/'))).toEqual(['POST threads/one/read/']);
+});
+
+it('shows a live message without asking the server, and counts it once', async () => {
+  await show();
+  await open(/^Group A/);
+  await screen.findByText('Old group text');
+  const before = server.calls.length;
+  await arrive('one', 3, message(6, 'Second'));
+  await arrive('one', 3, message(6, 'Second'));
+  expect(badge()).toBe('Messages2 unread');
+  expect(server.calls.length).toBe(before);
+  await arrive('g', 5, message(7, 'Live in the group'));
+  expect(within(screen.getByRole('log')).getByText('Live in the group')).toBeTruthy();
+  expect(server.calls.slice(before)).toEqual(['POST threads/g/read/']);
+});
+
+it('reloads when a live message shows that one was missed', async () => {
+  await show();
+  await open(/^Group A/);
+  await screen.findByText('Old group text');
+  server.messages.g.push(message(8, 'Missed'), message(9, 'After it'));
+  await arrive('g', 8, server.messages.g[3]);
+  expect(await within(screen.getByRole('log')).findByText('Missed')).toBeTruthy();
+});
+
+it('starts a conversation only when the first message is sent', async () => {
+  await show();
+  await open(/^Learner Two/);
+  expect(screen.getByText('No messages yet')).toBeTruthy();
+  expect(server.calls.some(call => call === 'POST threads/')).toBe(false);
+  write('  أهلا  ');
+  expect(await within(screen.getByRole('log')).findByText('أهلا')).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText('Sending…')).toBeNull());
+  expect(server.messages.new).toHaveLength(1);
+});
+
+it('changes conversation at once, so nothing typed goes to the previous one', async () => {
+  await show();
+  await open(/^Group A/);
+  fireEvent.click(within(screen.getByRole('list', { name: 'Conversations' })).getByRole('button', { name: /^Learner One/ }));
+  write('Private');
+  await waitFor(() => expect(server.messages.one.map(item => item.body)).toContain('Private'));
+  expect(server.messages.g.map(item => item.body)).not.toContain('Private');
+});
+
+it('keeps a failed message and retries it with the same reference', async () => {
+  await show();
+  await open(/^Group A/);
+  await screen.findByText('Old group text');
+  server.fail = 'g/messages/';
+  write('Try me');
+  expect(await screen.findByText(/Not sent. It broke./)).toBeTruthy();
+  // Still there after looking at another conversation.
+  await open(/^Learner One/);
+  await open(/^Group A/);
+  server.fail = null;
+  const sent = () => vi.mocked(fetch).mock.calls.filter(([, init]) => String(init?.body).includes('Try me')).map(([, init]) => JSON.parse(String(init?.body)).clientId);
+  fireEvent.click(within(screen.getByText(/Not sent/)).getByRole('button', { name: 'Try again' }));
+  await waitFor(() => expect(screen.queryByText(/Not sent/)).toBeNull());
+  expect(sent()).toHaveLength(2);
+  expect(new Set(sent()).size).toBe(1);
+  expect(server.messages.g.filter(item => item.body === 'Try me')).toHaveLength(1);
+});
+
+it('shows a sent message once when it arrives live before the reply', async () => {
+  await show();
+  await open(/^Group A/);
+  await screen.findByText('Old group text');
+  let release = () => {};
+  server.hold = new Promise(resolve => { release = resolve; });
+  write('Only once');
+  await screen.findByText('Sending…');
+  const { clientId } = JSON.parse(String(vi.mocked(fetch).mock.lastCall?.[1]?.body));
+  await arrive('g', 5, message(950, 'Only once', { isMine: true, clientId }));
+  expect(within(screen.getByRole('log')).getAllByText('Only once')).toHaveLength(1);
+  expect(screen.queryByText('Sending…')).toBeNull();
+  server.messages.g.push(message(950, 'Only once', { isMine: true, clientId }));
+  await act(async () => release());
+  expect(within(screen.getByRole('log')).getAllByText('Only once')).toHaveLength(1);
+});
+
+it('loads older messages on request', async () => {
+  server.messages.g = Array.from({ length: 60 }, (_, index) => message(index + 1, `Text ${index + 1}.`));
+  server.threads[0].lastMessage = summary(server.messages.g[59]);
+  await show();
+  await open(/^Group A/);
+  await screen.findByText('Text 11.');
+  expect(screen.queryByText('Text 10.')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Load older messages' }));
+  expect(await screen.findByText('Text 1.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Load older messages' })).toBeNull();
+});
+
+it('reports a message from somebody else', async () => {
+  await show();
+  await open(/^Learner One/);
+  fireEvent.click(await screen.findByRole('button', { name: 'Report this message from Learner One' }));
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'safety' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Send report' })).toBeNull());
+  expect(server.calls).toContain('POST messages/3/report/');
+});
+
+it('says when loading fails, and recovers', async () => {
+  server.fail = 'threads/';
+  render(<MemoryRouter><CoachMessagesPage /></MemoryRouter>);
+  await act(async () => { live.handlers.onStatus('off'); });
+  expect(await screen.findByText('Messages could not be loaded')).toBeTruthy();
+  server.fail = null;
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await screen.findByRole('list', { name: 'Conversations' });
+  expect(screen.getByText(/will not appear by themselves/)).toBeTruthy();
+});
+
+it('keeps one connection across a page change and drops the last account', async () => {
+  await show();
+  cleanup();
+  await show();
+  expect([live.starts, live.stops]).toEqual([1, 1]); // the stop belongs to the test before
+  cleanup();
+  who.account = { id: account += 1, access: 'coach' };
+  server.threads = [];
+  await show();
+  expect([live.starts, live.stops]).toEqual([2, 2]);
+  expect(badge()).toBe('Messages');
+});
+
+it('is private to the coach', async () => {
+  who.coach = { hasCoachAccess: true, isViewingAsCoach: true };
+  render(<MemoryRouter><CoachMessagesPage /></MemoryRouter>);
+  expect(screen.getByText('These messages are private')).toBeTruthy();
+  expect(screen.queryByRole('link', { name: /Messages/ })).toBeNull();
+  expect([live.starts, server.calls.length]).toEqual([0, 0]);
+  const allowed = (role: string, access: string) => mayAccessRoute('/coach/messages', { role, access } as Parameters<typeof mayAccessRoute>[1]);
+  expect([allowed('staff', 'coach'), allowed('staff', 'enrolment'), allowed('admin', 'super-admin'), allowed('learner', 'coach')]).toEqual([true, false, false, false]);
+});

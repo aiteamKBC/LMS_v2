@@ -3,7 +3,7 @@ import json
 from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
-from django.db import DatabaseError
+from django.db import DatabaseError, OperationalError
 from django.test import RequestFactory, SimpleTestCase
 from django.http import JsonResponse
 from curriculum_api.catalogue.tests.parity.composition_test_support import composition_patch
@@ -77,6 +77,25 @@ class StudioPointsTests(SimpleTestCase):
              patch.object(learner,'learner_points',side_effect=DatabaseError()):
             response=learner.studio_points(request,kind='commercial',pk=7)
         self.assertEqual(response.status_code,503)
+
+    def test_database_failure_logs_safe_code_without_private_details(self):
+        account=SimpleNamespace(role='learner',subject_id=7)
+        request=RequestFactory().get('/studio-points/');request.login_account=account
+        cause=Exception('private SQL parameters and connection details')
+        cause.sqlstate='57014'
+        error=OperationalError('private SQL parameters and connection details')
+        error.__cause__=cause
+        with patch('login.permissions.authenticate_request',return_value=account), \
+             patch.object(learner,'learner_points',side_effect=error), \
+             self.assertLogs(learner.logger,level='ERROR') as logs:
+            response=learner.studio_points(request,kind='commercial',pk=7)
+        self.assertEqual(response.status_code,503)
+        self.assertEqual(response['Cache-Control'],'private, no-store')
+        self.assertEqual(json.loads(response.content),{'error':'Studio Points could not be loaded. Assigned activities remain available.'})
+        self.assertEqual(len(logs.records),1)
+        self.assertIn('type=OperationalError sqlstate=57014',logs.output[0])
+        self.assertNotIn('private SQL',logs.output[0])
+        self.assertIsNone(logs.records[0].exc_info)
 
     def test_shared_configuration_preserves_order_empty_points_and_assigned_visibility(self):
         rows=[{'id':'R1','week_id':'W1','module_catalogue_id':'M1'}]

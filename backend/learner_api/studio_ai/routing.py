@@ -5,17 +5,19 @@ import re
 from .context import authorize
 from .navigation import destination
 from .recommendations import is_learning
+from .content_question import is_content_question
 
-# One code-owned registry shared with the actual frontend, never request content.
-REGISTRY = json.loads((Path(__file__).resolve().parents[3] /
-    'frontend/src/features/studio/ai/platformCapabilities.json').read_text(encoding='utf-8'))
+# Package the frontend's code-owned contract with the backend runtime as well.
+REGISTRY = json.loads(Path(__file__).with_name('platform_capabilities.json').read_text(encoding='utf-8'))
 USAGE = re.compile(r'\b(how|where|access|open|use|find|play|start|navigate|help|what is|what are|can i|is|are|tell me|why|show|switch|change)\b', re.I)
 CONTENT = re.compile(r'\b(explain|summari[sz]e|compare|transcript|(?:quiz|assessment|correct|model)\s+answers?|solutions?|write my|do my|submit for me)\b', re.I)
+MAX_CONTENT_QUERY_CHARS = 3000  # Same bound as an accepted chat message.
 
 def normalized(value):
     return re.sub(r'[^\w]+', ' ', value.casefold()).strip()
 
 def platform_features(text):
+    if is_content_question(text): return []
     intent = re.sub(r'\bexplain\s+how(?=\s+(?:to\b|(?:do|can|should) i\b))', 'how', text, flags=re.I)
     if re.search(r'\bwhat (?:is|are)\b.+\b(?:in|from|according to)\b|\bwhat (?:does|do)\b.+\b(?:say|mean|teach|cover)\b', text, re.I): return []
     if not USAGE.search(intent) or CONTENT.search(intent): return []
@@ -36,18 +38,23 @@ def point_for(context, text):
 
 
 def educational_query(messages):
-    """Recognize short teaching questions without a separate model planning call."""
+    """Recognize teaching questions without a separate model planning call."""
     text = messages[-1]['content'].strip() if messages else ''
     text = re.sub(r'^(?:can|could|would) you\s+(?:please\s+)?', '', text, flags=re.I)
     text = re.sub(r"^what['’]s\b", 'what is', text, flags=re.I)
-    if len(text) > 240 or re.search(r'\b(compare|comparison|difference between|summari[sz]e|summary|transcripts?)\b', text, re.I):
+    if len(text) > MAX_CONTENT_QUERY_CHARS or re.search(r'\b(compare|comparison|difference between|summari[sz]e|summary|transcripts?)\b', text, re.I):
+        return None
+    if is_content_question(text):
+        return text
+    if len(text) > 240:
         return None
     if re.search(r'^what (?:is|are) (?:my|the|this|current|selected) (?:week|module|activities|activity|progress|schedule)\b', text, re.I):
         return None
     if re.search(r'\b(example|simpler|simplify|explain that|explain it)\b', text, re.I):
         previous = next((m['content'] for m in reversed(messages[:-1]) if m['role'] == 'user'), '')
-        if previous and educational_query([{'role': 'user', 'content': previous}]):
-            return previous[:240]
+        topic = educational_query([{'role': 'user', 'content': previous}]) if previous else None
+        if topic:
+            return topic
     if (re.search(r'^(?:please\s+)?(?:what (?:is|are)\b|what does\b.+\b(?:mean|stand for|do)\b|define\b|meaning of\b|explain\b|tell me about\b|why\b|how (?:does|do|can|should)\b)', text, re.I)
             or re.search(r'^what\b.*\b(?:case|reading|chapter)\b.*\b(?:illustrate|teach|show)\b',text,re.I)
             or re.fullmatch(r'[A-Z]{2,8}\??', text)):
@@ -55,9 +62,10 @@ def educational_query(messages):
     return None
 
 def teaching_query(messages):
-    """Short teaching turns can retrieve before a single generation request."""
+    """Explicit content questions retain their full query before generation."""
     text=messages[-1]['content'].strip() if messages else ''
-    if not text or len(text)>240 or platform_features(text):
+    if (not text or len(text)>MAX_CONTENT_QUERY_CHARS
+            or (len(text)>240 and not is_content_question(text)) or platform_features(text)):
         return None
     if re.search(r'\b(example|simpler|simplify|explain that|explain it|how does that|why is that)\b',text,re.I):
         prior=next((i for i in range(len(messages)-2,-1,-1) if messages[i]['role']=='user'),None)
@@ -82,7 +90,7 @@ def prepare(tools, messages):
     rows = context['activities']
     point = point_for(context, text)
     # Exact assigned titles/IDs only. Ambiguous or semantic questions still use tools.
-    if re.search(r'\b(open|find|where|show|navigate|access)\b', text, re.I) and not CONTENT.search(text):
+    if re.search(r'\b(open|find|where|show|navigate|access)\b', text, re.I) and not CONTENT.search(text) and not is_content_question(text):
         matches = [a for a in rows if a['available'] and (normalized(a['title']) and normalized(a['title']) in normalized(text)
             or re.search(r'\bid\s*[:=]?\s*' + re.escape(a['id']) + r'(?!\w)', text, re.I))]
         if len(matches) == 1:

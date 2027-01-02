@@ -279,7 +279,7 @@ def allowed_component_setting_keys(
     if frontend_component_type(component_type) in {'live-session', 'video', 'recording-placeholder'}:
         allowed |= RECORDING_SOURCE_SETTING_KEYS
     if frontend_component_type(component_type) == 'live-session':
-        allowed |= LIVE_SESSION_TRACKING_SETTING_KEYS
+        allowed |= LIVE_SESSION_TRACKING_SETTING_KEYS | {'readingWeekApproval', 'readingWeekRequest'}
     return allowed
 
 

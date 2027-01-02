@@ -12,6 +12,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { RowsSkeleton } from '@/components/feature/Skeletons';
 import { toneStyle, type StatusTone } from '@/lib/statusTone';
 import type { LearnerMetrics } from '@/api/learnerMetrics';
+import { dashboardOtjhProgress } from '@/pages/workspace/learner/dashboardOtjhProgress';
 
 export type ProgressTabKey = 'overview' | 'otjh' | 'ksbs';
 
@@ -49,7 +50,7 @@ function ProgressStat({
         <p className="truncate text-[12px] font-semibold text-foreground-500">{label}</p>
         <p className={`mt-1 text-[22px] font-semibold leading-none tabular-nums ${tone === 'neutral' ? 'text-foreground-900' : style.text}`}>{value}</p>
         <ProgressBar percent={percent} tone={percent == null || tone === 'neutral' ? undefined : style.dot} className="mt-2.5" />
-        {caption ? <p className="mt-1.5 truncate text-[12px] leading-snug text-foreground-500">{caption}</p> : null}
+        {caption ? <p className="mt-1.5 text-[12px] leading-snug text-foreground-500">{caption}</p> : null}
       </div>
     </button>
   );
@@ -89,7 +90,8 @@ export function OverviewTab({
     ? (targetHours > 0 && completedHours < targetHours ? 'Needs attention' : 'On track')
     : usesCombinedSubjects ? null : real?.otjhStatus || null;
   const otjhAtRisk = /at risk|attention/i.test(otjhStatus || '');
-  const otjhBehind = Math.max(0, targetHours - completedHours);
+  const canCompare = (!officialHours || officialHours.comparable) && targetHours > 0;
+  const otjhBehind = canCompare ? Math.max(0, targetHours - completedHours) : 0;
 
   const ksbProgress = useKsbProgress(real);
   const ksbTotal = ksbProgress.length;
@@ -130,7 +132,7 @@ export function OverviewTab({
             ? `Target ${formatHoursMinutes(targetHours)}`
             : usesCombinedSubjects
             ? `Across ${subjectCount || 0} subjects`
-            : targetHours > 0
+            : targetHours != null && targetHours > 0
               ? `Target ${formatHoursMinutes(targetHours)}${otjhStatus ? ` · ${otjhStatus}` : ''}`
               : 'No target set yet'}
           onClick={() => onNavigateTab('otjh')}

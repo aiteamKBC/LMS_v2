@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { clearLearningViewSelection, readLearningViewSelection } from '@/features/learning-view/session';
 import StudioLayout from './StudioLayout';
+import type { ReactNode } from 'react';
+
+vi.mock('@/features/learning-view/StudioEligibilityGate', () => ({ StudioEligibilityGate: ({ children }: { children: ReactNode }) => children }));
 
 const mocks = vi.hoisted(() => ({
   logout: vi.fn(),
@@ -75,7 +78,7 @@ describe('Studio shell', () => {
     expect(mobileNavigation).toBeVisible();
     expect(within(mobileNavigation).queryByRole('link', { name: 'Learning Assistant' })).toBeNull();
     expect(within(mobileNavigation).queryByRole('link', { name: 'My Learning' })).toBeNull();
-    for (const name of ['Current week', 'Calendar', 'Reminders', 'Learning Record', 'Assignments', 'Community']) {
+    for (const name of ['Current week', 'Reminders', 'Learning Record', 'Assignments', 'Community']) {
       expect(within(mobileNavigation).queryByRole('link', { name })).toBeNull();
     }
     expect(within(mobileNavigation).queryByText('More in Studio')).toBeNull();
@@ -92,7 +95,7 @@ describe('Studio shell', () => {
     expect(screen.queryByRole('navigation', { name: 'Studio navigation' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Calendar' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Open Studio navigation' }));
-    expect(within(screen.getByRole('dialog', { name: 'Modules & weeks' })).queryByRole('link', { name: 'Calendar' })).toBeNull();
+    expect(within(screen.getByRole('dialog', { name: 'Modules & weeks' })).getByRole('link', { name: 'Calendar' })).toBeVisible();
   });
 
   it('preserves the Assignments route independently of the module-only drawer', () => {

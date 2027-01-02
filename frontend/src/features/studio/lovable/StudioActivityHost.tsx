@@ -42,7 +42,7 @@ export function StudioActivityHost({ activity, week, onClose, roomActivities, on
     : activity.type === 'quiz' ? <Quiz {...props} presentation="reference" quizId={activity.quizId} onBack={onClose} onPhaseChange={phase => setBusyQuiz(phase === 'quiz' || phase === 'reflect')} />
     : activity.type === 'reflection' ? <Reflection {...props} />
     : activity.type === 'video' || activity.type === 'podcast' || activity.type === 'narrated' ? <Media {...props} presentation="reference" />
-    : slides || liveSession ? <Slides studio={{ ...identity, componentId: activity.id, readOnly: !owner, backHref: studioWeekHref(week) }} />
+    : slides || liveSession ? <Slides studio={{ ...identity, componentId: activity.id, readOnly: !owner, backHref: studioWeekHref(week), ...(slides ? { presentationOnly: true } : {}) }} />
     : <div className="p-6"><h2 className="font-display text-2xl">{activity.title}</h2><p className="mt-4">Open this assigned activity using its existing learner workflow.</p>{href && <Link to={href} target="_blank" rel="noopener noreferrer" className="mt-5 inline-flex bg-primary px-4 py-2 text-primary-foreground">Open activity</Link>}</div>;
   if (inline) return <div className="studio-inline-audio"><Suspense fallback={<StudioLoading compact label="Loading recording…" />}>{body}</Suspense><button onClick={onClose} className="mt-3 text-xs underline">Close player</button></div>;
   return <StudioDialog title={activity.title} onClose={close} wide={slides || liveSession}>

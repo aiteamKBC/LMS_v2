@@ -52,7 +52,8 @@ def marking(request, submission_id=None):
         with store.edit(course['accountId'], course['moduleId']) as state:
             # Recheck the current curriculum assignment after taking the lock.
             current, _ = selected_course(request, submission_id)
-            result = review.decide(state, submission_id, payload, request.login_account, current['coach'])
+            save = review.edit_feedback if payload.get('action') == 'edit_feedback' else review.decide
+            result = save(state, submission_id, payload, request.login_account, current['coach'])
         return JsonResponse(result)
     if request.method != 'GET':
         return JsonResponse({'detail': 'Method not allowed.'}, status=405)

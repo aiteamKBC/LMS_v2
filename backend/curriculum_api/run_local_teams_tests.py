@@ -48,6 +48,8 @@ def main():
     parser.add_argument('--suite', action='append', help='Explicit suite label for focused reruns.')
     parser.add_argument('--canonical-marking', action='store_true',
                         help='Provision canonical reflection ownership in the empty disposable test database.')
+    parser.add_argument('--messaging', action='store_true',
+                        help='Enable messaging integration suites on the verified disposable database.')
     args = parser.parse_args()
     cfg = json.loads(args.connection_file.read_text(encoding='utf-8-sig'))
     name = str(cfg.get('dbname', ''))
@@ -89,8 +91,15 @@ def main():
     # Learner's free-course migrations now depend on the intentionally disabled
     # curriculum migration graph. As documented above, this isolated runner
     # provisions current models/fixtures rather than validating migration history.
-    settings.MIGRATION_MODULES = {**settings.MIGRATION_MODULES, 'engagement_api': None, 'learner_api': None}
+    # The derived Studio index depends on both disabled parent graphs and is
+    # outside these fixture-based Teams suites. Its migration guards run in
+    # the separate Studio no-database suites; production history is unchanged.
+    settings.MIGRATION_MODULES = {
+        **settings.MIGRATION_MODULES, 'engagement_api': None,
+        'learner_api': None, 'studio_knowledge_index': None,
+    }
     settings.TEST_RUNNER = 'login.test_runner.EnrolmentTestRunner'
+    settings.MESSAGING_TEST_ISOLATED = args.messaging
 
     original_connect = psycopg.Connection.connect
     def local_database_only(conninfo='', **kwargs):

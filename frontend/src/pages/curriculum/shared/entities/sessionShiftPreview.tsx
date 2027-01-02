@@ -89,7 +89,7 @@ export function WeekHolidayNotice({
           <AppIcon className="ri-arrow-down-s-line shrink-0 transition-transform group-open:rotate-180" />
         </summary>
       <div className="mt-2 space-y-1 border-t border-background-200 pt-2 text-[13px] leading-6">
-      {slot.cause === 'holiday-week' && <p>No live sessions are added automatically this week. You can add materials, other components or a live session manually.</p>}
+      {slot.cause === 'holiday-week' && <p>Reading week. Materials remain available. A live session needs staff confirmation for an eligible teaching date.</p>}
       <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-semibold text-foreground-700">
         <span>Heads up: this week falls on a holiday</span>
         {!shownAbove && slotDate && (

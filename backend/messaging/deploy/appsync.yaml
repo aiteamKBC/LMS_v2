@@ -1,0 +1,87 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Realtime delivery for LMS messaging (AppSync Event API and its token check). See README.md.
+
+Parameters:
+  RealtimeSecret:
+    Type: String
+    NoEcho: true
+    MinLength: 32
+    Description: The same value as MESSAGING_REALTIME_SECRET on the LMS server.
+  ServerRoleName:
+    Type: String
+    Description: Name (not ARN) of the ECS task role the LMS API services run as. It is allowed to publish.
+
+Resources:
+  AuthorizerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+
+  Authorizer:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.13
+      Handler: authorizer.handler
+      Code: authorizer.py
+      Role: !GetAtt AuthorizerRole.Arn
+      Timeout: 5
+      MemorySize: 128
+      Environment:
+        Variables:
+          MESSAGING_REALTIME_SECRET: !Ref RealtimeSecret
+
+  AuthorizerPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref Authorizer
+      Principal: appsync.amazonaws.com
+      SourceArn: !GetAtt Api.ApiArn
+
+  Api:
+    Type: AWS::AppSync::Api
+    Properties:
+      Name: lms-messaging
+      EventConfig:
+        AuthProviders:
+          - AuthType: AWS_LAMBDA
+            LambdaAuthorizerConfig:
+              AuthorizerUri: !GetAtt Authorizer.Arn
+              AuthorizerResultTtlInSeconds: 0
+          - AuthType: AWS_IAM
+        ConnectionAuthModes:
+          - AuthType: AWS_LAMBDA
+        DefaultPublishAuthModes:
+          - AuthType: AWS_IAM
+        DefaultSubscribeAuthModes:
+          - AuthType: AWS_LAMBDA
+
+  Namespace:
+    Type: AWS::AppSync::ChannelNamespace
+    Properties:
+      ApiId: !GetAtt Api.ApiId
+      Name: messaging
+
+  PublishPolicy:
+    Type: AWS::IAM::RolePolicy
+    Properties:
+      RoleName: !Ref ServerRoleName
+      PolicyName: lms-messaging-publish
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: appsync:EventPublish
+            Resource: !Sub ${Api.ApiArn}/channelNamespace/messaging
+
+Outputs:
+  AppSyncHost:
+    Description: The value for MESSAGING_APPSYNC_HOST on the LMS server.
+    Value: !GetAtt Api.Dns.Http

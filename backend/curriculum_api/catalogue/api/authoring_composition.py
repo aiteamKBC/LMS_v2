@@ -175,7 +175,7 @@ MODULE_ARCHIVED_SAVE_REFUSED = (
 
 
 @with_course_storage
-def save_module_authoring_structure(module_catalogue_id, payload, *, repair_links=True, write_changed_only=False, light=False, stored_rows=None, stored_structure=None, build_result=True, _legacy_live_ids=None, defer_invalidation=False):
+def save_module_authoring_structure(module_catalogue_id, payload, *, repair_links=True, write_changed_only=False, light=False, stored_rows=None, stored_structure=None, build_result=True, _legacy_live_ids=None, defer_invalidation=False, exception_request=None):
     from curriculum_api.catalogue.application.module_authoring import save_module_authoring_structure as implementation
     def refresh_totals(*args, **kwargs):
         from curriculum_api.catalogue.infrastructure.course_storage_writes import refresh_totals as operation
@@ -194,7 +194,7 @@ def save_module_authoring_structure(module_catalogue_id, payload, *, repair_link
         from curriculum_api.teams_external_calendar import manual_link_settings as operation
         return operation(*args, **kwargs)
     return implementation(
-        module_catalogue_id, payload, repair_links=repair_links, write_changed_only=write_changed_only, light=light, stored_rows=stored_rows, stored_structure=stored_structure, build_result=build_result, _legacy_live_ids=_legacy_live_ids,
+        module_catalogue_id, payload, repair_links=repair_links, write_changed_only=write_changed_only, light=light, stored_rows=stored_rows, stored_structure=stored_structure, build_result=build_result, _legacy_live_ids=_legacy_live_ids, exception_request=exception_request,
         AUTHORING_ADVANCED_TABLE=AUTHORING_ADVANCED_TABLE,
         AUTHORING_COMPLETION_TABLE=AUTHORING_COMPLETION_TABLE,
         AUTHORING_COMPONENTS_TABLE=AUTHORING_COMPONENTS_TABLE,

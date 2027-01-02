@@ -409,10 +409,15 @@ class CoachAuthorizationSecurityTests(CoachTransactionTestCase):
             )
 
         self.assertEqual(response.status_code, 404)
-        self.assertEqual(cursor.execute.call_count, 1)
-        update_sql = cursor.execute.call_args.args[0].lower()
-        self.assertIn("update", update_sql)
-        self.assertIn("learner_id = any", update_sql)
+        updates = cursor.execute.call_args_list
+        self.assertEqual(len(updates), 2)
+        for update, field in zip(updates, ("full_submission", "status")):
+            with self.subTest(field=field):
+                sql, params = update.args
+                sql = sql.lower().strip().replace('"', '')
+                self.assertRegex(sql, rf'^update learner\.learning_reflection_submissions\s+set {field}\s*=')
+                self.assertRegex(sql, r'where\s+id\s*=\s*%s\s+and\s+learner_id\s*=\s*any\(%s\)')
+                self.assertEqual(params[-2:], [submission_id, [101]])
 
     @patch("coach_api.views.sync_calendar_event_to_graph")
     @patch("coach_api.views.fetch_caseload_learner_profiles")

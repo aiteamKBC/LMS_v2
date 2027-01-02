@@ -1,3 +1,8 @@
+from . import monthly_submission
+from . import owned_timing, weekly_reading, reading_workspaces
+from .studio_ai.views import chat as studio_ai_chat
+from .studio_guidance import studio_guidance
+from .studio_points import studio_points
 from . import working_hours_holidays
 from . import reward_tracking
 from . import owned_timing, weekly_reading
@@ -26,8 +31,6 @@ from .dashboard_metrics import learner_metrics
 from .overall_otjh import learner_overall_otjh
 from .overview_week import overview_week
 from .web_week_points import web_points
-from .studio_guidance import studio_guidance
-from .studio_points import studio_points
 from .rewards_summary import learner_rewards_summary
 from .profile_photo import learner_profile_photo
 from .attendance_lectures import attendance_lectures
@@ -36,12 +39,12 @@ from .attendance_confirmation import confirm_attendance
 from .meeting_attendance import meeting_attendance, confirm_meeting_attendance
 from .attendance_mode import attendance_mode, attendance_modes, review_attendance_mode
 from .first_session_bookings import first_session_bookings
+from .group_checks import group_checks, retry_group_check
 from .first_login_details import first_login_details
 from .review_sessions import learner_review_sessions
 
 from . import certificates, monthly_assignment, legacy_assignments, quiz_reading, review_history
 from . import historical_evidence
-from . import monthly_submission
 from . import mobile_absence
 from .dashboard_header import dashboard_header, dashboard_bootstrap
 from .dashboard_weekly import dashboard_weekly
@@ -57,13 +60,20 @@ from .assignment_answer_import import import_assignment_answer
 from . import reading_workspaces
 from . import user_archive
 from . import learner_access
+from .feedback_updates import feedback_updates
+from .learner_presentation import learner_presentation_settings
+from .required_activity_presentation import weekly_learning_presentation, my_learning_presentation, dashboard_weekly_presentation
 
 from curriculum_api import session_results
 from .session_recovery import link_catchup
 
-from .studio_ai.views import chat as studio_ai_chat
 
 urlpatterns = [
+    path('enrolment-users/<int:pk>/presentation-settings/', learner_presentation_settings, name='learner-presentation-settings'),
+    path('weekly-presentation/<str:kind>/<int:pk>/', weekly_learning_presentation, name='weekly-learning-presentation'),
+    path('dashboard-weekly-presentation/<str:kind>/<int:pk>/', dashboard_weekly_presentation, name='dashboard-weekly-presentation'),
+    path('my-learning-presentation/<str:kind>/<int:pk>/modules/<path:subject_id>/', my_learning_presentation, name='my-learning-presentation'),
+    path('feedback-updates/<str:kind>/<int:pk>/', feedback_updates, name='learner-feedback-updates'),
     path('studio/<str:kind>/<int:pk>/ai/', studio_ai_chat, name='studio-ai-chat'),
     path('web-points/<str:kind>/<int:pk>/', web_points, name='learner-web-points'),
     path('reading/ocr/csrf/', reading_ocr.reading_ocr_csrf),
@@ -122,6 +132,8 @@ urlpatterns = [
     path("tutor-learners/", views.tutor_learners, name="tutor-learners"),
     # Enrolment workspace: every learner's first-session booking, read only.
     path("first-session-bookings/", first_session_bookings, name="first-session-bookings"),
+    path("group-checks/", group_checks, name="group-checks"),
+    path("group-checks/<int:pk>/retry/", retry_group_check, name="group-check-retry"),
     path("first-login-details/<int:pk>/", first_login_details, name="first-login-details"),
     path("enrolment-users/", views.enrolment_users, name="enrolment-users"),
     path("enrolment-users/import-template/", learner_import.import_template, name="enrolment-users-import-template"),

@@ -170,13 +170,14 @@ def official_evidenced_codes_sql():
         GROUP BY entry.learner_id,d.ksb_code'''
 
 
-def point_counts_sql():
+def point_counts_sql(*, exclude_native=False):
     """Existing accepted-evidence point formula over canonical eligible links."""
+    excluded = "AND NOT (p.id=ANY(%s))" if exclude_native else ""
     return f'''WITH canonical AS (
         SELECT p.id,p.learner_id,p.accepted,p.activity_status,
             p.free_course_ref,p.free_component_ref
         FROM "Learner".learner_progress_entries p
-        WHERE p.learner_id=%s AND p.deleted_at IS NULL
+        WHERE p.learner_id=%s AND p.deleted_at IS NULL {excluded}
     ), links AS (
         SELECT DISTINCT ON (k.ksb_code,p.id) k.ksb_code AS code,p.id,
             k.ksb_description AS description,k.position,p.accepted,

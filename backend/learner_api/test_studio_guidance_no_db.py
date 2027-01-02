@@ -13,6 +13,7 @@ from . import studio_guidance as guidance
 @override_settings(ROOT_URLCONF='config.urls')
 class StudioGuidanceTests(SimpleTestCase):
     def setUp(self):
+        self.assigned = self.enterContext(patch("learner_api.studio_scope.assigned_component_ids", return_value=["G", "R"]))
         self.enterContext(patch.dict(os.environ, {'LEARNER_API_REQUIRE_AUTH': '1'}))
         self.owner = self.enterContext(patch.object(guidance.canonical_learning, 'require_profile',
             return_value={'id': 70, 'enrolment_id': 7, 'learner_type': 'commercial'}))

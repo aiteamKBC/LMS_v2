@@ -15,6 +15,7 @@ import {
   uploadComponentFile,
 } from '@/pages/curriculum/shared/componentUploadPolicy';
 import { hoursToRoundedMinutes, roundedMinutesToHours } from '@/lib/format';
+import { assertSavedExceptions, blockedException, exceptionalDate } from './readingWeek';
 import { relinkCopiedComponents, withoutRecordingLink } from '@/pages/curriculum/shared/entities/liveSessionRecordingLink';
 import { reviewCalendar } from '../teams-meetings/calendarReview';
 import { normalizedClock } from '../teams-meetings/calendarTime';
@@ -815,12 +816,14 @@ export function moduleTeamsPlannedSessions(
     // and the authored order is the deterministic one both ends already share.
     live.forEach((component, index) => {
       const settings = component.settings || {};
-      if (closed && !settings.sessionScheduleWeekId) return;
+      const exception = exceptionalDate(component, false, module);
+      if (settings.readingWeekRequest || (settings.readingWeekApproval && blockedException(plan, exception))) return;
+      if (closed && !settings.sessionScheduleWeekId && !exception) return;
       // The component's own stamp answers for a planned session when the plan
       // could not be read at all -- the caller passes `null` on a failed load
       // -- which is the one case where that stamp is the best answer available.
-      const date = componentScheduleSlot(module, component, weekIndex, index, liveDatesByWeek) || trimmed(settings.sessionDate);
-      if (plan?.closedWeeks?.some(window => date >= window.startDate && date <= window.endDate)) return;
+      const date = exception || componentScheduleSlot(module, component, weekIndex, index, liveDatesByWeek) || trimmed(settings.sessionDate);
+      if (!exception && plan?.closedWeeks?.some(window => date >= window.startDate && date <= window.endDate)) return;
       const planned = plan?.sessions.find(session => session.date === date);
       const { startTime, durationMinutes } = liveSessionClock(module, settings, date, week, planned);
       sessions.push({
@@ -1223,7 +1226,7 @@ export function moduleLiveSessionDateDrift(
 export function applyModuleWeekSessionPlan(
   module: ModuleCatalogueItem,
   plan: ModuleWeekSessionPlan,
-  options: { followEndDate?: boolean } = {},
+  options: { followEndDate?: boolean; stored?: Record<string, unknown> } = {},
 ): ModuleCatalogueItem {
   const sessions = plan?.sessions || [];
   const studyWeeks = Array.isArray(plan?.weeks) ? plan.weeks : [];
@@ -1249,11 +1252,16 @@ export function applyModuleWeekSessionPlan(
       const settings = component.settings || {};
       const scheduleClosed = settings.sessionScheduleWeekId
         ? closedWeeks.has(trimmed(settings.sessionScheduleWeekId)) : liveSessionsClosed;
-      if (!scheduleClosed) return true;
+      if (!scheduleClosed || options.stored?.[component.id] || exceptionalDate(component, true)) return true;
       return Boolean(settings.teamsOccurrenceId || settings.extraTeamsMeetingUrl
         || (settings.teamsLiveSessionId && Number(settings.teamsSessionNumber || 0) > 0));
     });
-    let components = openComponents.length === week.components.length ? week.components : openComponents;
+    const removed = new Set(week.components.filter(item => item.type === 'live-session' && !openComponents.includes(item)).map(item => item.id));
+    let components = removed.size ? openComponents.map(item => {
+      if (item.type !== 'recording-placeholder' || item.settings.linkedLiveSessionModuleId
+        || !removed.has(String(item.settings.linkedLiveSessionComponentId))) return item;
+      return { ...item, settings: withoutRecordingLink(item.settings) };
+    }) : week.components;
     const liveComponents = components.filter(component => component.type === 'live-session');
     const slots = slotsByWeek[weekIndex] || [];
     const firstSession: ModuleWeekSessionPlan['sessions'][number] | undefined = slots[0];
@@ -1288,7 +1296,8 @@ export function applyModuleWeekSessionPlan(
       });
       let componentsMoved = false;
       const plannedComponents = components.map(component => {
-      if (component.type !== 'live-session') return component;
+        if (component.type !== 'live-session') return component;
+        if (exceptionalDate(component, true)) return component;
         const planned = plannedByComponentId.get(component.id);
         if (!planned?.date) return component;
         const settings = component.settings || {};
@@ -1370,7 +1379,10 @@ export function applyModuleWeekSessionPlan(
     const confirmedInDelivery = confirmedDate && /^\d{4}-\d{2}-\d{2}$/.test(confirmedDate)
       && (!module.startDate || confirmedDate >= module.startDate)
       && (!module.endDate || confirmedDate <= module.endDate);
-    if (confirmedInDelivery) {
+    if (firstLive && exceptionalDate(firstLive, true, module)) {
+      sessionDate = exceptionalDate(firstLive, true, module);
+      sessionDay = trimmed(firstLive.settings.sessionDay);
+    } else if (confirmedInDelivery) {
       // The heading follows the confirmed meeting, whose numbering may
       // exclude reading weeks. Calendar sync still reports schedule drift.
       sessionDate = confirmedDate;
@@ -2200,6 +2212,8 @@ export function independentCopySettings(
   // A parallel copy can retain dates, but its week ids are independent.
   delete next.sessionScheduleWeekId;
   delete next.sessionScheduleSlot;
+  delete next.readingWeekRequest;
+  delete next.readingWeekApproval;
   if (!options.keepDates) SESSION_DATE_SETTING_KEYS.forEach(key => { delete next[key]; });
   return next;
 }
@@ -3189,6 +3203,7 @@ export async function saveModuleStructure(
   // a save that left the previous weeks in the cache would have the builder
   // re-read what it had just replaced.
   invalidateCurriculumCacheByEntity('module');
+  assertSavedExceptions(recalculated, saved);
   return saved;
 }
 

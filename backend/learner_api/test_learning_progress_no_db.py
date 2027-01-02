@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
 
-from . import home_progress, learning_progress, my_learning
+from . import home_progress, learning_plan, learning_progress, my_learning, training_plan_dashboard
 
 
 def learning_context():
@@ -152,8 +152,18 @@ class LearningProgressTests(SimpleTestCase):
              patch('learner_api.my_learning_activity.card_teaching_activity', return_value={}), \
              patch.object(my_learning, 'with_legacy_targets', return_value={}), \
              patch.object(my_learning, 'upcoming_links', return_value=[]), \
-             patch.object(my_learning.canonical, 'targets_for', return_value={}):
-            catalogue = my_learning.read_catalogue(source, 'commercial', owner)
+             patch.object(my_learning, 'journal_enabled', return_value=True), \
+             patch.object(training_plan_dashboard, 'plan_planned_hours') as plan_hours:
+            for stored, curriculum, expected in ((580, 135.5, 580), (0, 135.5, 0), (None, 135.5, None),
+                                                  (None, None, None)):
+                with self.subTest(stored=stored, curriculum=curriculum):
+                    plan_hours.reset_mock(return_value=True)
+                    plan_hours.return_value = curriculum
+                    catalogue = my_learning.read_catalogue(
+                        source, 'commercial', {**owner, 'programme_planned_hours': stored},
+                    )
+                    self.assertEqual(catalogue['otjh']['planned'], expected)
+                    plan_hours.assert_not_called()
             shared = learning_progress.read_learning_progress(source,
                 SimpleNamespace(pk=17, enrolment_id=201), owner=owner)
         visible = [c for c in catalogue['modules'] if not c.get('freeCourseId')]
@@ -280,7 +290,7 @@ class LearningProgressTests(SimpleTestCase):
     def test_empty_modules_are_not_completed_and_missing_group_parent_retains_history(self):
         cards = [{'id': 'current:EMPTY', 'title': 'Empty', 'activityCount': 0, 'completedActivityCount': 0, 'progress': 0},
                  {'id': 'legacy:1', 'title': 'Old', 'activityCount': 1, 'completedActivityCount': 1,
-                  'progress': 100, 'previousLearningFor': 'current:absent'}]
+                  'progress': 100, 'previousLearningFor': 'current:absent', 'replacementHistory': True}]
         before = deepcopy(cards)
         result = learning_progress.catalogue_progress(cards)
         self.assertEqual(result['moduleTotals'], {'completed': 1, 'total': 2})
@@ -335,14 +345,99 @@ class LearningProgressTests(SimpleTestCase):
 
 
 class HomeProgrammeProgressTests(SimpleTestCase):
+    def test_home_counts_assigned_history_once_without_adding_unassigned_aptem_modules(self):
+        # Merge requirement: retain dev's assigned catalogue, not main's implicit
+        # Aptem denominator. Historical cards still contribute their activity work.
+        cards = [
+            dict(id='current:M1', title='Current', activityCount=2, completedActivityCount=2, progress=100),
+            dict(id='legacy:50', title='History', activityCount=2, completedActivityCount=1, progress=50),
+            dict(id='legacy:53', title='Replacement', activityCount=1, completedActivityCount=1,
+                 progress=100, previousLearningFor='current:M1', replacementHistory=True),
+        ]
+        snapshot = learning_progress.catalogue_progress(cards)
+        snapshot['freeCourses'] = {'modules': {'completed': 0, 'total': 1}}
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind), patch.object(learning_plan, 'read_aptem_subject_rows') as aptem:
+                result = self.read_canonical_home(snapshot=snapshot, kind=kind)
+                self.assertEqual(result['modules'], {'completed': 1, 'total': 2})
+                self.assertEqual(result['activities'], {'completed': 4, 'total': 5})
+                self.assertEqual(result['freeCourses'], snapshot['freeCourses'])
+                aptem.assert_not_called()
+
+    def test_home_free_course_changes_do_not_invent_programme_assignments(self):
+        for free_total in (0, 1, 2):
+            with self.subTest(free_total=free_total):
+                snapshot = {'activities': {'completed': 2, 'total': 4},
+                            'moduleTotals': {'completed': 1, 'total': 2},
+                            'freeCourses': {'modules': {'completed': 0, 'total': free_total}}}
+                result = self.read_canonical_home(snapshot=snapshot)
+                self.assertEqual(result['modules'], {'completed': 1, 'total': 2})
+                self.assertEqual(result['activities'], {'completed': 2, 'total': 4})
+                self.assertEqual(result['freeCourses'], snapshot['freeCourses'])
+
+    def test_home_respects_explicit_module_selections(self):
+        snapshot = {'moduleTotals': {'completed': 1, 'total': 1},
+                    'activities': {'completed': 2, 'total': 2}}
+        with patch.object(learning_plan, 'read_aptem_subject_rows') as read:
+            result = self.read_canonical_home(snapshot=snapshot)
+        self.assertEqual(result['modules'], snapshot['moduleTotals'])
+        read.assert_not_called()
+
+    def test_home_does_not_add_live_credit_again_to_the_accepted_ledger(self):
+        # Dev's accepted Monthly Logs ledger owns hours. Component-level live
+        # credits cannot be added a second time to an already reconciled total.
+        with patch('learner_api.live_session_progress.read_live_credits') as credits:
+            result = self.read_canonical_home(actual=2.5, planned=10)
+        self.assertEqual(result['otjh']['actual'], 2.5)
+        self.assertEqual(result['otjh']['percent'], 25)
+        credits.assert_not_called()
+
     def test_home_uses_catalogue_counts_including_undated_and_preserves_other_metrics(self):
         for kind, source_id, owner_id in (('commercial', 401, 51), ('apprenticeship', 402, 52)):
             for status in ('ready', 'empty'):
                 with self.subTest(kind=kind, source_id=source_id, status=status):
                     self.assert_home_progress(kind, source_id, owner_id, status)
 
+    def test_home_keeps_canonical_hours_and_monthly_accepted_snapshot(self):
+        with patch.object(training_plan_dashboard, 'plan_planned_hours') as curriculum:
+            for planned in (580, 0, None):
+                with self.subTest(planned=planned):
+                    result = self.read_canonical_home(actual=10, planned=planned)
+                    self.assertEqual(result['otjh']['planned'], planned)
+                    self.assertEqual(result['otjh']['actual'], 10)
+                    self.assertEqual(result['otjh']['percent'], round(1000 / planned, 2) if planned else None)
+            curriculum.assert_not_called()
+        result = self.read_canonical_home(actual=10, planned=580,
+            monthly={'training_plan_totals': {'accepted_hours': 12}})
+        self.assertEqual(result['otjh']['planned'], 580)
+        self.assertEqual(result['otjh']['actual'], 12)
+        self.assertEqual(result['otjh']['percent'], round(1200 / 580, 2))
+
+    def read_canonical_home(self, *, snapshot=None, kind='commercial', actual=0, planned=10, monthly=None):
+        owner = {'id': 51, 'programme_planned_hours': planned}
+        source = SimpleNamespace(pk=401, learner_type=kind, aptem_id='AP-401', _canonical_profile=owner)
+        snapshot = snapshot or {'moduleTotals': {'completed': 0, 'total': 0},
+                                'activities': {'completed': 0, 'total': 0}}
+        with patch.object(home_progress, '_group_dates', return_value=(None, None, None)), \
+             patch.object(home_progress, 'connections', {'enrolment': MagicMock()}), \
+             patch.object(home_progress, 'rows', return_value=[]), \
+             patch.object(home_progress, 'lecture_register', return_value=[]), \
+             patch('learner_api.home_free_courses.actual_hours', return_value=0), \
+             patch('learner_api.monthly_actuals.monthly_snapshot', return_value=monthly), \
+             patch.object(learning_progress, 'read_learning_progress', return_value=snapshot) as shared:
+            result = home_progress.read_home_progress(source, kind, [], [], [], [], date(2026, 1, 1),
+                canonical_metrics={'programme': {'status': 'ready'}, 'otjh': {'actual': actual, 'planned': planned}},
+                canonical_records=[], visible_catalogue=True)
+        shared.assert_called_once()
+        self.assertEqual(shared.call_args.kwargs['owner'], owner)
+        self.assertEqual(shared.call_args.args[1].pk, 51)
+        self.assertEqual(shared.call_args.args[1].enrolment_id, 401)
+        self.assertTrue(shared.call_args.kwargs['include_free_courses'])
+        return result
+
     def assert_home_progress(self, kind, source_id, owner_id, status):
-        source = SimpleNamespace(pk=source_id, learner_type=kind, _canonical_profile={'id': owner_id})
+        owner = {'id': owner_id, 'programme_planned_hours': 10}
+        source = SimpleNamespace(pk=source_id, learner_type=kind, _canonical_profile=owner)
         cursor = MagicMock()
         connection = SimpleNamespace(cursor=lambda: cursor)
         home = {'period': {'start': None, 'end': '2026-01-01'}, 'activities': None,
@@ -371,7 +466,7 @@ class HomeProgrammeProgressTests(SimpleTestCase):
         for field in ('period', 'assignments', 'lectures', 'undatedActivities'):
             self.assertEqual(result[field], home[field])
         shared.assert_called_once()
-        self.assertEqual(shared.call_args.kwargs['owner'], {'id': owner_id})
+        self.assertEqual(shared.call_args.kwargs['owner'], owner)
         self.assertEqual(shared.call_args.args[1].enrolment_id, source_id)
         self.assertEqual(shared.call_args.args[1].pk, owner_id)
         self.assertTrue(shared.call_args.kwargs['include_free_courses'])

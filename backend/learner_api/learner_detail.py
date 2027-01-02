@@ -1984,7 +1984,7 @@ def _resolve_from_master(modules, weeks, components, assigned_modules=None, *, c
                 # settings for individual keys. URL presence (the video removal
                 # rule), titles, quiz identity and all scheduling settings stay.
                 settings_sql = ("CASE WHEN jsonb_typeof(settings_json::jsonb)='object' THEN "
-                    "settings_json::jsonb - ARRAY['lessonContent','speakerNotes','readingContent',"
+                    "settings_json::jsonb - ARRAY['lessonContent','speakerNotes','readingContent','transcript',"
                     "'assignmentTopics','assignmentBrief','assignmentContent','submissionInstructions',"
                     "'componentFiles','reflectionPrompt','podcastReflectionQuestion',"
                     "'readingReflectionPrompts','learnerGuidance','legacySettings'] "
@@ -2970,7 +2970,7 @@ def _official_planned_hours(learner_profile, linked_profile_ids, pk):
 
 
 def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_view=False,
-                         activity_component_id=None, optimize_quiz_read=False, selected_quiz_only=False):
+                         activity_component_id=None, optimize_quiz_read=False, selected_quiz_only=False, studio_presentation_module=None):
     """The learner's full workspace payload for one already-loaded source row.
 
     Split out of the view so other callers can serve the same shape behind their
@@ -2978,6 +2978,8 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
     plan, hours and KSBs without reimplementing any of this. Raises DatabaseError;
     callers decide what that means for their response.
     """
+    if studio_presentation_module is not None and not (read_only and activity_component_id):
+        raise ValueError('A Studio presentation requires an assigned read-only activity.')
     optimized_quiz_read = bool(quiz_view and read_only and optimize_quiz_read)
     if selected_quiz_only and not (optimized_quiz_read and activity_component_id):
         raise ValueError('A selected quiz read requires a read-only assigned component.')
@@ -3059,14 +3061,14 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
         **({"batch_ksb_mappings": True, "expected_otjh": True,
             "quiz_otjh_values": quiz_otjh_values} if optimized_quiz_read else {}),
         **({"strict": True} if activity_component_id else {}),
-        **({"selected_component_ids": [activity_component_id]} if selected_quiz_only else {}),
+        **({"selected_component_ids": [activity_component_id]} if selected_quiz_only or studio_presentation_module is not None else {}),
     )
     detail["components"] = _apply_programme_assignment_template(
         detail["components"], getattr(source, "programme", "")
     )
     detail["components"], detail["totalExpectedOtjh"] = _annotate_otjh(
         detail["components"], **({'known_by_id': quiz_otjh_values} if optimized_quiz_read else {}))
-    if not selected_quiz_only:
+    if not selected_quiz_only and studio_presentation_module is None:
         detail["week"], detail["components"] = _append_week_quizzes(
             detail["week"], detail["components"], assigned_modules=resolution_assignments,
         )
@@ -3140,7 +3142,7 @@ def build_learner_detail(source, pk, *, compact=False, read_only=False, quiz_vie
 
     from .live_session_progress import read_live_credits, supplement_component_progress
     from .attendance_learning import annotate_learning, with_learning_requirements
-    lecture_credits = read_live_credits(source, components=(
+    lecture_credits = [] if studio_presentation_module is not None else read_live_credits(source, components=(
         _activity_module_components(detail['components'], activity_component_id)
         if activity_component_id else detail['components']),
         **({'manual_context': manual_context} if activity_component_id or optimized_quiz_read else {}))
@@ -3240,6 +3242,14 @@ def learner_detail(request, kind, pk):
             "learner_detail.source", exc, kind, pk, LEARNER_DETAIL_UNAVAILABLE)
 
     try:
+        if request.GET.get('content') == 'studio-presentation':
+            component_id = _s(request.GET.get('component_id'))
+            if not component_id:
+                return _error('An assigned activity identity is required.', 400)
+            from .studio_activity import read_studio_activity
+            response = JsonResponse(read_studio_activity(source, pk, component_id))
+            response['Cache-Control'] = 'private, no-store'
+            return response
         if request.GET.get('content') == 'studio-quiz':
             component_id = _s(request.GET.get('component_id'))
             quiz_id = _s(request.GET.get('quiz_id'))

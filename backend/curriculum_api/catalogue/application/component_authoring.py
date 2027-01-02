@@ -183,6 +183,15 @@ def save_component_builder_payload(
                     and not existing_row.get('deleted_at')
                     and clean_str(existing_row.get('week_id')) == week_id
                     and clean_str(existing_row.get('module_catalogue_id')) == module_catalogue_id)
+        # Only an authorized module save can issue or withdraw an exception.
+        settings.pop('readingWeekRequest', None)
+        settings.pop('readingWeekApproval', None)
+        previous = component_builder_settings(existing_row) if existing_row else {}
+        if previous.get('readingWeekApproval'):
+            if not retained or settings.get('sessionDate') != previous.get('sessionDate'):
+                raise ModuleAuthoringValidationError([{'path': 'settings.sessionDate', 'message':
+                    'Review this reading week exception in Module Builder before changing the date.'}])
+            settings['readingWeekApproval'] = previous['readingWeekApproval']
         if not retained:
             week_rows = active_week_rows(authoring_fetch_all(
                 AUTHORING_WEEKS_TABLE, 'module_catalogue_id = %s', [module_catalogue_id], 'display_order, week_number, id'))

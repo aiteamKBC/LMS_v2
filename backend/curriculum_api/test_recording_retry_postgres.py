@@ -71,7 +71,7 @@ class SessionQueuePostgresTests(TestCase):
                 patch.object(worker, 'reconcile_component_links'), \
                 patch.object(worker, 'sync_post_lecture_feedback'), \
                 patch.object(worker, 'sync_unmatched_attendance'), \
-                patch('curriculum_api.session_attachment_import.sync_series_attachments', return_value=[]), \
+                patch('curriculum_api.meetings.infrastructure.session_attachment_import.sync_series_attachments', return_value=[]), \
                 patch('curriculum_api.session_captions.sync_pending_captions'), \
                 patch('curriculum_api.views.curriculum_teams_meeting_artifacts',
                       return_value=JsonResponse({'errors': []})) as sync:

@@ -108,7 +108,11 @@ def _matching_alternative_series(original_session, original_module, modules, ses
 
 
 def _local(value):
-    return timezone.localtime(value) if value and timezone.is_aware(value) else value
+    if value is None:
+        return None
+    if timezone.is_naive(value):
+        value = timezone.make_aware(value, datetime_timezone.utc)
+    return timezone.localtime(value)
 
 
 def _future_instant(value, now=None) -> bool:

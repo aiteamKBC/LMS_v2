@@ -1,3 +1,5 @@
+Main branch port: fresh installations are now owned by `learner_api.0030_studio_reading_workspaces`. Review its migration plan and target before applying. The SQL proposal below remains reference material and must not be run separately. Existing tables require schema/history reconciliation.
+
 # Reading workspace schema contract and provisioning proposal
 
 Verified 2026-12-08 using catalogue-only SELECTs on project `green-term-97168878`,

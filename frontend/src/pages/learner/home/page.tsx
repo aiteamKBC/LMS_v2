@@ -9,13 +9,14 @@ import { apprenticeHomeRedirect, isFreshStatus, isOnboardingStatus } from '@/hoo
 import { useFirstLoginDetailsRedirect } from '@/hooks/useFirstLoginDetailsRedirect';
 import { useResolvedLearner } from '@/hooks/useMyLearner';
 import { upcomingSchedule, homeSummary } from '@/api/learnerOverview';
+import { feedbackUpdateDetail, feedbackUpdateHref, feedbackUpdates, feedbackUpdateTitle } from '@/api/feedbackUpdates';
 import { feedbackApi } from '@/api/feedback';
 import type { LearnerKind } from '@/api/learnerDetail';
 import { LearnerLoadError } from '@/components/feature/LearnerLoadError';
 import { SupportChatWidget } from '@/components/SupportChatWidget';
 import { learnerHref } from '@/lib/learnerRoutes';
 import { LEARNER_FEEDBACK_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from '@/lib/featureFlags';
-import { homeActions, greeting, homeUpcomingEvents, withLearner } from './homeData';
+import { homeActions, greeting, homeUpcomingEvents, withLearner, type HomeEvent } from './homeData';
 import { ReferenceIcon } from './ReferenceIcon';
 import { SkeletonBlock } from '@/components/feature/Skeletons';
 import { ProgressCard } from './ProgressCard';
@@ -111,6 +112,7 @@ function LearnerHome({ kind, id, preview = false }: { kind?: LearnerKind; id?: s
   const feedbackEnabled = LEARNER_FEEDBACK_ENABLED || LEARNER_POST_LECTURE_FEEDBACK_ENABLED;
   const loadFeedbackCount = feedbackEnabled && ready && (preview || kind === 'commercial' || (!onboarding && !fresh));
   const schedule = useLiveLearnerRead(kind, id, loadCards, upcomingSchedule.read, upcomingSchedule.peek);
+  const feedbackRead = useLiveLearnerRead(kind, id, loadCards, feedbackUpdates.read, feedbackUpdates.peek);
   const week = useLiveLearnerRead(kind, id, loadCards, homeSummary.read, homeSummary.peek);
   const freeProgress = useLiveLearnerRead(kind, id, loadCards, freeCourseProgress.read, freeCourseProgress.peek);
   const lectureRead = useLectureProgress(kind, id, loadCards);
@@ -140,11 +142,14 @@ function LearnerHome({ kind, id, preview = false }: { kind?: LearnerKind; id?: s
   const firstName = name.split(/\s+/)[0];
   const events = homeUpcomingEvents(schedule.error ? null : schedule.data, now, kind, id)
     .map(event => ({ ...event, href: link(event.href) }));
+  const feedbackEvents: HomeEvent[] = (feedbackRead.error ? [] : feedbackRead.data?.updates ?? []).map(update => ({
+    id: `feedback-${update.id}`, kind: 'feedback', title: feedbackUpdateTitle(update), date: update.updatedAt,
+    detail: feedbackUpdateDetail(update), href: feedbackUpdateHref(update, kind, id) }));
   return <div className={styles.home}>
     <a href="#student-main" className={styles.skip}>Skip to main content</a>
     <StudentHomeHeader key={`${account.id}:${kind}:${id}`} name={name} homeHref={homeHref}
-      identity={`${account.id}:${kind}:${id}`} events={events} loading={schedule.loading}
-      error={!!schedule.error} onRetry={schedule.refresh}
+      identity={`${account.id}:${kind}:${id}`} events={[...feedbackEvents, ...events]} loading={schedule.loading || feedbackRead.loading}
+      error={!!schedule.error || !!feedbackRead.error} onRetry={() => { schedule.refresh(); feedbackRead.refresh(); }}
       feedbackEnabled={feedbackEnabled}
       feedbackHref={feedbackHref}
       feedbackPendingCount={feedbackPendingCount}

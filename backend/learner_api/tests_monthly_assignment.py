@@ -460,7 +460,10 @@ class MonthlyDraftPersistenceTests(SimpleTestCase):
         self.assertFalse(any("insert into" in call.args[0].lower() for call in cursor.execute.call_args_list))
 
     @patch("learner_api.monthly_assignment.assignment_checks", return_value=[{"passed": True}])
-    @patch("learner_api.reflection_submissions._reflection_lineage", return_value={"progress_entry_id": "progress-1"})
+    @patch("learner_api.reflection_submissions._reflection_lineage", return_value={
+        "progress_entry_id": "progress-1", "component_ref": "C1", "module_ref": "M1",
+        "week_ref": "W1", "programme_ref": "P1", "cohort_ref": "", "group_ref": "",
+    })
     @patch("learner_api.monthly_assignment.transaction.atomic")
     @patch("learner_api.monthly_assignment.connections")
     def test_progress_and_final_submission_share_transaction(self, connection_mock, atomic, lineage, checks):
@@ -476,6 +479,8 @@ class MonthlyDraftPersistenceTests(SimpleTestCase):
         self.assertEqual(record["ksbs"], ["K1"])
         save.assert_called_once()
         self.assertIn("UPDATE", cursor.execute.call_args_list[-1].args[0])
+        self.assertEqual(cursor.execute.call_args_list[-1].args[1][-8:],
+                         ["progress-1", "C1", "P1", "", "", "M1", "W1", "submission-1"])
 
     @patch("learner_api.monthly_assignment.assignment_checks", return_value=[{"passed": True}])
     @patch("learner_api.monthly_assignment.transaction.atomic")

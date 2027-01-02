@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
 
-def home_card(modules, assigned, *, now=None, programme='Business'):
+def home_card(modules, assigned, *, now=None, programme='Business', kind='commercial'):
     source = SimpleNamespace(programme=programme, cohort='Autumn', group='A',
                              _dashboard_assigned_ids=set(assigned))
     namespace = dict(
@@ -35,7 +35,7 @@ def home_card(modules, assigned, *, now=None, programme='Business'):
         tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
         exec(compile(tree, filename, 'exec'), namespace)
     return namespace['build_minimal_header'](
-        source, 'commercial', 42, now=now or datetime(2026, 12, 16, 12, tzinfo=timezone.utc))
+        source, kind, 42, now=now or datetime(2026, 12, 16, 12, tzinfo=timezone.utc))
 
 
 def module(key, **fields):
@@ -59,7 +59,7 @@ class DashboardModuleCardTests(unittest.TestCase):
         self.assertEqual(result['initialWeeklyModuleId'], 'Teaching')
         self.assertEqual(modules, original)
 
-    def test_dated_placement_keeps_priority_for_upcoming_teaching(self):
+    def test_upcoming_placement_is_available_for_weekly_plan(self):
         upcoming = module('Next', start_date=date(2027, 1, 1), end_date=date(2027, 2, 1))
         result = home_card([upcoming, self.live], ['Next', 'Teaching'])
         self.assertEqual((result['moduleLabel'], result['modules']), ('Current module', []))

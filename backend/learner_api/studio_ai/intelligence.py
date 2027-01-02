@@ -21,13 +21,16 @@ from learner_api import canonical_learning as canonical
 from .context import authorize, resolve
 from .navigation import destination
 from .recommendations import recommend
+from .content_question import is_content_question
 
-REGISTRY = json.loads((Path(__file__).resolve().parents[3] /
-    'frontend/src/features/studio/ai/intelligenceIntents.json').read_text(encoding='utf-8'))
+# Package the frontend's code-owned contract with the backend runtime as well.
+REGISTRY = json.loads(Path(__file__).with_name('intelligence_intents.json').read_text(encoding='utf-8'))
 
 
 def intents(text):
     text = text.lower().strip()
+    if is_content_question(text):
+        return []
     # Definitions and interface instructions remain in the existing routes.
     if re.search(r'^(?:please )?(?:what (?:is|are|does) (?:an? |the )?(?:otjh?|ksbs?|kpi)|define |explain (?:an? |the )?(?:otjh?|ksb|kpi))', text) and not re.search(r'\b(my|mine|achieved|completed)\b', text):
         return []

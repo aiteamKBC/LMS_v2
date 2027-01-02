@@ -860,7 +860,7 @@ def employer_dashboard_metrics(request, employer_id):
             for learner in progress_learners:
                 home_otjh = (home_metrics_by_learner.get(learner.pk) or {}).get('otjh') or {}
                 if home_otjh.get('planned') is None:
-                    # Match Student Home's fallback only when SSOT has no plan.
+                    # Use the assigned plan as the employer fallback when SSOT has no plan.
                     # An explicit zero is authoritative and must stay zero.
                     try:
                         home_otjh['planned'] = plan_planned_hours(

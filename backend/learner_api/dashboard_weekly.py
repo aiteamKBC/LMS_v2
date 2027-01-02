@@ -24,6 +24,7 @@ from .submission_visibility import VISIBLE_SUBMISSION_SQL
 from .weekly_read_cache import weekly_read_scope
 from .weekly_presentation import weekly_presentation
 from old_otjh.repository import request_read_scope
+from .studio_read_context import studio_dashboard_read, current_studio_read
 
 # programme/cohort/group are placement properties (not columns); load their id
 # columns. The names still resolve through the model properties when read.
@@ -99,11 +100,14 @@ def _selection(week_id, module_id):
     return f'{mid}:{int(slot)}'
 
 
+@studio_dashboard_read
 @weekly_read_scope()
 @request_read_scope()
 def read_dashboard_weekly(source, pk, *, week_id=None, module_id=None, module_navigation=False, prefer_current=True,
-                          home_projection=False, physical_week_id=None, include_actions=True):
+                          home_projection=False, physical_week_id=None, include_actions=True, studio_kind=None):
     owner = canonical_learning.require_profile(pk)
+    if home_projection and studio_kind is not None and owner['learner_type'] != studio_kind:
+        raise ServiceError('Learner not found.', 'not_found', 404)
     profile = learner_profile_for_source(source, pk, heal=False, fields=('id', 'enrolment_id'))
     if profile is None or profile.pk != owner['id'] or profile.enrolment_id != pk:
         raise ServiceError('The consolidated learner identity needs review.', 'identity_review_required', 409)
@@ -132,10 +136,12 @@ def read_dashboard_weekly(source, pk, *, week_id=None, module_id=None, module_na
             'type': navigation['kind'], 'slotNumber': navigation['slotNumber']}) != week_id
             and navigation['id'] != week_id):
         raise ServiceError('Week not found.', 'not_found', 404)
-    if physical_week_id is not None and (navigation is None
-            or str(navigation.get('weekId')) != str(physical_week_id)
-            or str(navigation['moduleId']) != str(module_id)):
-        raise ServiceError('Week not found.', 'not_found', 404)
+    if physical_week_id is not None:
+        matches = [week for week in payload['weeks']
+                   if str(week.get('weekId')) == str(physical_week_id)
+                   and str(week['moduleId']) == str(module_id)]
+        if len(matches) != 1 or navigation is not matches[0]:
+            raise ServiceError('Week not found.', 'not_found', 404)
     if include_actions and selected and selected['activities']:
         # Eligibility and routing remain the Student resolver's responsibility.
         # Only the selected authored week and its saved KSB links are read;
@@ -173,6 +179,8 @@ def read_dashboard_weekly(source, pk, *, week_id=None, module_id=None, module_na
                 raise ServiceError('Activity routing could not be resolved.', 'invalid_week', 503)
             activity.update({key: row.get(key) for key in (
                 'contentAvailable', 'videoUrl', 'sessionDate', 'sessionDateTimeUtc', 'teamsLiveSessionId', 'liveSessionAccess') if key in row})
+            if home_projection and row.get('_studioLiveSession'):
+                activity.setdefault('studio', {})['liveSession'] = row['_studioLiveSession']
             activity['reflectionKsbs'] = selections.get(str(activity['id']), [])
             activity['recordedKsbCodes'] = recorded.get(str(activity['id']), [])
             activity.update(presentation.get(str(activity['id']), {}))

@@ -62,6 +62,29 @@ def adapter(query):
     return scope
 
 
+class NativeAssignmentCreditTests(unittest.TestCase):
+    def test_discarded_native_attempt_is_not_reintroduced_as_accepted_credit(self):
+        scope = adapter(Mock())
+        first = dict(id=1, component_type='assignment', component_link_source='direct',
+                     source_system='', actual_seconds=None, accepted=True, ksbs=['K1'])
+        second = {**first, 'id': 2}
+        for accepted in (False, True):
+            current = [{**second, 'accepted': accepted, 'completed': accepted,
+                        'actual_seconds': 3600, 'activity_status': 'Completed' if accepted else 'Submitted'}]
+            rows = scope['progress_records_with_completion']([first, second], current)
+            self.assertEqual([r['id'] for r in rows], [2])
+            self.assertEqual(rows[0]['accepted'], accepted)
+            self.assertEqual(first['accepted'], True)  # stored history is untouched
+
+    def test_imported_and_consolidated_assignment_history_remains_unchanged(self):
+        scope = adapter(Mock())
+        rows = [dict(id=1, component_type='assignment', component_link_source='direct',
+                     source_system='aptem', accepted=True),
+                dict(id=2, component_type='assignment', component_link_source='direct',
+                     actual_seconds=0, accepted=True)]
+        self.assertEqual(scope['progress_records_with_completion'](rows, []), rows)
+
+
 class AssignmentActivityDateTests(unittest.TestCase):
     def setUp(self):
         self.query = Mock(return_value=[])

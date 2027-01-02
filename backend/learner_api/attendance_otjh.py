@@ -111,14 +111,11 @@ def protected_months(profile_ids, read, table=None, *, attendance_only=False):
     else:
         audit_scopes = audit_protected_months_sql()
     capture = attendance_capture_projection() if attendance_only else 'signature_data'
-    rows = read(f'''SELECT learner_id,report_month,{capture},signed_at
+    signature_sql = f'''SELECT learner_id,report_month,{capture},signed_at
         FROM "Learner".learner_monthly_signatures
         WHERE learner_id IN ({slots}) AND review_confirmed IS TRUE
-        ORDER BY signed_at,id''', ids)
-    result = defaultdict(dict)
-    for item in rows:
-        merge_capture(result[int(item['learner_id'])], item['report_month'], item.get('signature_data'), item.get('signed_at'))
-    locks = read(f'''SELECT learner_id,report_month FROM "Learner".learner_monthly_targets
+        ORDER BY signed_at,id'''
+    locks_sql = f'''SELECT learner_id,report_month FROM "Learner".learner_monthly_targets
         WHERE learner_id IN ({slots}) AND month_status IN ('partially_signed','locked')
         UNION
         SELECT l.id AS learner_id,e.report_month FROM "Learner".learners l
@@ -129,7 +126,16 @@ def protected_months(profile_ids, read, table=None, *, attendance_only=False):
         UNION
         SELECT l.id AS learner_id,s.report_month FROM "Learner".learners l
         JOIN ({audit_scopes}) s ON s.learner_id=CAST(l.aptem_id AS text)
-        WHERE l.id IN ({slots})''', ids * 3)
+        WHERE l.id IN ({slots})'''
+    from old_otjh.repository import query, studio_query_batch
+    from .studio_read_context import current_studio_read
+    if read is query and table is None and current_studio_read() is not None:
+        rows, locks = studio_query_batch([(signature_sql, ids), (locks_sql, ids * 3)])
+    else:
+        rows, locks = read(signature_sql, ids), read(locks_sql, ids * 3)
+    result = defaultdict(dict)
+    for item in rows:
+        merge_capture(result[int(item['learner_id'])], item['report_month'], item.get('signature_data'), item.get('signed_at'))
     for item in locks:
         result[int(item['learner_id'])].setdefault(item['report_month'], {})
     return dict(result)

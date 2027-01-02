@@ -143,6 +143,62 @@ def week_rows(modules, today):
 
 def read_weekly_learning(context, selection=None, *, module_id=None, include_weeks=True, include_actions=False,
                          module_navigation=False, prefer_current=True, home_projection=False, physical_week_id=None):
+    steps = _weekly_learning(context, selection, module_id=module_id, include_weeks=include_weeks,
+        include_actions=include_actions, module_navigation=module_navigation, prefer_current=prefer_current,
+        home_projection=home_projection, physical_week_id=physical_week_id)
+    try:
+        next(steps)
+    except StopIteration as done:
+        return done.value
+    finally:
+        steps.close()
+    raise AssertionError('An ordinary Weekly read must not suspend')
+
+
+class PreparedStudioWeek:
+    """Suspend before evidence calculation; resume the same selected plan once."""
+    def __init__(self, context):
+        self.context = context
+        context.source.__dict__.pop('_studio_plan_facts', None)
+        self.steps = _weekly_learning(context, module_navigation=True, include_actions=True, prepare=True)
+        self.complete = False
+        self.error = None
+        try:
+            self.navigation = next(self.steps)
+        except StopIteration as done:
+            self.navigation = done.value
+            self.complete = True
+
+    def read(self, selection=None):
+        if self.error is not None:
+            raise self.error
+        if self.complete:
+            # Ambiguous generated rails retain the full authoritative path.
+            if selection and (self.navigation.get('selectedWeek') or {}).get('weekId') != selection:
+                mid = next((week['moduleId'] for week in self.navigation['weeks']
+                            if week['id'] == selection), None)
+                return read_weekly_learning(self.context, selection, include_actions=True,
+                    module_id=mid, module_navigation=True, prefer_current=False)
+            from copy import deepcopy
+            return deepcopy(self.navigation)
+        self.complete = True
+        try:
+            self.steps.send(selection)
+        except StopIteration as done:
+            self.navigation = done.value
+            return done.value
+        except Exception as error:
+            self.error = error
+            raise
+        raise AssertionError('A prepared Weekly read may suspend only once')
+
+    def close(self):
+        self.steps.close()
+        self.context.source.__dict__.pop('_studio_plan_facts', None)
+
+
+def _weekly_learning(context, selection=None, *, module_id=None, include_weeks=True, include_actions=False,
+                     module_navigation=False, prefer_current=True, prepare=False, home_projection=False, physical_week_id=None):
     from learner_api.weekly_hours import module_activity_hours, selected_activity_hours, activity_hours_index
     from learner_api.learning_plan import install_canonical_training_plan_module_ids
     from learner_api import canonical_learning
@@ -185,7 +241,7 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
             m.calendar_country_code,m.observe_public_holidays,m.weekend_days_mode,m.weekend_days,
             m.week_boundary_mode,m.week_starts_on,m.schedule_mode,m.source_type,'''
     with connections['enrolment'].cursor() as cur:
-        cur.execute(f'''SELECT m.module_catalogue_id AS id,m.title,m.start_date,m.end_date,
+        module_statement = f'''SELECT m.module_catalogue_id AS id,m.title,m.start_date,m.end_date,
             (SELECT COUNT(*) FROM curriculum.weeks w WHERE w.module_catalogue_id=m.module_catalogue_id AND {visible_week_sql('w')}) AS weeks_number,m.sessions_number,m.cohort_id,
             (SELECT jsonb_agg(sc.source_payload->'weekly_display')
              FROM curriculum.source_courses sc
@@ -197,8 +253,19 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
             coalesce(nullif(m.session_start_time,''),g.session_start_time) AS session_start_time,
             coalesce(nullif(m.session_end_time,''),g.session_end_time) AS session_end_time
             FROM curriculum.modules m LEFT JOIN curriculum.groups g ON g.group_id=m.group_id
-            WHERE m.module_catalogue_id=ANY(%s) ORDER BY m.title''', [ids])
-        modules = rows(cur)
+            WHERE m.module_catalogue_id=ANY(%s) ORDER BY m.title'''
+        week_statement = f'''SELECT id,module_catalogue_id,week_number,title,summary,learning_outcomes,holiday_note_enabled,holiday_note,display_order
+            FROM curriculum.weeks WHERE module_catalogue_id=ANY(%s) AND {VISIBLE_WEEK}
+            ORDER BY module_catalogue_id,display_order,week_number,id'''
+        if prepare and connections['enrolment'].vendor == 'postgresql':
+            from learner_api.studio_read_context import read_batch
+            modules, authored_rows = read_batch(connections['enrolment'],
+                [(module_statement, [ids]), (week_statement, [schedule_ids])])
+        else:
+            cur.execute(module_statement, [ids])
+            modules = rows(cur)
+            cur.execute(week_statement, [schedule_ids])
+            authored_rows = rows(cur)
         from learner_api.weekly_calendar import normalise_projected_calendar
         modules = [normalise_projected_calendar(row) for row in modules]
         policies = {}
@@ -222,13 +289,8 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                 WHERE module.learner_id=%s AND module.curriculum_module_id=ANY(%s)
                 ORDER BY module.position,module.id,plan_week.position,plan_week.id''',
                 [owner['id'], schedule_ids])
-        else:
-            cur.execute(f'''SELECT id,module_catalogue_id,week_number,title,summary,learning_outcomes,
-                holiday_note_enabled,holiday_note,display_order
-                FROM curriculum.weeks WHERE module_catalogue_id=ANY(%s) AND {VISIBLE_WEEK}
-                ORDER BY module_catalogue_id,display_order,week_number,id''', [schedule_ids])
+            authored_rows = rows(cur)
         counts, authored, authored_metadata = defaultdict(int), {}, {}
-        authored_rows = rows(cur)
         for row in authored_rows:
             mid = row['module_catalogue_id']
             counts[mid] += 1
@@ -370,7 +432,9 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                 provisional.append({**week, 'totalActivities': 0 if week['kind'] == 'reading-week'
                                     else activity_counts[(week['moduleId'], week['weekId'])]})
             from learner_api.attendance_lectures import read_native_occurrences
-            scheduled = read_native_occurrences(source, module_ids=schedule_ids)
+            independent = all(week.get('weekId') or week.get('totalActivities')
+                or week['kind'] == 'reading-week' or week.get('holidays') for week in provisional)
+            scheduled = [] if prepare and independent else read_native_occurrences(source, module_ids=schedule_ids)
             scheduled_markers = {(week['moduleId'], week['startDate']) for week in weeks
                                  if week_live_session(scheduled, week, now)}
             visible = display_weeks(visible_week_rows(provisional, scheduled_markers), policies, today)
@@ -386,6 +450,21 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
                                   if row['id'] in retained), None)
             evidence_ids = [module_id] if module_id else []
             credit_ids = sorted(content_ids.intersection(evidence_ids))
+            # Authored/content/reading/holiday weeks survive visibility without
+            # consulting learner evidence. Unsupported generated slots can be
+            # retained by attendance, so keep the full original path for them.
+            if prepare and independent:
+                source._studio_plan_facts = {
+                    'assigned_ids': assigned_ids,
+                    'module_titles': {row['id']: row['title'] for row in modules},
+                    'weeks': [(row['id'], row['module_catalogue_id'], row['title'], row['week_number'], row.get('display_order', 0))
+                              for row in authored_rows],
+                }
+                eligible_weeks = [week for week in visible if week['moduleId'] == module_id]
+                chosen = default_week(eligible_weeks, latest_available=module_id in policies, today=today)
+                selection = yield compact_weekly(weeks=visible, selected=chosen)
+                if selection is None and chosen:
+                    selection = chosen['id']
         if scoped_home:
             # Keep every quiz placement in this module for legacy-hour
             # ambiguity, including placements outside the selected week.
@@ -595,6 +674,9 @@ def read_weekly_learning(context, selection=None, *, module_id=None, include_wee
     planned = sum(item['expectedHours'] or 0 for item in activities)
     week_credits = [credit for credit in live_credits if credit_in_week(credit, selected)
                     and credit['componentId'] in selected_by_id]
+    # Reuse the request's checked-out connection. A second hours worker can
+    # wait for this same pool while holding the shared request-read lock,
+    # leaving the request waiting on that worker when the pool is exhausted.
     records = attribute_live_activity_records(canonical_learning.weekly_hour_records(owner), week_credits)
     activity_hours = module_activity_hours(records, modules)
     activity_hours = add_live_activity_hours(activity_hours, records, week_credits)

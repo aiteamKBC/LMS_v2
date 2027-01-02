@@ -4,6 +4,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from functools import lru_cache
 from urllib.parse import unquote, urlsplit
+from curriculum_api.week_visibility import visible_child_sql, visible_week_sql
+from learner_api.module_placement_sql import current_module_sql
 from .. import sources
 from .text import canonical, digest
 from .store import decoded
@@ -86,9 +88,6 @@ def component_sources(row):
     return result
 
 
-VISIBLE = "lower(btrim(coalesce({}.status,'')))<>'inactive'"
-
-
 class Catalog:
     def __init__(self, store):
         self.store = store
@@ -98,7 +97,7 @@ class Catalog:
           c.description,c.settings_json,studio_knowledge.source_revision(c.module_catalogue_id,c.week_id,c.id) AS revision
           FROM curriculum.components c JOIN curriculum.weeks w ON w.id=c.week_id AND w.module_catalogue_id=c.module_catalogue_id
           JOIN curriculum.modules m ON m.module_catalogue_id=c.module_catalogue_id
-          WHERE m.module_catalogue_id=%s AND {VISIBLE.format('c')} AND {VISIBLE.format('w')} AND {VISIBLE.format('m')}
+          WHERE m.module_catalogue_id=%s AND {visible_child_sql('c')} AND {visible_week_sql('w')} AND {current_module_sql('m')}
           AND c.type=ANY(%s) AND (%s::text IS NULL OR c.week_id=%s) AND (%s::text IS NULL OR c.id=%s)
           AND NOT(c.id=ANY(%s)) ORDER BY c.id''', [module, list(sources.SAFE_TYPES), week, week, component, component,list(skip)])
 
@@ -107,7 +106,7 @@ class Catalog:
           p.points_json,studio_knowledge.source_revision(w.module_catalogue_id,w.id,NULL) AS revision
           FROM curriculum.weeks w JOIN curriculum.modules m ON m.module_catalogue_id=w.module_catalogue_id
           LEFT JOIN curriculum.web_week_points p ON p.module_id=w.module_catalogue_id AND p.week_id=w.id
-          WHERE m.module_catalogue_id=%s AND {VISIBLE.format('w')} AND {VISIBLE.format('m')}
+          WHERE m.module_catalogue_id=%s AND {visible_week_sql('w')} AND {current_module_sql('m')}
           AND (%s::text IS NULL OR w.id=%s) ORDER BY w.id''', [module, week, week])
 
     def discover(self, module, week=None, component=None, skip=()):
@@ -145,7 +144,7 @@ class Catalog:
           JOIN curriculum.components c ON c.id=s.component_id AND c.week_id=s.week_id AND c.module_catalogue_id=s.module_id
           JOIN curriculum.weeks w ON w.id=s.week_id AND w.module_catalogue_id=s.module_id
           JOIN curriculum.modules m ON m.module_catalogue_id=s.module_id
-          WHERE s.module_id=%s AND d.environment_namespace=%s AND {VISIBLE.format('c')} AND {VISIBLE.format('w')} AND {VISIBLE.format('m')}
+          WHERE s.module_id=%s AND d.environment_namespace=%s AND {visible_child_sql('c')} AND {visible_week_sql('w')} AND {current_module_sql('m')}
           AND s.state IN ('stale','current') AND s.canonical_revision_sha256=studio_knowledge.source_revision(s.module_id,s.week_id,s.component_id)
           AND NOT EXISTS(SELECT 1 FROM studio_knowledge.source_associations other JOIN studio_knowledge.documents od ON od.id=other.document_id
             WHERE other.component_id=s.component_id AND other.module_id=s.module_id AND od.environment_namespace=d.environment_namespace

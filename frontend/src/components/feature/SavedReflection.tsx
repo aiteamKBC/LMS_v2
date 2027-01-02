@@ -1,3 +1,4 @@
+import { FeedbackUpdatedLabel } from './FeedbackUpdatedLabel';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { loadLearningReflectionSubmission, type StoredLearningReflectionSubmission } from '@/api/reflectionSubmission';
@@ -133,6 +134,7 @@ function SavedReflectionContent({ learnerKind, learnerId, activityType, activity
         <Value label="Signed declaration">{confirmed(saved.signedDeclaration)}</Value>
         <Value label="Evidence consent">{confirmed(saved.evidenceConsentConfirmed)}</Value>
       </dl>
+      <FeedbackUpdatedLabel at={saved.feedbackUpdatedAt} />
       <TextSection title="Coach feedback" text={saved.coachFeedback} />
       <ReflectionTimeHistory saved={saved} />
       {saved.reviewedBy && <p className="text-xs text-foreground-500">Reviewed by {saved.reviewedBy}

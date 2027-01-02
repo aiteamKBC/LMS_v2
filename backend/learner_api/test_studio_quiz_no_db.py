@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 from django.db import DatabaseError
 from django.test import RequestFactory, SimpleTestCase
 from login import permissions
+from old_otjh.service import ServiceError
 from . import learner_detail as reader, studio_quiz
 
 

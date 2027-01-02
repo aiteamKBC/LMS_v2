@@ -30,6 +30,23 @@ const recording = (custom = true, onPlayingChange = vi.fn(), presentation?: 'rea
   renderAudio={custom ? (player, ref) => <StudioRecordingTransport title="Assigned lesson" audioRef={ref} presentation={presentation}>{player}</StudioRecordingTransport> : undefined} />;
 
 describe('Studio recorder presentation', () => {
+  it('shows reading-position seeking only in device mode and forwards the selected part', () => {
+    const seek = vi.fn();
+    const value = { ...controls(), speaking: true, navigation: { partIndex: 2, partCount: 6, seek } };
+    const view = render(<StudioReadingListening kind="commercial" learnerId="1" controls={value} companions={[]} />);
+    const slider = screen.getByRole('slider', { name: 'Reading position' });
+    expect(slider).toHaveAttribute('aria-valuetext', 'Part 3 of 6');
+    expect(slider).toHaveAttribute('max', '5');
+    fireEvent.change(slider, { target: { value: '4' } });
+    expect(seek).toHaveBeenLastCalledWith(4);
+    view.rerender(<StudioReadingListening kind="commercial" learnerId="1" controls={{ ...value, paused: true, navigation: { ...value.navigation, partIndex: 4 } }} companions={[]} />);
+    expect(slider).toHaveAttribute('aria-valuetext', 'Part 5 of 6');
+    fireEvent.click(screen.getByRole('tab', { name: 'Tutor conversation' }));
+    expect(screen.queryByRole('slider', { name: 'Reading position' })).toBeNull();
+    expect(value.stop).toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('starts the collapsible player closed and stops narration without losing voice or speed when closed', () => {
     const value = controls();
     render(<StudioReadingListening collapsible kind="commercial" learnerId="1" controls={value} companions={[]} />);

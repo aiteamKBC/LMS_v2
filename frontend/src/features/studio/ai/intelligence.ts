@@ -1,4 +1,5 @@
 import registry from './intelligenceIntents.json';
+import { isContentQuestion } from './contentQuestion';
 import { STUDIO_NAVIGATION } from '../shared/navigation';
 import { studioBasePath } from '../learning/model';
 import { learnerHref } from '@/lib/learnerRoutes';
@@ -20,6 +21,7 @@ export function navigationRequest(text: string): IntelligenceDestination | null 
 // The backend makes the final routing and permission decision. This only
 // prevents general platform guidance from swallowing a personal question.
 export function intelligenceTopics(text: string): string[] {
+  if (isContentQuestion(text)) return [];
   if (/^(?:please )?(?:what (?:is|are|does) (?:an? |the )?(?:otjh?|ksbs?|kpi)|define |explain (?:an? |the )?(?:otjh?|ksb|kpi))/i.test(text)
     && !/\b(my|mine|achieved|completed)\b/i.test(text)) return [];
   if (/\b(?:how (?:do|can|to)|where (?:is|are|can|do)|what is (?:a|the) monthly)\b/i.test(text)

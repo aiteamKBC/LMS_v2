@@ -151,6 +151,7 @@ class ToolTests(SimpleTestCase):
 
 class EndpointTests(SimpleTestCase):
     def setUp(self):
+        self.enterContext(patch('learner_api.studio_eligibility.require_studio_module', return_value='M1'))
         views._rates.clear()
         self.factory = RequestFactory()
         self.body = {'selection': {'moduleId': 'M1', 'weekId': 'slot:M1:2'},
@@ -171,9 +172,12 @@ class EndpointTests(SimpleTestCase):
             resolve.assert_not_called(); provider.assert_not_called()
 
     def test_csrf_required_even_though_agent_is_read_only(self):
-        client = Client(enforce_csrf_checks=True)
+        # Exercise the endpoint's CSRF guard with an authenticated actor; the
+        # global session middleware otherwise rejects this synthetic user first.
+        request = self.factory.post('/learner_api/studio/commercial/7/ai/',
+                                    self.body, content_type='application/json')
         with patch.object(views, 'authenticate_request', return_value=account()), patch.object(views, 'resolve') as resolve:
-            response = client.post('/ai/commercial/7/', self.body, content_type='application/json')
+            response = views.chat(request, 'commercial', 7)
         self.assertEqual(response.status_code, 403)
         resolve.assert_not_called()
 
@@ -220,6 +224,9 @@ class EndpointTests(SimpleTestCase):
 
 
 class ProviderTests(SimpleTestCase):
+    def setUp(self):
+        self.enterContext(patch('learner_api.studio_eligibility.require_studio_module', return_value='M1'))
+
     async def test_asgi_uses_native_async_sdk_stream_and_closes_on_disconnect(self):
         client = MagicMock(); client.close = AsyncMock()
         message = SimpleNamespace(tool_calls=[])

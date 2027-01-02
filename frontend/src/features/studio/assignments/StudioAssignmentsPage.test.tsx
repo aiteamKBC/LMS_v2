@@ -9,6 +9,7 @@ import { useStudioIdentity } from '../learning/useStudioLearning';
 import StudioAssignmentsPage from './StudioAssignmentsPage';
 
 const state = vi.hoisted(() => ({ role: 'learner', plan: null as WeeklyLearningResponse | null }));
+vi.mock('@/features/learning-view/StudioEligibilityContext', () => ({ useStudioModuleId: () => 'M1' }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: { role: state.role, subjectType: 'learner', subjectId: '42' } } }) }));
 vi.mock('../learning/useStudioLearning', () => ({ useStudioIdentity: vi.fn() }));
 vi.mock('../lovable/context', () => ({ useReferenceStudio: () => ({ weekly: { real: state.plan } }) }));
@@ -49,6 +50,14 @@ it('does not fall back to an earlier or future assignment in an empty month', ()
   vi.setSystemTime(new Date('2027-02-01T12:00:00Z')); view();
   expect(screen.getByText('No assignment is available for your current reporting month.')).toBeVisible();
   expect(screen.queryByRole('link', { name: 'Start assignment' })).toBeNull();
+});
+it('preserves access to another assigned module in the current reporting month', async () => {
+  const result = vi.mocked(useMonthlySubmission).getMockImplementation()?.('commercial', '42');
+  if (!result?.real) throw new Error('Missing assignment fixture');
+  vi.mocked(useMonthlySubmission).mockReturnValue({ ...result, real: { ...result.real,
+    components: [row('CURRENT', '2026-12-01'), { ...row('OTHER', '2026-12-01'), moduleId: 'M2' }] } });
+  view('/studio/assignments/OTHER');
+  expect(await screen.findByText('Canonical engine: 42/OTHER/false')).toBeVisible();
 });
 it.each(['OLD', 'NOT-ASSIGNED'])('rejects direct links outside current assigned membership: %s', id => {
   view(`/studio/assignments/${id}`);

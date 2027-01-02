@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from curriculum_api.archive_state import live_sql
 from . import personal_learning_store as store
+from .feedback_amendments import REVIEWED_STATUSES
 from coach_api.feedback_format import feedback_plain_text, sanitize_feedback
 
 
@@ -141,7 +142,39 @@ def submission_item(course, submission):
             'selectedBenefits': submission.get('selectedBenefits') or [], 'evidenceFiles': submission.get('evidenceFiles') or [],
             'qualityScore': submission.get('qualityScore', 0), 'version': submission.get('version', 1),
             'submittedDisplay': submitted.strftime('%d/%m/%Y %H:%M') if submitted else '--',
-            'elapsedDays': elapsed, 'isOverdue': status == 'pending' and elapsed >= 7, 'personalLearning': True}
+            'elapsedDays': elapsed, 'isOverdue': status == 'pending' and elapsed >= 7, 'personalLearning': True,
+            'canEditFeedback': bool(submission.get('reviewedAt')) and submission.get('status') in REVIEWED_STATUSES,
+            'feedbackRevision': str(submission.get('version', 1)),
+            'feedbackHistory': [{'editedAt': row.get('reviewedAt') or '', 'editedBy': row.get('reviewedBy') or '',
+                                 'reason': 'feedback_edited', 'previousFeedback': row.get('previousFeedback') or ''}
+                                for row in reversed(submission.get('reviewHistory') or [])
+                                if row.get('event') == 'feedback_edited']}
+
+
+def edit_feedback(state, submission_id, payload, actor, coach):
+    """Replace the feedback text only; the decision and its date stay as recorded."""
+    from coach_api.feedback_edit import NOT_REVIEWED, STALE, UNCHANGED, clean_feedback
+    submission = next((s for s in state['submissions'].values() if s.get('id') == str(submission_id)), None)
+    if not submission or submission.get('status') == 'draft':
+        raise LookupError('Submitted work not found.')
+    if not submission.get('reviewedAt') or submission.get('status') not in REVIEWED_STATUSES:
+        raise ValueError(NOT_REVIEWED)
+    if payload.get('revision') != str(submission.get('version', 1)):
+        raise ValueError(STALE)
+    feedback = clean_feedback(payload)
+    previous = submission.get('coachFeedback') or ''
+    if feedback == previous:
+        raise ValueError(UNCHANGED)
+    submission.setdefault('reviewHistory', []).append({
+        'event': 'feedback_edited', 'decision': submission['status'], 'feedback': feedback,
+        'previousFeedback': previous, 'reviewedAt': timezone.now().isoformat(),
+        'reviewerAccountId': actor.id, 'reviewedBy': actor.display_name or actor.email,
+        'courseCoachId': coach['id']})
+    submission.update(coachFeedback=feedback, version=submission.get('version', 1) + 1)
+    for record in [row for row in state['progress'] if row.get('submissionId') == str(submission_id)][-1:]:
+        record['coachFeedback'] = feedback
+    return {'id': str(submission_id), 'status': submission['status'], 'coachFeedback': feedback,
+            'version': submission['version']}
 
 
 def decide(state, submission_id, payload, actor, coach):

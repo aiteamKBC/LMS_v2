@@ -6,6 +6,7 @@ import { clearAllCachedResources } from '@/api/cachedRequest';
 import { readLearnerJson } from '@/api/learnerRead';
 import type { WeeklyLearningResponse } from '@/api/weeklyLearning';
 import { useReferenceLearning } from './useReferenceLearning';
+import { StudioEligibilityContext } from '@/features/learning-view/StudioEligibilityContext';
 
 const session = vi.hoisted(() => ({ learnerType: 'commercial' }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ auth: { account: {
@@ -58,17 +59,18 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); clearAllCachedResources(); });
 
-it('warms only current-module navigation after the week arrives and reuses it when opening the sidebar', async () => {
+it('defers module navigation until the sidebar opens and reuses the loaded rail', async () => {
   const first = pendingRead();
   const { result } = mount();
   expect(readLearnerJson).toHaveBeenCalledTimes(1);
   const loaded = { ...response(1), modules: [...response(1).modules, { id: 'OTHER', title: 'Another assigned module' }] };
   vi.mocked(readLearnerJson).mockResolvedValue(loaded);
   await act(async () => first.resolve(loaded));
-  await waitFor(() => expect(result.current.navigation.real).not.toBeNull());
-  expect(readLearnerJson).toHaveBeenCalledTimes(2);
-  expect(readLearnerJson).toHaveBeenLastCalledWith('/learner_api/studio/commercial/101/home/?preferCurrent=1');
+  expect(result.current.navigation.real).toBeNull();
+  expect(readLearnerJson).toHaveBeenCalledTimes(1);
   act(() => result.current.requestMenu());
+  await waitFor(() => expect(result.current.navigation.real).not.toBeNull());
+  expect(readLearnerJson).toHaveBeenLastCalledWith('/learner_api/weekly-presentation/commercial/101/?preferCurrent=1', { revalidate: true, ttlMs: 0 });
   expect(result.current.navigation.loading).toBe(false);
   expect(readLearnerJson).toHaveBeenCalledTimes(2);
 });
@@ -85,10 +87,12 @@ it.each(['commercial', 'apprenticeship'])('reports loading on every render while
   await act(async () => pending.resolve(response(2)));
   expect(result.current.weekly.real?.selectedWeek?.weekId).toBe('slot:M1:2');
   expect(result.current.weekly.loading).toBe(false);
-  // Two selected-week reads plus one background current-module navigation read.
-  expect(readLearnerJson).toHaveBeenCalledTimes(3);
+  // Two selected-week reads; the unopened drawer performs no background request.
+  expect(readLearnerJson).toHaveBeenCalledTimes(2);
   act(() => result.current.navigate(path(1)));
-  expect(result.current.weekly.real?.selectedWeek?.weekId).toBe('slot:M1:1');
+  expect(result.current.weekly.loading).toBe(true);
+  expect(result.current.weekly.real).toBeNull();
+  await waitFor(() => expect(result.current.weekly.real?.selectedWeek?.weekId).toBe('slot:M1:1'));
   expect(result.current.weekly.loading).toBe(false);
   expect(readLearnerJson).toHaveBeenCalledTimes(3);
 });

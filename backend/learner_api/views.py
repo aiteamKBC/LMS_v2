@@ -69,6 +69,7 @@ from .constants import (
     LEARNER_TYPE_CHOICES,
 )
 from .first_session import book_first_session, parse_slot, record_start_date_only, validate_slot
+from .group_checks import check_after_save
 from .mappers import (
     ValidationError,
     _s,
@@ -303,8 +304,40 @@ def _tutor_display_date(value):
     return str(value)[:10]
 
 
-def _tutor_live_learner_row(profile, attendance_rate=0, allowed_module_ids=None, *, hour_summaries=None):
-    """Project Learner.learners into the compact My Learners card shape."""
+def _tutor_legacy_passed_quizzes(learner_ids, module_ids):
+    """Accepted old-LMS quiz passes, as ``{learner_id: {(module_ref, key)}}``.
+
+    The import recorded the outcome in ``activity_status`` and left ``passed``
+    NULL, so the shared achievement rule reads these rows as unresolved. Only
+    module progress credits them here; KSB achievement keeps the shared rule.
+    """
+    passes = {}
+    if not learner_ids or not module_ids:
+        return passes
+    with connections['enrolment'].cursor() as cursor:
+        cursor.execute('''
+            SELECT learner_id, module_ref, quiz_ref, component_ref
+            FROM "Learner".learner_progress_entries
+            WHERE learner_id = ANY(%s) AND module_ref = ANY(%s)
+              AND deleted_at IS NULL AND lower(kind) = 'quiz' AND passed IS NULL
+              AND source_system = 'old_lms' AND accepted IS TRUE
+              AND lower(activity_status) = 'passed'
+        ''', [list(learner_ids), list(module_ids)])
+        for learner_id, module_ref, quiz_ref, component_ref in cursor.fetchall():
+            key = quiz_ref or component_ref
+            if key:
+                passes.setdefault(learner_id, set()).add((str(module_ref).strip(), str(key)))
+    return passes
+
+
+def _tutor_live_learner_row(profile, attendance_rate=0, allowed_module_ids=None, *,
+                            hour_summaries=None, legacy_passes=()):
+    """Project Learner.learners into the compact My Learners card shape.
+
+    ``progress`` is completed activities over planned activities, for the
+    modules currently in the learner's plan. It is None when the plan holds no
+    activities: programme hours are a different measure and never stand in.
+    """
     allowed_module_ids = None if allowed_module_ids is None else {
         str(module_id).strip()
         for module_id in allowed_module_ids
@@ -319,7 +352,7 @@ def _tutor_live_learner_row(profile, attendance_rate=0, allowed_module_ids=None,
         )
     ]
     plan_modules = []
-    planned_components = 0
+    planned_by_module = {}
     for module in profile.plan_modules.all():
         module_ref = str(module.module_ref or '').strip()
         if allowed_module_ids is not None and module_ref not in allowed_module_ids:
@@ -330,20 +363,37 @@ def _tutor_live_learner_row(profile, attendance_rate=0, allowed_module_ids=None,
                 'id': module_ref or str(module.pk),
                 'name': module_name,
             })
-        for week in module.weeks.all():
-            planned_components += len(list(week.components.all()))
+        planned_by_module[module_ref] = planned_by_module.get(module_ref, 0) + sum(
+            len(list(week.components.all())) for week in module.weeks.all()
+        )
+    planned_components = sum(planned_by_module.values())
 
-    completed_keys = set()
+    # Work done in a module that has since left the plan is history, not
+    # progress through the current plan, so it is not counted.
+    completed_by_module = {module_ref: set() for module_ref in planned_by_module}
+    for module_ref, key in legacy_passes:
+        if module_ref in completed_by_module:
+            completed_by_module[module_ref].add(key)
     for index, entry in enumerate(progress_entries):
-        if not progress_record_counts_as_achieved(entry):
+        module_ref = str(entry.get('moduleId') or '').strip()
+        if module_ref not in completed_by_module or not progress_record_counts_as_achieved(entry):
             continue
         key = entry.get('quizId') or entry.get('componentId') or (
             entry.get('moduleTitle'), entry.get('weekTitle'), entry.get('componentTitle'), index
         )
-        completed_keys.add(str(key))
+        completed_by_module[module_ref].add(str(key))
 
-    completed_components = len(completed_keys)
-    component_progress = _tutor_percent(completed_components, planned_components)
+    # Capped per module, so extra work in one cannot fill a gap in another.
+    credited_by_module = {
+        module_ref: min(len(completed_by_module[module_ref]), planned)
+        for module_ref, planned in planned_by_module.items()
+    }
+    component_progress = _tutor_percent(sum(credited_by_module.values()), planned_components)
+    for plan_module in plan_modules:
+        planned = planned_by_module.get(plan_module['id'], 0)
+        plan_module['progress'] = (
+            _tutor_percent(credited_by_module[plan_module['id']], planned) if planned else None
+        )
 
     from .canonical_hours import profile_actual_hours
     otjh_hours = profile_actual_hours(profile, summaries=hour_summaries)
@@ -410,7 +460,7 @@ def _tutor_live_learner_row(profile, attendance_rate=0, allowed_module_ids=None,
         'cohort': (profile.cohort or '').strip(),
         'group': (profile.group_name or '').strip(),
         'modules': plan_modules,
-        'progress': component_progress if planned_components else otjh_progress,
+        'progress': component_progress if planned_components else None,
         'attendance': attendance_rate,
         'evidenceSubmitted': len(evidence_entries),
         'evidenceRequired': planned_components,
@@ -466,6 +516,8 @@ def tutor_learners(request):
         profiles = list(profiles)
         from .canonical_learning import otjh_summary_bulk
         hour_summaries = otjh_summary_bulk([profile.enrolment_id for profile in profiles])
+        legacy_passes = _tutor_legacy_passed_quizzes(
+            [profile.id for profile in profiles], requested_module_ids)
         attendance_by_learner = {}
         try:
             attendance_rows = fetch_verified_teams_attendance_rows(
@@ -495,6 +547,7 @@ def tutor_learners(request):
                 attendance_by_learner.get(str(profile.id), 0),
                 requested_module_ids,
                 hour_summaries=hour_summaries,
+                legacy_passes=legacy_passes.get(profile.id, ()),
             )
             for profile in profiles
         ]
@@ -1230,7 +1283,15 @@ def enrolment_user_detail(request, pk):
             return _error(str(exc), 400)
         except DatabaseError as exc:
             return _error(f"Database error: {exc}", 502)
-        return JsonResponse({**to_board(user), **(handover or {})})
+        board = {**to_board(user), **(handover or {})}
+        # For the staff member saving, never the learner: they stay in their
+        # previous group until this is sorted out, and are not to notice.
+        if (
+            not getattr(request, "learner_self_write", False)
+            and any(field in fields for field in PLACEMENT_SOURCE_FIELDS)
+        ):
+            board["groupCheck"] = check_after_save(user.pk)
+        return JsonResponse(board)
     return _error("Method not allowed.", 405)
 
 
@@ -1575,5 +1636,8 @@ def commercial_user_detail(request, pk):
             return _error(str(exc), 400)
         except DatabaseError as exc:
             return _error(f"Database error: {exc}", 502)
-        return JsonResponse(_profile_commercial_row(profile))
+        row = _profile_commercial_row(profile)
+        if any(key in payload for key in ("programme", "cohort", "group")):
+            row["groupCheck"] = check_after_save(profile.enrolment_id)
+        return JsonResponse(row)
     return _error("Method not allowed.", 405)

@@ -9,6 +9,7 @@ from learner_api import weekly_reading, weekly_certificate
 
 class WeeklyReadingScopeTests(TestCase):
     def setUp(self):
+        self.access = self.enterContext(patch("learner_api.programme_access.learning_access", return_value={"blocked": False}))
         self.request = SimpleNamespace(login_account=SimpleNamespace(role='learner', subject_id=201))
         self.source = SimpleNamespace(learner_type='commercial')
         self.model = Mock()
@@ -49,3 +50,9 @@ class WeeklyReadingScopeTests(TestCase):
         after = weekly_certificate.point_progress(selected, config)
         self.assertEqual({k:v for k,v in before.items() if k != 'otjHours'}, {k:v for k,v in after.items() if k != 'otjHours'})
         self.assertEqual(after['progressPercent'], 0)
+
+    def test_programme_gate_still_blocks_new_reading_time(self):
+        self.access.return_value = {"blocked": True}
+        with self.assertRaises(ServiceError):
+            weekly_reading.scope(self.request, 'commercial', 201, 'week:M1:W2')
+        self.read.assert_not_called()

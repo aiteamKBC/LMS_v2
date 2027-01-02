@@ -5,6 +5,7 @@ from django.test import SimpleTestCase, override_settings
 
 from . import integration
 from .text import INPUT_RECIPE
+from .ranking import question_focus
 from ..tests import toolset
 
 
@@ -16,6 +17,8 @@ QUESTION = ("Compare the lessons from The Green Dashboard case study with the pr
     STUDIO_KNOWLEDGE_QUERY_PROFILE='')
 class BookChapterRetrievalTests(SimpleTestCase):
     def setUp(self):
+        self.enterContext(patch('learner_api.canonical_learning.query', return_value=[{'enrolment_id': 7, 'learner_type': 'commercial'}]))
+        self.enterContext(patch('learner_api.studio_scope.assigned_component_ids', return_value=['book', 'case', 'podcast']))
         self.tools = toolset()
         self.tools.context.update(learningPoints=[], _teachingOnly=True)
         self.tools.context['activities'] = [
@@ -140,3 +143,23 @@ class BookChapterRetrievalTests(SimpleTestCase):
         for question in (QUESTION, 'Explain the chapter text.', 'Summarize the full chapter.'):
             self.assertTrue(integration.requests_book_chapter(question))
         self.assertFalse(integration.requests_book_chapter('Play the narrated section of the book.'))
+
+    def test_explicit_chapter_uses_best_answer_page_not_first_candidate(self):
+        broad = self.hit(self.sources[-1])
+        broad.update(text='The permit is discussed here. A different process allows changes.',rank=1)
+        precise = {**broad,'locator_kind':'pdf_page','page_start':8,'page_end':8,
+            'section_path':'pdf','text':'The permit allows entry to the designated work area.', 'rank':.8}
+        self.ranked = [broad,precise]
+        result, _ = self.run_search('What does the permit allow in the book chapter?')
+        self.assertEqual(result['sources'][0]['reference'],'PDF page 8')
+        self.assertEqual(result['sources'][0]['excerpt'],precise['text'])
+
+    def test_single_chapter_request_cannot_be_answered_from_a_related_handout(self):
+        result, retrieve = self.run_search('What does the book chapter establish?')
+        self.assertEqual({s['componentId'] for s in result['sources']},{'book'})
+        self.assertEqual(retrieve.call_args.args[2],['book-text'])
+        self.sources = self.sources[:2]
+        result, retrieve = self.run_search('What does the book chapter establish?')
+        self.assertEqual(result['sources'],[])
+        self.assertIn('requested_book_chapter_no_verified_excerpt',result['limitations'])
+        retrieve.assert_not_called()
