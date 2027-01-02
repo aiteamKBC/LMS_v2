@@ -49,7 +49,7 @@ class GroupSyncTests(SimpleTestCase):
 
     def _get(self, learner, preset):
         catalogue = [_module_payload(row) for row in MODULE_ROWS]
-        request = RequestFactory().get("/learner_api/learning-plan/19/")
+        request = RequestFactory().get(f"/learner_api/learning-plan/{learner.pk}/")
         with patch("learner_api.learning_plan.EnrolmentUser") as model, \
                 patch("learner_api.learning_plan._programme_modules", return_value=catalogue), \
                 patch("learner_api.learning_plan._all_modules", return_value=catalogue), \
@@ -57,7 +57,7 @@ class GroupSyncTests(SimpleTestCase):
                       side_effect=lambda ids, catalogue=catalogue, **kwargs: {m["moduleId"]: m for m in catalogue if m["moduleId"] in set(ids)}), \
                 patch("learner_api.learning_plan._group_module_ids", return_value=preset):
             model.all_learners.get.return_value = learner
-            response = learning_plan(request, 19)
+            response = learning_plan(request, learner.pk)
         return json.loads(response.content)
 
     def test_a_module_added_to_the_group_joins_an_already_agreed_plan(self):
@@ -84,6 +84,31 @@ class GroupSyncTests(SimpleTestCase):
             "meetingHours": 0,
             "totalHours": 12.0,
         })
+
+    def test_only_the_linked_learner_excludes_the_supplementary_course_from_planned_hours(self):
+        preset = ["MOD-1", "MOD-2"]
+        regular_plan = [{"moduleId": module_id} for module_id in preset]
+        other = _learner(regular_plan)
+        other.id = other.pk = 20
+        other.learner_type = "commercial"
+        linked = _learner([
+            {"moduleId": "MOD-1", "supplementaryFreeCourseId": "FREE-1"},
+            {"moduleId": "MOD-2"},
+        ])
+        linked.learner_type = "commercial"
+
+        body = self._get(linked, preset)
+        self.assertEqual(body["plan"][0]["moduleId"], "MOD-1")
+        self.assertEqual(body["plan"][0]["supplementaryFreeCourseId"], "FREE-1")
+        self.assertFalse(body["plan"][0]["isFreeCourse"])
+        self.assertEqual(body["freeCourses"], [])
+        self.assertEqual(body["totals"]["moduleCount"], 1)
+        self.assertEqual(body["totals"]["totalHours"], 5)
+        self.assertEqual(self._get(other, preset)["totals"]["totalHours"], 12)
+
+        saved, stored = self._save(linked, preset, preset)
+        self.assertEqual(stored[0]["supplementaryFreeCourseId"], "FREE-1")
+        self.assertEqual(saved["totals"]["totalHours"], 5)
 
     def test_an_inherited_module_is_not_also_offered_by_the_picker(self):
         body = self._get(_learner([{"moduleId": "MOD-1"}]), ["MOD-1", "MOD-2"])

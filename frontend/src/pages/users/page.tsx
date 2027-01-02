@@ -902,6 +902,7 @@ export default function UsersListPage() {
       )}
       {planFor && (
         <LearningPlanModal
+          key={planFor.id}
           learnerId={planFor.id}
           learnerName={planFor.name}
           readOnly={!PLAN_EDITABLE_STATUSES.includes(planFor.programmeStatus || '')}
