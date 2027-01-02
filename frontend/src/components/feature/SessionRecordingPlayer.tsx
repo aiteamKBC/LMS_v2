@@ -20,7 +20,7 @@ function watchedText({ watchedSeconds, durationSeconds }: { watchedSeconds: numb
   const seen = durationSeconds > 0 ? Math.min(watchedSeconds, durationSeconds) : watchedSeconds;
   return durationSeconds > 0 ? `Watched ${minutes(seen)} of ${minutes(durationSeconds)} min` : `Watched ${minutes(seen)} min`;
 }
-// A larger jump between two time updates is a seek, not viewing.
+// Keep the existing small-update tolerance; sparse updates also need a clock check.
 const MAX_PLAYED_STEP_SECONDS = 2;
 
 /** Adds up the seconds the learner actually plays and reports them about every 30 seconds. */
@@ -28,6 +28,7 @@ function useWatchTracking(video: RefObject<RecordingMedia | null>, seriesId: str
   learner: SessionLearner | undefined, enabled: boolean) {
   const pending = useRef(0);
   const lastPosition = useRef<number | null>(null);
+  const lastUpdateAt = useRef<number | null>(null);
   const [saved, setSaved] = useState<{ watchedSeconds: number; durationSeconds: number } | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [saveError, setSaveError] = useState('');
@@ -35,7 +36,7 @@ function useWatchTracking(video: RefObject<RecordingMedia | null>, seriesId: str
   const fileId = file.id, kind = learner?.kind, learnerId = learner?.id;
   useEffect(() => {
     if (!enabled || !kind || !learnerId) return;
-    pending.current = 0; lastPosition.current = null; setSaved(null); setElapsedSeconds(0); setSaveError('');
+    pending.current = 0; lastPosition.current = null; lastUpdateAt.current = null; setSaved(null); setElapsedSeconds(0); setSaveError('');
     const controller = new AbortController();
     void loadRecordingWatch(seriesId, file, { kind, id: learnerId }, controller.signal).then(state => {
       csrfToken.current = state.csrfToken || '';
@@ -77,14 +78,29 @@ function useWatchTracking(video: RefObject<RecordingMedia | null>, seriesId: str
     onPlayedTime: () => {
       const element = video.current;
       if (!enabled || !element) return;
+      const now = performance.now();
+      const elapsed = lastUpdateAt.current === null ? 0 : Math.max(0, (now - lastUpdateAt.current) / 1000);
+      const rate = 'playbackRate' in element && typeof element.playbackRate === 'number'
+        && Number.isFinite(element.playbackRate) && element.playbackRate > 0 ? element.playbackRate : 1;
+      // A delayed timeupdate can contain several seconds of genuine playback.
+      // Count media progress, not the wall-clock gap (which may include buffering).
+      const allowedStep = Math.max(MAX_PLAYED_STEP_SECONDS, elapsed * rate + 0.25);
       const step = element.currentTime - (lastPosition.current ?? element.currentTime);
-      if (!element.paused && !element.seeking && step > 0 && step <= MAX_PLAYED_STEP_SECONDS) {
+      if (!element.paused && !element.seeking && step > 0 && step <= allowedStep) {
         pending.current += step;
         setElapsedSeconds(current => current + step);
       }
       lastPosition.current = element.currentTime;
+      lastUpdateAt.current = now;
     },
-    onSeeked: () => { lastPosition.current = video.current?.currentTime ?? null; },
+    onPlaybackChange: (playing: boolean) => {
+      lastPosition.current = video.current?.currentTime ?? null;
+      lastUpdateAt.current = playing ? performance.now() : null;
+    },
+    onSeeked: () => {
+      lastPosition.current = video.current?.currentTime ?? null;
+      lastUpdateAt.current = performance.now();
+    },
     onStop: () => report.current(),
   };
 }
@@ -101,6 +117,10 @@ export function SessionRecordingPlayer({ seriesId, file, transcripts, learner, l
 }) {
   const video = useRef<RecordingMedia | null>(null);
   const watch = useWatchTracking(video, seriesId, file, learner, trackWatch);
+  const handlePlayingChange = (playing: boolean) => {
+    watch.onPlaybackChange(playing);
+    onPlayingChange?.(playing);
+  };
   useEffect(() => {
     if (trackWatch) onWatchTimeChange?.(Math.floor(watch.elapsedSeconds));
   }, [trackWatch, watch.elapsedSeconds, onWatchTimeChange]);
@@ -173,16 +193,16 @@ export function SessionRecordingPlayer({ seriesId, file, transcripts, learner, l
     {file.playbackProvider === 'bunny' || isBunnyEmbed(sourceUrl)
       ? <BunnyRecordingVideo seriesId={seriesId} file={file} learner={learner} label={label} sourceUrl={sourceUrl} mediaRef={video}
         onTimeUpdate={() => { readTime(); watch.onPlayedTime(); }} onSeeked={() => { readTime(); watch.onSeeked(); }}
-        onPause={() => { readTime(); watch.onStop(); }} onEnded={watch.onStop} onPlayingChange={onPlayingChange} />
+        onPause={() => { readTime(); watch.onStop(); }} onEnded={watch.onStop} onPlayingChange={handlePlayingChange} />
       : <video key={`${file.id}:${sourceUrl || ''}:${videoRetry}`} ref={element => { video.current = element; }} controls playsInline preload="none" className="aspect-video w-full rounded-xl bg-black"
       src={sourceUrl || sessionFileUrl(seriesId, file, learner)} aria-label={label}
-      onPlaying={() => { setVideoFailed(false); onPlayingChange?.(true); }}
-      onWaiting={() => onPlayingChange?.(false)}
-      onSeeking={() => onPlayingChange?.(false)}
-      onError={() => { setVideoFailed(true); onPlayingChange?.(false); }}
+      onPlaying={() => { setVideoFailed(false); handlePlayingChange(true); }}
+      onWaiting={() => handlePlayingChange(false)}
+      onSeeking={() => handlePlayingChange(false)}
+      onError={() => { setVideoFailed(true); handlePlayingChange(false); }}
       onTimeUpdate={() => { readTime(); watch.onPlayedTime(); }} onSeeked={() => { readTime(); watch.onSeeked(); }}
-      onLoadedMetadata={readTime} onPause={() => { readTime(); watch.onStop(); onPlayingChange?.(false); }}
-      onEnded={() => { watch.onStop(); onPlayingChange?.(false); }}>
+      onLoadedMetadata={readTime} onPause={() => { readTime(); watch.onStop(); handlePlayingChange(false); }}
+      onEnded={() => { watch.onStop(); handlePlayingChange(false); }}>
         {captionSource && <track kind="captions" label="English" srcLang="en" src={captionSource} default />}
       </video>}
     {videoFailed && file.playbackProvider !== 'bunny' && !isBunnyEmbed(sourceUrl) && (

@@ -3,7 +3,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowUp, Briefcase, CalendarDays, CheckCircle2, Clock } from 'lucide-react';
-import { studioSelectedWeek, studioWeekHref, formatStudioWeekRange } from '../learning/model';
+import { studioSelectedWeek, studioWeekHref, formatStudioWeekRange, studioDisplayWeekNumber } from '../learning/model';
 import { partitionHomeResources } from '../home/weeklyResources';
 import { assignedReadingWeekCover, assignedWeeklyPoster } from '../home/weeklyPoster';
 import { StudioWeekLiveSession } from '../home/StudioWeekLiveSession';
@@ -129,10 +129,7 @@ export default function StudioWeeklyPage() {
   // A scheduled session without an activity has no allocated-hours classification.
   const showSession = !sessionActivities.length || sessionActivities.some(isVisible);
   const moduleTitle = plan.modules.find(m => m.id === week.moduleId)?.title ?? '';
-  // The authored week can differ from its scheduled slot; only the heading
-  // follows the title. Canonical navigation and learning records keep their IDs.
-  const authoredWeekNumber = Number(week.title.match(/^\s*week\s+(\d+)(?=\s|$|[|:–—-])/i)?.[1]);
-  const displayWeekNumber = Number.isSafeInteger(authoredWeekNumber) && authoredWeekNumber > 0 ? authoredWeekNumber : week.weekNumber;
+  const displayWeekNumber = studioDisplayWeekNumber(week);
   const open = (a: Activity) => { if (developmentPreview || isStudioNavigationOnly(a.canonical)) return; if (!reading) scroll.current[week.id] = window.scrollY; navigate(`${studioWeekHref(week)}?activity=${encodeURIComponent(a.id)}`); if (a.type === 'reading' || isReadingRoomAudio(a)) window.scrollTo({ top: 0 }); };
   const close = () => navigate(studioWeekHref(week), { replace: true });
   const inlineAudio = !!active && !isReadingRoomAudio(referenceActivity(active)) && ['podcast', 'narrated'].includes(referenceActivity(active).type)

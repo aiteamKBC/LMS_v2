@@ -14,7 +14,7 @@ import { StudioAccountMenu } from './StudioAccountMenu';
 import { StudioLearningProvider } from '../lovable/StudioLearningProvider';
 import { StudioWeekMenu } from '../lovable/StudioWeekMenu';
 import { useReferenceStudio } from '../lovable/context';
-import { studioSelectedWeek } from '../learning/model';
+import { studioSelectedWeek, studioDisplayWeekNumber } from '../learning/model';
 import tokens from '../shared/studioTokens.module.css';
 import '../lovable/reference.css';
 import '../lovable/integration.css';
@@ -66,7 +66,7 @@ function StudioWorkspace() {
     <header aria-label="Studio workspace" className="studio-workspace-heading sticky top-0 z-40 border-b border-border/60 bg-background/80 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3 sm:px-6">
         <button className="grid h-10 w-10 shrink-0 place-items-center rounded-full border bg-card" aria-label="Open Studio navigation" aria-haspopup="dialog" aria-expanded={menuOpen} onClick={openMenu}><Menu size={20} /></button>
-        <div className="min-w-0 flex-1"><p className="truncate font-display text-lg font-semibold leading-tight">LMS Studio</p><p className="truncate text-xs text-muted-foreground">{learningRoute ? selected ? `${moduleTitle ?? ''} · Week ${String(selected.weekNumber).padStart(2, '0')}` : 'Your learning week' : page.label}</p></div>
+        <div className="min-w-0 flex-1"><p className="truncate font-display text-lg font-semibold leading-tight">LMS Studio</p><p className="truncate text-xs text-muted-foreground">{learningRoute ? selected ? `${moduleTitle ?? ''} · Week ${String(studioDisplayWeekNumber(selected)).padStart(2, '0')}` : 'Your learning week' : page.label}</p></div>
         <StudioAccountMenu name={account?.displayName || 'Learner'} initials={initials} onOpen={closeMenu} onSwitchToTab={switchToTab} onLogout={logout} />
       </div>
     </header>

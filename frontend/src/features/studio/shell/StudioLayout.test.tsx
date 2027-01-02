@@ -4,10 +4,12 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { clearLearningViewSelection, readLearningViewSelection } from '@/features/learning-view/session';
 import StudioLayout from './StudioLayout';
 import type { ReactNode } from 'react';
+import type { WeeklyLearningDetail } from '@/api/weeklyLearning';
 
 vi.mock('@/features/learning-view/StudioEligibilityGate', () => ({ StudioEligibilityGate: ({ children }: { children: ReactNode }) => children }));
 
 const mocks = vi.hoisted(() => ({
+  plan: null as WeeklyLearningDetail | null,
   logout: vi.fn(),
   account: {
     id: 42,
@@ -20,6 +22,14 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ auth: { account: mocks.account }, logout: mocks.logout }),
 }));
+
+vi.mock('../lovable/context', async original => {
+  const actual = await original<typeof import('../lovable/context')>();
+  return { ...actual, useReferenceStudio: () => {
+    const context = actual.useReferenceStudio();
+    return mocks.plan ? { ...context, weekly: { ...context.weekly, real: mocks.plan } } : context;
+  } };
+});
 
 function view(path = '/studio') {
   return render(
@@ -40,6 +50,7 @@ function view(path = '/studio') {
 }
 
 beforeEach(() => {
+  mocks.plan = null;
   clearLearningViewSelection();
   mocks.logout.mockClear();
 });
@@ -49,6 +60,28 @@ afterEach(() => {
 });
 
 describe('Studio shell', () => {
+  it.each([
+    ['Week 06 — Initiating Projects and Integrating Plans', '06'],
+    ['week 03: Planning', '03'],
+    ['Reading week', '07'],
+    ['Week 0 | Planning', '07'],
+    ['Week 6.5 | Planning', '07'],
+  ])('uses the content week label in the header without changing the scheduled week: %s', (title, number) => {
+    mocks.plan = { id: '42', modules: [{ id: 'M1', title: 'Assigned module' }],
+      weeks: [{ id: 'slot:M1:7', moduleId: 'M1', weekId: 'W6', slotNumber: 7, weekNumber: 7,
+        kind: 'live-session', title, startDate: '2026-12-01', endDate: '2026-12-07', status: 'current',
+        progress: 25, completedActivities: 1, totalActivities: 4, attendance: 'unmarked',
+        sessionState: 'unmarked', holidayNote: '', holidays: [] }],
+      selectedWeek: { weekId: 'slot:M1:7', liveSession: null, activities: [],
+        summary: { ksbCount: 0, achievedKsbCount: 0, otjhHours: 1, plannedOtjhHours: 4, untimedActivities: 0 } },
+    };
+    const original = JSON.stringify(mocks.plan);
+    view('/studio/week/M1/slot%3AM1%3A7');
+    expect(screen.getByRole('banner')).toHaveTextContent(`Assigned module · Week ${number}`);
+    expect(screen.getByRole('heading', { name: 'Week foundation' })).toBeVisible();
+    expect(JSON.stringify(mocks.plan)).toBe(original);
+  });
+
   it('renders the reference workspace heading and nested page on direct refresh', () => {
     view('/studio/calendar');
     expect(screen.getByText('LMS Studio')).toBeVisible();

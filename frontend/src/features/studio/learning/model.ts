@@ -27,6 +27,12 @@ export function studioSelectedWeek(plan: WeeklyLearningResponse | null): Canonic
   return plan ? selectedNavigation(plan) ?? null : null;
 }
 
+/** Display only: authored content numbers may differ from scheduled slot numbers. */
+export function studioDisplayWeekNumber(week: Pick<CanonicalWeek, 'title' | 'weekNumber'>): number {
+  const authored = Number(week.title.match(/^\s*week\s+(\d+)(?=\s|$|[|:–—-])/i)?.[1]);
+  return Number.isSafeInteger(authored) && authored > 0 ? authored : week.weekNumber;
+}
+
 export function studioWeekGroups(
   week: CanonicalWeek,
   selected: CanonicalSelectedWeek,
