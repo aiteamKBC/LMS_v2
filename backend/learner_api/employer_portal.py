@@ -722,7 +722,7 @@ def _read_employer_home_progress(source):
     try:
         with learner_journal_reads():
             return read_week(
-                source, home_kind=source.learner_type, home_summary=True,
+                source, home_kind=source.learner_type, home_summary=True, use_learner_programme_plan=False,
             ).get('homeProgress')
     finally:
         # Each executor worker owns its Django connections; do not leave them
@@ -821,7 +821,7 @@ def employer_dashboard_metrics(request, employer_id):
             for learner in progress_learners:
                 home_otjh = (home_metrics_by_learner.get(learner.pk) or {}).get('otjh') or {}
                 if home_otjh.get('planned') is None:
-                    # Match Student Home's fallback only when SSOT has no plan.
+                    # Use the assigned plan as the employer fallback when SSOT has no plan.
                     # An explicit zero is authoritative and must stay zero.
                     try:
                         home_otjh['planned'] = plan_planned_hours(

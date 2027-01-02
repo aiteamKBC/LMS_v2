@@ -17,7 +17,7 @@ from .learning_plan import read_aptem_subject_rows
 from .mappers import _normalize_free_courses, stored_training_plan
 from .subject_dates import as_date
 from .subject_origins import imported_course_links
-from .training_plan_dashboard import plan_planned_hours, rows
+from .training_plan_dashboard import learner_programme_planned_hours, plan_planned_hours, rows
 from .otjh_totals import completed_otjh
 from . import canonical_learning
 from .current_learning import actual_time_seconds
@@ -221,7 +221,7 @@ def summarise_home(activities, native, progress, submissions, assigned, start, e
 
 def read_home_progress(
     source, kind, activities, native, progress, assigned, end, *,
-    attendance_module_ids=None, canonical_metrics=None, canonical_records=None,
+    attendance_module_ids=None, canonical_metrics=None, canonical_records=None, use_learner_programme_plan=True,
 ):
     start, _, _ = _group_dates(source)
     with connections['enrolment'].cursor() as cur:
@@ -244,8 +244,8 @@ def read_home_progress(
     home = summarise_home(
         activities, native, progress, submissions, assigned, start, end, lectures, historical_hours,
     )
-    # Actual and Planned are one programme-wide SSOT pair. Missing consolidated
-    # identity fails closed instead of switching to another data source.
+    # Reuse the canonical progress metrics. The learner-facing plan is resolved
+    # separately so it matches My Learning's programme total.
     metrics = canonical_metrics if canonical_metrics is not None else canonical_learning.metrics(source.pk)
     result = apply_canonical_home_metrics(home, metrics)
     # The activity denominator is the complete assigned catalogue, exactly as
@@ -287,11 +287,12 @@ def read_home_progress(
         result['otjh'].update(actual=actual, percent=round(actual / planned_hours * 100, 2)
                               if planned_hours else None)
     planned = (metrics.get('otjh') or {}).get('planned') if metrics else None
-    if result['otjh'].get('planned') is None:
-        # No SSOT programme plan yet (e.g. a new cohort awaiting the target
-        # sync): use the learning-plan total the Overview tab also uses.
-        planned = plan_planned_hours(source, getattr(source, '_canonical_profile', None)
-                                     or canonical_learning.profile(source.pk))
+    if use_learner_programme_plan:
+        owner = owner or canonical_learning.require_profile(source.pk)
+        planned = learner_programme_planned_hours(source, owner)
+    elif result['otjh'].get('planned') is None:
+        planned = plan_planned_hours(source, owner or canonical_learning.profile(source.pk))
+    if use_learner_programme_plan or result['otjh'].get('planned') is None:
         actual = result['otjh']['actual']
         result['otjh'].update(planned=planned, percent=round(actual / planned * 100, 2)
                               if actual is not None and planned else None)

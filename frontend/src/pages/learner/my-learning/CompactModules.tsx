@@ -10,6 +10,7 @@ import type { Subject, UnifiedLearningSummary } from './learningSummary';
 import { recommendedLearningSubject } from './subjectLearning';
 import { nextIncompleteSubject } from './resumeLearning';
 import { formatHoursMinutes } from '@/utils/learnerJourney';
+import { formatProgrammePlannedHours, programmePlannedHoursLabel } from '../programmePlannedHours';
 import styles from './SubjectWorkspace.module.css';
 import { TransferProgress } from './TransferProgress';
 import { moduleTeachingActive } from './teachingActivity';
@@ -173,7 +174,7 @@ export function CompactModules({ kind, id, catalogue: incomingCatalogue, loading
       }} />
     <div className="flex flex-wrap gap-6 rounded-xl bg-background-100 px-4 py-3 text-xs">
       <div><span className="block text-foreground-500">Recorded OTJH</span><strong>{catalogue.otjh.actual == null ? 'Unavailable' : formatHoursMinutes(catalogue.otjh.actual)}</strong></div>
-      <div><span className="block text-foreground-500">Planned OTJH</span><strong>{catalogue.otjh.planned == null ? 'Unavailable' : formatHoursMinutes(catalogue.otjh.planned)}</strong></div>
+      <div><span className="block text-foreground-500">{programmePlannedHoursLabel}</span><strong>{formatProgrammePlannedHours(catalogue.otjh.planned)}</strong></div>
     </div>
     <p className="text-[12px] text-foreground-500">Programme totals include accepted historical hours and new recorded learning. Planned hours come from your training plan.</p>
   </section>;

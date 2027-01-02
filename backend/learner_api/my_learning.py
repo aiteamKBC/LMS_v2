@@ -740,10 +740,11 @@ def read_catalogue(source, kind, owner, *, upcoming_only=False, card_metrics_onl
         # Native module identity is encoded by its stable navigation ID.
         if card['source'] == 'current':
             card.pop('moduleId', None)
-    # Programme totals follow metrics(), not selected-week sums.
     with projection_stage('programme_hours'):
-        planned = canonical.programme_planned_hours(source.pk, owner=owner) if journal_enabled() else None
-        if not journal_enabled():
+        if journal_enabled():
+            from .training_plan_dashboard import learner_programme_planned_hours
+            planned = learner_programme_planned_hours(source, owner)
+        else:
             targets = canonical.targets_for(owner)
             planned = sum(targets.values()) if targets else None
         actual = round(sum(canonical.recorded_seconds(r) for r in records if canonical.counts_as_actual(r))/3600, 4)
