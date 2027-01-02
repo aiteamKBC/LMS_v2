@@ -15,11 +15,16 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'backend'))
-container = json.loads(subprocess.check_output(['docker','inspect','lms-studio-timing-locks'], text=True))[0]
-assert container['Config']['Image'] == 'postgres:18.3-bookworm'
-binding = container['NetworkSettings']['Ports']['5432/tcp'][0]
-assert binding['HostIp'] == '127.0.0.1'
-port = int(binding['HostPort'])
+if '--portable' in sys.argv:
+    from scripts.isolated_timing_postgres import start
+    position = sys.argv.index('--portable')
+    port = start(sys.argv[position+1])
+else:
+    container = json.loads(subprocess.check_output(['docker','inspect','lms-studio-timing-locks'], text=True))[0]
+    assert container['Config']['Image'] == 'postgres:18.3-bookworm'
+    binding = container['NetworkSettings']['Ports']['5432/tcp'][0]
+    assert binding['HostIp'] == '127.0.0.1'
+    port = int(binding['HostPort'])
 DB = dict(ENGINE='django.db.backends.postgresql', NAME='test_studio_timing', USER='timing_fixture',
           PASSWORD='local-timing-fixture-only', HOST='127.0.0.1', PORT=port, CONN_MAX_AGE=0)
 from django.apps import AppConfig
@@ -55,9 +60,10 @@ with raw() as db:
     db.execute('''CREATE TABLE IF NOT EXISTS "Learner".learners
         (id bigint PRIMARY KEY,enrolment_id bigint UNIQUE,learner_type text,lifecycle_status text)''')
     db.execute('''CREATE TABLE IF NOT EXISTS learner_activity_timing_drafts
-        (session_id varchar(128) PRIMARY KEY, token_hash varchar(64), started_at timestamptz,
+        (session_id varchar(64) PRIMARY KEY, token_hash varchar(64), started_at timestamptz,
          windows jsonb, elapsed_seconds integer, updated_at timestamptz)''')
     columns = '''learner_id bigint,entry_order integer,kind text,module_ref text,module_title text,week_ref text,
+        component_ref text,quiz_ref text,passed boolean,declared_completed_at timestamptz,
         component_title text,component_type text,submitted_at timestamptz,started_at timestamptz,feed_kind text,
         feed_action text,feed_title text,feed_detail text,feed_occurred_at timestamptz,component_link_status text,
         component_link_source text,source_system text,source_activity_id text,canonical_activity_key text UNIQUE,
@@ -92,28 +98,37 @@ class TimingPostgresTests(unittest.TestCase):
             db.execute('INSERT INTO enrolment."Created_users" VALUES(201),(202)')
             db.execute('INSERT INTO "Learner".learners VALUES(1,201,\'commercial\',\'active\'),(2,202,\'apprenticeship\',\'active\')')
         self.at = datetime(2026,12,29,10,tzinfo=timezone.utc)
+        with raw() as db:
+            db.execute('''INSERT INTO "Learner".learner_progress_entries
+                (learner_id,kind,component_ref,component_title,module_ref,week_ref,submitted_at,actual_seconds,accepted,source_system)
+                VALUES(1,'component','R1','First required','M1','W1',%s,0,true,''),
+                      (2,'component','R1','First required','M1','W1',%s,0,true,'')''', [self.at, self.at])
         self.owner = {'id':1,'enrolment_id':201,'learner_type':'commercial','programme_id':None,'aptem_id':None}
         self.enterContext(patch('learner_api.canonical_learning.require_profile',return_value=self.owner))
-        self.scope = self.enterContext(patch('learner_api.studio_scope.assigned_week',return_value={}))
+        self.plan = dict(weeks=[dict(id='M1:W1', moduleId='M1', weekId='W1')],
+                         selectedWeek=dict(weekId='M1:W1', activities=[dict(id='R1', title='First required', expectedHours=1, status='completed')]))
+        self.scope = self.enterContext(patch('learner_api.studio_scope.assigned_week',return_value=self.plan))
+        self.enterContext(patch('learner_api.weekly_reading_policy.module_holidays', return_value={}))
         self.enterContext(patch('learner_api.progress_cache.bump_learners'))
         self.enterContext(patch('learner_api.response_cache.bump_learner'))
         self.addCleanup(connections.close_all)
 
-    def session(self, activity='weekly_reading', kind='commercial', learner='201'):
+    def session(self, activity='weekly_reading', kind='commercial', learner='201', context=None):
         claims = {'sessionId':str(uuid.uuid4()),'activityKind':activity,
             'activityId':'week:M1:W1' if activity=='weekly_reading' else 'ACTIVITY',
             'learnerKind':kind,'learnerId':learner,'countingMode':'visible_page',
             'startedAt':self.at.isoformat(),'ownershipVersion':1,
-            'context':{'moduleId':'M1','weekId':'W1','title':'Reading of Week 1','moduleTitle':'Synthetic module'}}
+            'context':{'moduleId':'M1','weekId':'W1','title':'Reading of Week 1','moduleTitle':'Synthetic module',
+                       'bridgePolicy':4,'completedAtEntry':[], **(context or {})}}
         token = signing.dumps(claims,salt=time_tracking.TRACKING_SALT,compress=True)
         owned_timing.start({'trackingToken':token},claims,self.at)
         return token,claims
 
-    def save(self, session, spans=None, seconds=60, active=False):
+    def save(self, session, spans=None, seconds=60, active=False, end_visit=False):
         token,claims=session
         try:
             return owned_timing.record(token,claims,self.at,intervals=[[0,60000]] if spans is None else spans,
-                active=active, now=self.at+timedelta(seconds=seconds),producer='synthetic-client')
+                active=active, now=self.at+timedelta(seconds=seconds),producer='synthetic-client',end_visit=end_visit)
         finally:
             connections.close_all()
 
@@ -127,6 +142,100 @@ class TimingPostgresTests(unittest.TestCase):
         self.assertEqual(self.save(session)['weeklySeconds'],60)
         self.assertEqual(self.save(session)['weeklySeconds'],60)
         self.assertEqual(self.totals(),[60,60,60])
+
+    def test_unqualified_closed_visit_cannot_be_released_by_later_required_completion(self):
+        activity = self.plan['selectedWeek']['activities'][0]
+        activity['status'] = 'not-started'
+        first = self.session()
+        result = self.save(first)
+        self.assertEqual((result['weeklySeconds'], result['weeklyObservedSeconds']), (0, 60))
+        self.assertTrue(result['pendingRequiredActivity'])
+        self.assertEqual(self.totals(), [0, 0, 0])
+        with raw() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM "Learner".learner_progress_entries WHERE source_system=\'studio_weekly_bridge\'').fetchone()[0], 0)
+        activity.update(status='completed', expectedHours=0)
+        self.assertEqual(self.save(first)['weeklySeconds'], 0)
+        self.save(first, end_visit=True)
+        activity['expectedHours'] = 1
+        self.at += timedelta(minutes=2)
+        second = self.session()
+        self.assertEqual(self.save(second, [[0,30000]], 30)['weeklySeconds'], 30)
+        self.assertEqual(self.totals(), [30, 30, 30])
+        self.assertEqual(self.save(second, [[0,30000]], 30)['weeklySeconds'], 30)
+        token, claims = first
+        self.assertEqual(owned_timing.record(token, claims, datetime.fromisoformat(claims['startedAt']), intervals=[],
+            active=False, now=self.at+timedelta(seconds=30), producer='synthetic-client')['weeklySeconds'],30)
+        self.assertEqual(self.totals(), [30,30,30])
+
+    def test_weekly_cap_applies_across_sessions_months_and_replay(self):
+        first = self.session()
+        for minute in range(1, 11):
+            self.save(first, [[(minute-1)*60000, minute*60000]], minute*60, True)
+        self.assertEqual(self.totals(), [600, 600, 600])
+        self.at = datetime(2027, 1, 1, 10, tzinfo=timezone.utc)
+        second = self.session()
+        for minute in range(1, 8):
+            result = self.save(second, [[(minute-1)*60000, minute*60000]], minute*60, True)
+        self.assertEqual(result['weeklySeconds'], 900)
+        self.assertEqual(self.totals(), [900, 900, 900])
+        with raw() as db:
+            self.assertEqual(db.execute('SELECT reporting_month,actual_seconds FROM "Learner".learner_progress_entries WHERE actual_seconds>0 ORDER BY reporting_month').fetchall(),
+                             [('2026-12', 600), ('2027-01', 300)])
+
+    def test_each_visit_credits_its_new_required_activity_and_never_the_previous_visits_target(self):
+        first = self.session()
+        self.save(first, [[0,60000]], 60, True)
+        self.save(first, [[60000,120000]], 120, end_visit=True)
+        self.at += timedelta(days=1)
+        second = self.session(context={'completedAtEntry':['R1']})
+        pending = self.save(second, [[0,60000]], 60, True)
+        self.assertTrue(pending['pendingRequiredActivity'])
+        self.assertEqual((pending['weeklySeconds'], pending['visitSeconds']), (120,60))
+        self.assertEqual(self.totals(), [120,120,120])
+        # Repeating the already completed activity is not a new Required.
+        self.assertTrue(self.save(second, [], 61, True)['pendingRequiredActivity'])
+        self.plan['selectedWeek']['activities'].insert(0, dict(id='R2', title='Later required', expectedHours=1,status='completed'))
+        with raw() as db:
+            db.execute('''INSERT INTO "Learner".learner_progress_entries
+                (learner_id,kind,component_ref,submitted_at,actual_seconds,accepted,source_system)
+                VALUES(1,'component','R2',%s,0,true,'')''',[self.at+timedelta(seconds=70)])
+        self.save(second, [[60000,120000]], 120, True)
+        result = self.save(second, [[120000,180000]], 180, end_visit=True)
+        self.assertFalse(result['pendingRequiredActivity'])
+        self.assertEqual((result['weeklySeconds'],result['visitSeconds']), (300,180))
+        self.assertEqual(result['bridgeTarget']['componentId'], 'R2')
+        self.assertEqual(self.totals(), [300,300,300])
+        with raw() as db:
+            self.assertEqual(db.execute('''SELECT component_ref,actual_seconds,kind FROM "Learner".learner_progress_entries
+                WHERE source_system='studio_weekly_bridge' ORDER BY id''').fetchall(), [('R1',120,'activity_event'),('R2',180,'activity_event')])
+            self.assertEqual(db.execute('''SELECT actual_seconds FROM "Learner".learner_progress_entries
+                WHERE coalesce(source_system,'')='' ORDER BY id''').fetchall(), [(0,),(0,),(0,)])
+        # Replays and even extra observations after a closed visit add nothing.
+        self.assertEqual(self.save(second, [[180000,240000]], 240)['weeklySeconds'],300)
+        self.assertEqual(self.totals(), [300,300,300])
+
+    def test_old_policy_requires_refresh_without_rewriting_earlier_evidence(self):
+        old = self.session(context={'bridgePolicy':2})
+        with self.assertRaises(ServiceError) as error:
+            self.save(old)
+        self.assertEqual(error.exception.code,'legacy_timing_review_required')
+        self.assertEqual(self.totals(), [0,0,0])
+
+    def test_closed_day_writes_no_hours_and_valid_declared_date_keeps_audit_instants(self):
+        self.at = datetime(2027, 1, 2, 10, tzinfo=timezone.utc)
+        invalid = self.session()
+        with self.assertRaises(ServiceError) as refused:
+            self.save(invalid)
+        self.assertEqual(refused.exception.code, 'reading_date_required')
+        self.assertEqual(self.totals(), [0, 0, 0])
+        corrected = self.session(context={'declaredAt': '2026-12-31T14:00:00+00:00', 'recordingDay': '2027-01-02'})
+        self.assertEqual(self.save(corrected)['weeklySeconds'], 60)
+        with raw() as db:
+            actual, declared, month = db.execute('SELECT started_at,reporting_ended_at,reporting_month FROM "Learner".learner_progress_entries WHERE actual_seconds>0').fetchone()
+            self.assertEqual(actual, self.at)
+            self.assertEqual(declared, datetime(2026,12,31,14,tzinfo=timezone.utc))
+            self.assertEqual(month, '2026-12')
+        self.assertEqual(self.totals(), [60, 60, 60])
 
     def test_concurrent_same_signed_session_and_different_sessions_never_duplicate(self):
         for same in (True,False):
@@ -204,6 +313,7 @@ class TimingPostgresTests(unittest.TestCase):
             self.assertFalse(connections['enrolment'].in_atomic_block)
             entered.set()
             self.assertTrue(release.wait(3))
+            return self.plan
         self.scope.side_effect=scope
         with ThreadPoolExecutor(max_workers=1) as pool:
             future=pool.submit(self.save,session)
@@ -314,7 +424,7 @@ class TimingPostgresTests(unittest.TestCase):
         self.assertEqual(self.save(session)['weeklySeconds'],60)
         with raw() as db:
             self.assertEqual(db.execute('''SELECT reporting_month,actual_seconds FROM "Learner".learner_progress_entries
-                ORDER BY reporting_month''').fetchall(),[('2026-12',30),('2027-01',30)])
+                WHERE actual_seconds>0 ORDER BY reporting_month''').fetchall(),[('2026-12',30),('2027-01',30)])
         self.assertEqual(self.totals(),[60,60,60])
 
     def test_progress_row_writer_cannot_hold_ownership_while_waiting(self):
@@ -365,7 +475,7 @@ class TimingPostgresTests(unittest.TestCase):
 
     def test_slow_authorization_is_outside_the_measured_ownership_duration(self):
         session=self.session(); acquired=[]
-        def slow_scope(*args): time.sleep(.2)
+        def slow_scope(*args): time.sleep(.2); return self.plan
         self.scope.side_effect=slow_scope
         def trace(execute,sql,params,many,context):
             result=execute(sql,params,many,context)
@@ -391,6 +501,7 @@ class TimingPostgresTests(unittest.TestCase):
 result=unittest.TextTestRunner(stream=sys.stdout,verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(TimingPostgresTests))
 connections.close_all()
 metrics.update(tests=result.testsRun,failures=len(result.failures),errors=len(result.errors),
-    database='test_studio_timing',target='owned loopback Docker fixture',production_writes=False)
+    database='test_studio_timing',target='verified isolated loopback fixture',production_writes=False)
+(ROOT/'docs/frontend-features/studio-timing-locks').mkdir(parents=True, exist_ok=True)
 (ROOT/'docs/frontend-features/studio-timing-locks/postgres-results.json').write_text(json.dumps(metrics,indent=2),encoding='utf-8')
 raise SystemExit(not result.wasSuccessful())

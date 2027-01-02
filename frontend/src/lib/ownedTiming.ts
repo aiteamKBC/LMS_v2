@@ -15,6 +15,7 @@ export function isClosedTimingMonth(error: unknown): error is Error & { code: st
 }
 const observedAt = new Map<string, number>();
 const managed = new Map<string, number>();
+const endingVisits = new Set<string>();
 const pageSaves = new Map<string, { active: boolean; revision: number; promise: Promise<TimingReceipt | undefined> }>();
 const key = (session: TimeTrackingSession) => `learner-owned-intervals:v1:${session.sessionId}:${producer}`;
 const acknowledgedKey = (storedKey: string) => storedKey.replace('learner-owned-intervals:', 'learner-owned-ack:');
@@ -76,6 +77,13 @@ export function flushOwnedTimingOnUnload(session: TimeTrackingSession): Promise<
   return sendOwnedTiming(session, false, producer);
 }
 
+/** Closing a weekly visit freezes its qualification; later visits cannot release it. */
+export function finishOwnedTimingVisit(session: TimeTrackingSession): Promise<TimingReceipt | undefined> {
+  if (session.activityKind !== 'weekly_reading' || endingVisits.has(session.sessionId)) return Promise.resolve(undefined);
+  endingVisits.add(session.sessionId);
+  return sendOwnedTiming(session, false, producer);
+}
+
 function sendOwnedTiming(session: TimeTrackingSession, active: boolean, participant: string): Promise<TimingReceipt | undefined> {
   // Coalesce each clock's repeated heartbeat, retaining its latest lease
   // transition. Different producers still own independent leases.
@@ -84,12 +92,13 @@ function sendOwnedTiming(session: TimeTrackingSession, active: boolean, particip
   if (existing) { existing.active = active; existing.revision += 1; return existing.promise; }
   const state = { active, revision: 0, promise: undefined as unknown as Promise<TimingReceipt | undefined> };
   state.promise = (async () => {
-    let receipt: TimingReceipt | undefined, sent: boolean, revision: number;
+    let receipt: TimingReceipt | undefined, sent: boolean, revision: number, sentEnd: boolean;
     do {
       sent = state.active;
       revision = state.revision;
+      sentEnd = endingVisits.has(session.sessionId);
       receipt = await sendOwnedTimingBatch(session, sent, participant);
-    } while (sent !== state.active || (revision !== state.revision && pendingOwnedTimingMilliseconds(session) > 0));
+    } while (sent !== state.active || sentEnd !== endingVisits.has(session.sessionId) || (revision !== state.revision && pendingOwnedTimingMilliseconds(session) > 0));
     return receipt;
   })();
   pageSaves.set(id, state);
@@ -120,7 +129,8 @@ function sendOwnedTimingBatch(session: TimeTrackingSession, active: boolean, par
             method: 'POST', credentials: 'include', keepalive: session.activityKind === 'weekly_reading' || !active,
             headers: { 'Content-Type': 'application/json', 'X-CSRFToken': session.csrfToken || '', 'X-Requested-With': 'XMLHttpRequest' },
             body: JSON.stringify({ trackingToken: session.trackingToken, activityKind: session.activityKind,
-              activityId: session.activityId, intervals: spans.slice(index, index + 256), active, producer: participant }),
+              activityId: session.activityId, intervals: spans.slice(index, index + 256), active, producer: participant,
+              ...(endingVisits.has(session.sessionId) ? { endVisit: true } : {}) }),
           });
           const data = await response.json();
           if (!response.ok) {

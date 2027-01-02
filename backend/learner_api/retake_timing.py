@@ -127,7 +127,7 @@ def attempt_order(submitted_at, ident):
 def native_key(record):
     # Match the existing native quiz identity; never cross learner ownership.
     # Reading time belongs to its own activity, outside quiz retake choices.
-    if record.get('kind') == 'quiz_reading':
+    if record.get('kind') == 'quiz_reading' or record.get('source_system') == 'studio_weekly_bridge':
         return None
     if record.get('quiz_ref'):
         return record.get('learner_id'), str(record['quiz_ref'])
