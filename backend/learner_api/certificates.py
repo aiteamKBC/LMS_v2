@@ -451,7 +451,7 @@ def _module_eligibility(kind, pk, module_ref, template):
     missing = []
     if (not progress["trackableTotal"] or progress.get("demoProgress")
             or progress["trackableDone"] * 100 < minimum * progress["trackableTotal"]):
-        missing.append("Complete all required activities in this week's Points." if weekly else "progress")
+        missing.append("Complete all required activities for this week, except posters." if weekly else "progress")
     return {
         **progress,
         "eligible": not missing,

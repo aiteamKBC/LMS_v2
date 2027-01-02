@@ -20,7 +20,7 @@ import { studioWeeklyCertificateDesign } from '../certificate/studioWeeklyCertif
 
 const DevelopmentCertificate = import.meta.env.DEV ? lazy(() => import('./DevelopmentWeekCertificate')) : null;
 const action = 'inline-flex items-center justify-center gap-2 rounded-full border border-primary/20 bg-card px-5 py-3 text-sm font-semibold text-primary transition hover:bg-sage disabled:opacity-50';
-const incompleteWeek = "You haven't completed this week yet. Complete all required Learning Point activities before requesting your certificate.";
+const incompleteWeek = "You haven't completed this week yet. Complete all required activities for this week, except posters, before requesting your certificate.";
 
 export function StudioWeekCompletion({ week, nextWeek, developmentPreview }: {
   week: CanonicalWeek; nextWeek?: CanonicalWeek; developmentPreview: boolean;
@@ -93,7 +93,7 @@ function EligibleCompletion({ identity, week, nextWeek }: {
     errors={error ? ['Review the certificate eligibility or request error shown on the page.'] : []}
     actions={[{ target: 'certificate-request', label: 'Request Certificate', enabled: stage === 'idle', instruction: 'Select Request Certificate yourself when ready. The server checks the required activities and eligibility; the guide never issues a certificate.' }]} /><div className="rounded-2xl border border-primary/15 bg-sage p-6 sm:p-8">
     <Award className="text-primary" size={32} /><h3 className="mt-4 font-display text-2xl">Your weekly certificate</h3>
-    <p className="mt-3 text-sm text-muted-foreground">Request your certificate to check that you have completed this week's required Learning Point activities.</p>
+    <p className="mt-3 text-sm text-muted-foreground">Request your certificate after completing all required activities for this week. Posters are excluded.</p>
     <button type="button" className={`${action} mt-5`} disabled={stage !== 'idle'} data-studio-guide="certificate-request" onClick={() => void issue()}>{stage === 'checking' ? 'Checking completion…' : stage === 'issuing' ? 'Requesting certificate…' : 'Request Certificate'}</button>
     {error && <p role="alert" className="mt-3 text-sm">{error}</p>}
   </div>
@@ -105,7 +105,7 @@ function EligibleCompletion({ identity, week, nextWeek }: {
   if (!eligible) return null;
   return <CompletionLayout week={week} nextWeek={nextWeek}>
     {certificate ? <CertificateVerificationPage certificateToken={certificate.verificationToken} documentDesign={studioWeeklyCertificateDesign} frame={presentation => <IssuedWeekCertificate presentation={presentation} readOnly={!owner} />} />
-      : <div className="rounded-2xl border bg-card p-6"><Award className="text-primary" size={32} /><h3 className="mt-4 font-display text-2xl">Your weekly certificate</h3><p className="mt-3 text-sm text-muted-foreground">Your required Point activities are complete. Request your certificate to view and download the official copy.</p>
+      : <div className="rounded-2xl border bg-card p-6"><Award className="text-primary" size={32} /><h3 className="mt-4 font-display text-2xl">Your weekly certificate</h3><p className="mt-3 text-sm text-muted-foreground">All required activities for this week are complete. Posters are excluded. Request your certificate to view and download the official copy.</p>
         <p className="mt-4 text-sm">Only the learner can request this certificate.</p>
         {error && <p role="alert" className="mt-3 text-sm">{error}</p>}
       </div>}
