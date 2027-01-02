@@ -6,7 +6,7 @@
 // from the API in onSync, then apply each message as it arrives.
 // ============================================================================
 
-import type { ChatMessage } from './messaging';
+import type { ChatMessage, MessageReactions } from './messaging';
 
 export interface RealtimeMessage {
   type: 'message';
@@ -16,14 +16,28 @@ export interface RealtimeMessage {
   message: ChatMessage;
 }
 
+/** Everyone else has now read this person's messages up to `seenThrough`. */
+export interface RealtimeRead { type: 'read'; threadId: string; seenThrough: number }
+
+/** The sender deleted this message for everyone. */
+export interface RealtimeDeleted { type: 'deleted'; threadId: string; messageId: number }
+
+/** All the reactions to one message, after a change. */
+export interface RealtimeReaction extends MessageReactions { type: 'reaction'; threadId: string; messageId: number }
+
 /** `off` means messages arrive only on refresh; `connecting` retries by itself. */
 export type RealtimeStatus = 'connecting' | 'live' | 'off';
 
 interface Handlers {
   onMessage: (event: RealtimeMessage) => void;
+  onRead?: (event: RealtimeRead) => void;
+  onDeleted?: (event: RealtimeDeleted) => void;
+  onReaction?: (event: RealtimeReaction) => void;
   /** Listening has just started or resumed: load what may have been missed. */
   onSync: () => void;
   onStatus?: (status: RealtimeStatus) => void;
+  /** How long to go on listening while the page is hidden. */
+  hiddenMs?: () => number;
 }
 
 interface Details {
@@ -57,7 +71,7 @@ async function fetchDetails(): Promise<Details> {
 const base64Url = (value: string) => btoa(value).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 /** Listen until the returned function is called. Pauses while the page stays hidden. */
-export function listenForMessages({ onMessage, onSync, onStatus }: Handlers): () => void {
+export function listenForMessages({ onMessage, onRead, onDeleted, onReaction, onSync, onStatus, hiddenMs = () => HIDDEN_MS }: Handlers): () => void {
   let socket: WebSocket | null = null;
   let run = 0; // a newer run makes every callback of an older one do nothing
   let failures = 0;
@@ -144,6 +158,9 @@ export function listenForMessages({ onMessage, onSync, onStatus }: Handlers): ()
         for (const item of [frame.event].flat()) {
           const event = JSON.parse(item);
           if (event.type === 'message') onMessage(event);
+          else if (event.type === 'read') onRead?.(event);
+          else if (event.type === 'deleted') onDeleted?.(event);
+          else if (event.type === 'reaction') onReaction?.(event);
         }
       } else if (/error$/.test(frame.type)) {
         tryAgain();
@@ -155,7 +172,7 @@ export function listenForMessages({ onMessage, onSync, onStatus }: Handlers): ()
 
   const visibility = () => {
     window.clearTimeout(hidden);
-    if (document.hidden) hidden = window.setTimeout(close, HIDDEN_MS);
+    if (document.hidden) hidden = window.setTimeout(close, hiddenMs());
     else if (!running) void open();
   };
   document.addEventListener('visibilitychange', visibility);

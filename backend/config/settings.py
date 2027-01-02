@@ -61,6 +61,11 @@ KBC_MOBILE_API_ENABLED = os.environ.get("KBC_MOBILE_API_ENABLED", "0").strip().l
 KBC_MOBILE_COMMS_ENABLED = os.environ.get("KBC_MOBILE_COMMS_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 # Learner, coach and group chat (messaging app). Never on together with KBC_MOBILE_COMMS_ENABLED.
 MESSAGING_ENABLED = os.environ.get("MESSAGING_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+# Who MESSAGING_ENABLED opens it to: sign-in emails separated by commas for a trial, or * for everyone.
+# Nobody while empty. People who are not named cannot use it, be seen in it or be written to.
+MESSAGING_TESTERS = {
+    value.strip().lower() for value in os.environ.get("MESSAGING_TESTERS", "").split(",") if value.strip()
+}
 # Instant delivery of its messages; off unless both are set. See messaging/deploy/README.md.
 MESSAGING_APPSYNC_HOST = os.environ.get("MESSAGING_APPSYNC_HOST", "").strip().lower()
 MESSAGING_REALTIME_SECRET = os.environ.get("MESSAGING_REALTIME_SECRET", "").strip()
@@ -68,6 +73,10 @@ MESSAGING_REALTIME_SECRET = os.environ.get("MESSAGING_REALTIME_SECRET", "").stri
 MESSAGING_REPORT_REVIEWERS = {
     value.strip().lower() for value in os.environ.get("MESSAGING_REPORT_REVIEWERS", "").split(",") if value.strip()
 }
+# Where pictures sent in chat are kept, in the storage chosen by STORAGE_BACKEND.
+AZURE_CHAT_IMAGES_CONTAINER = os.environ.get("AZURE_CHAT_IMAGES_CONTAINER") or "chat-images"
+# Sending documents in chat. Off until uploaded files are scanned for viruses; see messaging/files.py.
+MESSAGING_FILES_ENABLED = os.environ.get("MESSAGING_FILES_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 # Telling enrolment staff when a learner's new group could not be matched. The site also needs VITE_GROUP_CHECKS.
 GROUP_CHECKS_ENABLED = os.environ.get("GROUP_CHECKS_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 KBC_MOBILE_PUSH_ENABLED = os.environ.get("KBC_MOBILE_PUSH_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
