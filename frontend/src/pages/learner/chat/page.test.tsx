@@ -16,7 +16,7 @@ vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ child
   <Sidebar {...{ role: 'learner', look: 'learner', roleLabel: 'Learner', navItems, userName: '', userRole: '', mobileOpen: false, onCloseMobile: () => {} } as any} />{children}</> }));
 
 const time = '2026-12-30T10:00:00+00:00';
-const thread = (id: string, extra: Partial<ChatThread>): ChatThread => ({ id, kind: 'group', name: 'x', unread: 0, updatedAt: time, lastMessage: null, canSend: true, seenThrough: 0, muted: false, ...extra });
+const thread = (id: string, extra: Partial<ChatThread>): ChatThread => ({ id, kind: 'group', name: 'x', unread: 0, updatedAt: time, lastMessage: null, canSend: true, seenThrough: 0, muted: false, favourite: false, ...extra });
 let server: { threads: ChatThread[]; calls: { call: string; body: any }[]; directory: object; blocks: object[]; open: boolean };
 let account = 500;
 
@@ -24,7 +24,7 @@ async function api(url: string, init: RequestInit = {}) {
   const path = url.replace('/learner_api/messaging/', '');
   const body = init.body ? JSON.parse(String(init.body)) : null;
   const reply = (data: unknown, status = 200) => ({ ok: status < 300, status, json: async () => data });
-  if (path === 'access/') return reply({ open: server.open });
+  if (path === 'access/') return reply({ open: server.open, reviewer: false });
   server.calls.push({ call: `${init.method} ${path}`, body });
   if (path === 'directory/') return reply(server.directory);
   if (path === 'threads/' && !body) return reply({ threads: server.threads });
@@ -41,7 +41,7 @@ async function api(url: string, init: RequestInit = {}) {
     return reply({ blocked });
   }
   if (path.endsWith('/mute/')) return reply({ muted: body.muted });
-  if (path.endsWith('/messages/') && body) return reply({ id: 90, body: body.body, deleted: false, images: [], sender: 'Me', senderRole: 'learner', isMine: true, createdAt: time, clientId: body.clientId, replyTo: null }, 201);
+  if (path.endsWith('/messages/') && body) return reply({ id: 90, body: body.body, deleted: false, images: [], sender: 'Me', senderRole: 'learner', isMine: true, createdAt: time, clientId: body.clientId, replyTo: null, reactions: [], reactionsVersion: 0 }, 201);
   return reply({ messages: [], before: null });
 }
 
@@ -187,7 +187,7 @@ it('turns browser notifications on only when the browser allows them', async () 
 
   vi.spyOn(document, 'hasFocus').mockReturnValue(false);
   const arrive = (id: number, threadId = 'g') => live.handlers.onMessage({ type: 'message', threadId, previousId: null,
-    message: { id, body: 'Private words', deleted: false, images: [], voice: null, sender: 'Amy', senderRole: 'learner', isMine: false, createdAt: time, clientId: null, replyTo: null } });
+    message: { id, body: 'Private words', deleted: false, images: [], voice: null, file: null, sender: 'Amy', senderRole: 'learner', isMine: false, createdAt: time, clientId: null, replyTo: null, reactions: [], reactionsVersion: 0 } });
   await act(async () => { arrive(70); });
   await waitFor(() => expect(shown).toHaveLength(2));
   expect(JSON.stringify(shown[1])).not.toMatch(/Private|Amy/);

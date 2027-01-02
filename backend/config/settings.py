@@ -75,6 +75,8 @@ MESSAGING_REPORT_REVIEWERS = {
 }
 # Where pictures sent in chat are kept, in the storage chosen by STORAGE_BACKEND.
 AZURE_CHAT_IMAGES_CONTAINER = os.environ.get("AZURE_CHAT_IMAGES_CONTAINER") or "chat-images"
+# Sending documents in chat. Off until uploaded files are scanned for viruses; see messaging/files.py.
+MESSAGING_FILES_ENABLED = os.environ.get("MESSAGING_FILES_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 # Telling enrolment staff when a learner's new group could not be matched. The site also needs VITE_GROUP_CHECKS.
 GROUP_CHECKS_ENABLED = os.environ.get("GROUP_CHECKS_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 KBC_MOBILE_PUSH_ENABLED = os.environ.get("KBC_MOBILE_PUSH_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}

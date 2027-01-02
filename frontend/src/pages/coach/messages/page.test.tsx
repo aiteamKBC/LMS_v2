@@ -17,11 +17,11 @@ vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ child
 
 const at = (minute: number) => `2026-12-29T10:${String(minute).padStart(2, '0')}:00+00:00`;
 const message = (id: number, body: string, extra: Partial<ChatMessage> = {}): ChatMessage =>
-  ({ id, body, deleted: false, images: [], voice: null, sender: 'Learner One', senderRole: 'learner', isMine: false, createdAt: at(id % 60), clientId: null, replyTo: null, ...extra });
-const summary = ({ id, body, deleted, images, voice, sender, isMine, createdAt }: ChatMessage) => ({ id, body, deleted, imageCount: images.length, voice, sender, isMine, createdAt });
+  ({ id, body, deleted: false, images: [], voice: null, file: null, sender: 'Learner One', senderRole: 'learner', isMine: false, createdAt: at(id % 60), clientId: null, replyTo: null, reactions: [], reactionsVersion: 0, ...extra });
+const summary = ({ id, body, deleted, images, voice, file, sender, isMine, createdAt }: ChatMessage) => ({ id, body, deleted, imageCount: images.length, voice, file, sender, isMine, createdAt });
 
 /** A small stand-in for the API. */
-let server: { threads: ChatThread[]; messages: Record<string, ChatMessage[]>; fail: string | null; calls: string[]; hold: Promise<void> | null; open: boolean };
+let server: { threads: ChatThread[]; messages: Record<string, ChatMessage[]>; fail: string | null; calls: string[]; hold: Promise<void> | null; open: boolean; reviewer: boolean; files: boolean };
 let account = 100;
 
 async function api(url: string, init: RequestInit = {}) {
@@ -29,14 +29,14 @@ async function api(url: string, init: RequestInit = {}) {
   const form = init.body instanceof FormData ? init.body : null;
   const body = form ? Object.fromEntries(form) : init.body ? JSON.parse(String(init.body)) : null;
   const reply = (data: unknown, status = 200) => ({ ok: status < 300, status, json: async () => data });
-  if (path === 'access/') return server.fail === path ? reply({ error: 'It broke.' }, 503) : reply({ open: server.open });
+  if (path === 'access/') return server.fail === path ? reply({ error: 'It broke.' }, 503) : reply({ open: server.open, reviewer: server.reviewer, files: server.files });
   server.calls.push(`${init.method} ${path}`);
   if (server.fail && path.includes(server.fail)) return reply({ error: 'It broke.' }, 503);
   if (path === 'directory/') return reply({ coach: null, people: [{ id: '1', name: 'Learner One' }, { id: '2', name: 'Learner Two' }], groups: [{ id: 'G1', name: 'Group A', memberCount: 3 }] });
   if (path === 'members/?groupId=G1') return reply({ members: [{ id: '9', name: 'Coach Me', role: 'coach', isMe: true }, { id: '1', name: 'Learner One', role: 'learner', isMe: false }, { id: '7', name: 'Not Mine', role: 'learner', isMe: false }] });
   if (path === 'threads/') {
     if (!body) return reply({ threads: server.threads });
-    const opened = { id: 'new', kind: 'coach', name: 'Learner Two', unread: 0, updatedAt: at(1), lastMessage: null, canSend: true, seenThrough: 0, muted: false, recipientId: body.recipientId } as ChatThread;
+    const opened = { id: 'new', kind: 'coach', name: 'Learner Two', unread: 0, updatedAt: at(1), lastMessage: null, canSend: true, seenThrough: 0, muted: false, favourite: false, recipientId: body.recipientId } as ChatThread;
     server.threads = [...server.threads, opened];
     server.messages.new = [];
     return reply(opened);
@@ -47,6 +47,8 @@ async function api(url: string, init: RequestInit = {}) {
     const matches = server.messages[id].filter(item => item.body.toLowerCase().includes(body.text.toLowerCase())).reverse();
     return reply({ messages: matches.map(summary), before: null });
   }
+  if (action === 'favourite') return reply({ favourite: body.favourite });
+  if (action === 'reaction') return reply({ reactions: body.emoji ? [{ emoji: body.emoji, count: 1, mine: true, names: [] }] : [], reactionsVersion: server.calls.length });
   if (action === 'mute') return reply({ muted: body.muted });
   if (action === 'read') return reply({ readThrough: body.messageId });
   if (action === 'report') return reply({ id: 1 }, 201);
@@ -66,20 +68,21 @@ async function api(url: string, init: RequestInit = {}) {
   const saved = message(900 + server.calls.length, body.body ?? '', { isMine: true, sender: 'Coach', senderRole: 'coach', clientId: body.clientId,
     images: (form?.getAll('images') ?? []).map((_, index) => ({ id: `p${index}`, width: 40, height: 20 })),
     voice: form?.has('voice') ? { seconds: 3 } : null,
-    replyTo: quoted ? { id: quoted.id, body: quoted.body, deleted: false, imageCount: 0, voice: quoted.voice, sender: quoted.sender, isMine: quoted.isMine } : null });
+    file: form?.has('file') ? { name: (form.get('file') as File).name, size: 2048 } : null,
+    replyTo: quoted ? { id: quoted.id, body: quoted.body, deleted: false, imageCount: 0, voice: quoted.voice, file: quoted.file, sender: quoted.sender, isMine: quoted.isMine } : null });
   all.push(saved);
   return reply(saved, 201);
 }
 
 const thread = (id: string, kind: 'group' | 'coach', other: string, unread: number, last: ChatMessage): ChatThread => ({
-  id, kind, name: other, unread, updatedAt: last.createdAt, lastMessage: summary(last), canSend: true, seenThrough: 0, muted: false,
+  id, kind, name: other, unread, updatedAt: last.createdAt, lastMessage: summary(last), canSend: true, seenThrough: 0, muted: false, favourite: false,
   ...(kind === 'group' ? { groupId: other } : { recipientId: other }),
 });
 
 beforeEach(() => {
   const group = [message(1, 'Old group text'), message(5, 'Group text')];
   const one = [message(3, 'From learner one')];
-  server = { threads: [thread('g', 'group', 'G1', 0, group[1]), thread('one', 'coach', '1', 1, one[0])], messages: { g: group, one }, fail: null, calls: [], hold: null, open: true };
+  server = { threads: [thread('g', 'group', 'G1', 0, group[1]), thread('one', 'coach', '1', 1, one[0])], messages: { g: group, one }, fail: null, calls: [], hold: null, files: false, open: true, reviewer: false };
   who.account = { id: account += 1, access: 'coach' }; // a new account clears the shared store
   who.coach = { hasCoachAccess: true, isViewingAsCoach: false };
   Object.assign(live, { handlers: null, starts: 0, stops: 0 });
@@ -227,7 +230,7 @@ it('cancels a reply with Escape and keeps the text', async () => {
 
 it('deletes my recent message after asking, and hides one deleted by somebody else', async () => {
   const now = new Date().toISOString();
-  const quote = { id: 3, body: 'Their words', deleted: false, imageCount: 0, voice: null, sender: 'Learner One', isMine: false };
+  const quote = { id: 3, body: 'Their words', deleted: false, imageCount: 0, voice: null, file: null, sender: 'Learner One', isMine: false };
   server.messages.g = [message(2, 'Mine but old', { isMine: true, createdAt: new Date(Date.now() - 61 * 60_000).toISOString() }), message(3, 'Their words', { createdAt: now }),
     message(4, 'Mine and new', { isMine: true, createdAt: now, replyTo: quote })];
   server.threads[0] = { ...server.threads[0], lastMessage: summary(server.messages.g[2]) };
@@ -279,6 +282,32 @@ it('sends chosen pictures without text, and retries them with the same reference
   expect(new Set(forms.map(init => (init!.body as FormData).get('clientId'))).size).toBe(1);
   expect(Object.keys(forms[0]!.headers!)).toEqual(['X-Requested-With']);
   expect(rows().find(row => row?.includes('Group A'))).toContain('📷 Photo');
+});
+
+it('sends one document with text, and only where the server allows it', async () => {
+  server.files = true;
+  await show();
+  await open(/^Group A/);
+  const choose = (name: string, label = 'Choose a document') => fireEvent.change(screen.getByLabelText(label), { target: { files: [new File(['x'], name)] } });
+  choose('run.exe');
+  choose('old.doc');
+  expect(screen.queryByRole('group', { name: 'Document to send' })).toBeNull();
+  choose('Plan.PDF');
+  expect(within(screen.getByRole('group', { name: 'Document to send' })).getByText('Plan.PDF')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Attach' }));
+  expect((within(screen.getByRole('group', { name: 'Attach' })).getByRole('button', { name: 'Photos' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('Message to Group A'), { target: { value: 'Please read' } });
+  server.fail = 'threads/g/messages/';
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await screen.findByText(/^Not sent/);
+  server.fail = null;
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  const card = await screen.findByRole('link', { name: 'Download Plan.PDF, 2 KB' });
+  expect(card.getAttribute('href')).toMatch(/^\/learner_api\/messaging\/messages\/\d+\/file\/$/);
+  expect(screen.getByText(/📄 Please read/)).toBeTruthy();
+  const forms = vi.mocked(fetch).mock.calls.map(([, init]) => init?.body).filter(body => body instanceof FormData);
+  expect(forms.map(form => [...form.keys()])).toEqual([['body', 'clientId', 'file'], ['body', 'clientId', 'file']]);
+  expect(forms[0].get('clientId')).toBe(forms[1].get('clientId'));
 });
 
 it('records a voice message, sends it once, and releases the microphone', async () => {
@@ -433,6 +462,46 @@ it('finds an old message, loads back to it once, and marks it', async () => {
   await screen.findByText('No messages with “zebra”.');
   fireEvent.keyDown(box, { key: 'Escape' });
   expect(screen.queryByRole('search')).toBeNull();
+});
+
+it('reacts to a message, shows who did, and ignores news that arrives late', async () => {
+  await show();
+  await open(/^Group A/);
+  const menu = await screen.findAllByRole('button', { name: 'Options for this message from Learner One' });
+  fireEvent.click(menu[1]);
+  fireEvent.click(within(within(screen.getByRole('group', { name: 'Options for this message from Learner One' })).getByRole('group', { name: 'React' })).getByRole('button', { name: 'Like' }));
+  await screen.findByRole('button', { name: 'Reactions: Like 1' });
+  expect(server.calls).toContain('POST messages/5/reaction/');
+  const react = (reactionsVersion: number, ...names: string[]) => act(async () => live.handlers.onReaction({ type: 'reaction', threadId: 'g', messageId: 5, reactionsVersion, reactions: [{ emoji: '👍', count: names.length + 1, mine: true, names }] }));
+  await react(90, 'Learner Two');
+  await react(89);
+  fireEvent.click(screen.getByRole('button', { name: 'Reactions: Like 2' }));
+  const who = within(screen.getByRole('group', { name: 'Reactions' }));
+  expect(who.getAllByRole('listitem').map(item => item.textContent)).toEqual(['You👍Like', 'Learner Two👍Like']);
+  server.calls = Array(95).fill('');
+  fireEvent.click(who.getByRole('button', { name: 'Remove my reaction' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: /^Reactions/ })).toBeNull());
+});
+
+it('keeps favourites at the top, with a list of their own', async () => {
+  await show();
+  await open(/Learner Two/);
+  choose('Options for Learner Two', 'Add to favourites'); // starts the conversation, without a message
+  await waitFor(() => expect(rows()[0]).toContain('Learner Two'));
+  fireEvent.click(screen.getByRole('button', { name: 'Favourites' }));
+  expect(rows()).toHaveLength(1);
+  choose('Options for Learner Two', 'Remove from favourites');
+  await screen.findByText(/^No favourites yet/);
+});
+
+it('links to reported messages only for a reviewer', async () => {
+  await show();
+  expect(screen.queryByRole('link', { name: 'Message reports' })).toBeNull();
+  cleanup();
+  who.account = { id: account += 1, access: 'coach', role: 'staff' };
+  Object.assign(server, { open: false, reviewer: true }); // also when the chat is not open to them
+  render(<MemoryRouter><CoachMessagesPage /></MemoryRouter>);
+  expect((await screen.findAllByRole('link', { name: 'Message reports' }))[0].getAttribute('href')).toBe('/safeguarding/message-reports');
 });
 
 it('reports a message from somebody else', async () => {

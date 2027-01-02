@@ -47,6 +47,13 @@ class Message(models.Model):
     voice_id = models.UUIDField(null=True)
     voice_seconds = models.SmallIntegerField(null=True)
     voice_digest = models.CharField(max_length=64, null=True)
+    # A document: the stored file (see files.py), its name and size, and a digest of the upload.
+    file_id = models.UUIDField(null=True)
+    file_name = models.CharField(max_length=200, null=True)
+    file_size = models.IntegerField(null=True)
+    file_digest = models.CharField(max_length=64, null=True)
+    # Goes up with every change to the reactions, so a client can ignore news that arrives late.
+    reactions_version = models.IntegerField(default=0, db_default=0)
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
@@ -80,10 +87,25 @@ class ReadCursor(models.Model):
     message_id = models.BigIntegerField(default=0)
     # Asked for no alerts. Messages still arrive and count as unread.
     muted = models.BooleanField(default=False, db_default=False)
+    favourite = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         db_table = 'messaging"."read_cursors'
         constraints = [models.UniqueConstraint(fields=['thread', 'account_id'], name='messaging_read_cursor')]
+
+
+class Reaction(models.Model):
+    """One person's emoji on a message. Choosing another replaces it."""
+
+    message = models.ForeignKey(Message, on_delete=models.PROTECT, related_name='reactions', db_index=False)
+    account_id = models.BigIntegerField()
+    name = models.CharField(max_length=200)
+    emoji = models.CharField(max_length=16)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'messaging"."reactions'
+        constraints = [models.UniqueConstraint(fields=['message', 'account_id'], name='messaging_one_reaction')]
 
 
 class Block(models.Model):

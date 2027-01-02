@@ -92,6 +92,18 @@ class RealtimeTests(chat.People):
         self.delete(self.a, message)
         self.assertEqual(self.delivered(), {})
 
+    def test_a_reaction_reaches_everyone_from_their_own_side(self):
+        thread = self.open(self.a, kind='group')
+        channels = {name: self.connect(account)['channel'] for name, account in (('a', self.a), ('b', self.b), ('coach', self.tutor))}
+        self.connect(self.c)
+        message = self.say(self.a, thread, 'Hello').json()['id']
+        self.delivered()
+        for _ in range(2):  # the second changes nothing
+            self.post(self.b, f'messages/{message}/reaction/', {'emoji': '👍'})
+        event = lambda mine: {'type': 'reaction', 'threadId': thread, 'messageId': message, 'reactionsVersion': 1,
+                              'reactions': [{'emoji': '👍', 'count': 1, 'mine': mine, 'names': [] if mine else ['Learner 2']}]}
+        self.assertEqual(self.delivered(), {channels['a']: event(False), channels['b']: event(True), channels['coach']: event(False)})
+
     def test_read_is_announced_once_everyone_has_read(self):
         thread = self.open(self.a, kind='group')
         channels = {name: self.connect(account)['channel'] for name, account in

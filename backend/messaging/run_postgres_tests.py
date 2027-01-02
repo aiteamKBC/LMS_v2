@@ -18,7 +18,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 USER = DATABASE = 'messaging_test'
-LATEST = '0006_read_cursor_muted'
+LATEST = '0008_message_file'
 
 
 def main():
@@ -107,7 +107,7 @@ def run(port, tests):
                 return {row[0] for row in cursor.fetchall()}
 
         first = {'threads', 'messages', 'read_cursors', 'blocks', 'reports'}
-        expected = first | {'attachments'}
+        expected = first | {'attachments', 'reactions'}
         for target, present in ((LATEST, expected), ('0001_initial', first), (None, set()), (LATEST, expected)):
             MigrationExecutor(connection).migrate([('messaging', target)])
             assert tables() == present, tables()
@@ -127,7 +127,7 @@ def run(port, tests):
         try:
             suite = unittest.defaultTestLoader.loadTestsFromNames(
                 [name if name.startswith(('learner_api.', 'messaging.')) else f'messaging.test_messaging.{name}' for name in tests]
-                or ['messaging.test_messaging', 'messaging.test_images', 'messaging.test_voices', 'messaging.test_realtime', 'messaging.test_safety', 'learner_api.test_group_checks'])
+                or ['messaging.test_messaging', 'messaging.test_images', 'messaging.test_voices', 'messaging.test_files', 'messaging.test_realtime', 'messaging.test_safety', 'learner_api.test_group_checks'])
             result = unittest.TextTestRunner(verbosity=2).run(suite)
         finally:
             connections.close_all()

@@ -11,6 +11,7 @@ after it has checked who is asking.
 import hashlib
 import logging
 from io import BytesIO
+from pathlib import PurePosixPath
 
 from azure.core.exceptions import AzureError, ResourceExistsError, ResourceNotFoundError
 from django.conf import settings
@@ -25,6 +26,12 @@ from .models import Attachment
 
 logger = logging.getLogger(__name__)
 
+CONTENT_TYPES = {
+    '.jpg': 'image/jpeg', '.m4a': 'audio/mp4', '.pdf': 'application/pdf',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+}
 MAX_IMAGES = 5
 MAX_BYTES = 10 * 1024 * 1024
 LARGE, SMALL = 2048, 640  # longest side
@@ -77,7 +84,7 @@ def _save(name, content):
     container = settings.AZURE_CHAT_IMAGES_CONTAINER
 
     def upload():
-        evidence_storage.upload_blob(BytesIO(content), container, name, 'audio/mp4' if name.endswith('.m4a') else 'image/jpeg', overwrite=False, retry_total=1)
+        evidence_storage.upload_blob(BytesIO(content), container, name, CONTENT_TYPES[PurePosixPath(name).suffix], overwrite=False, retry_total=1)
     try:
         upload()
     except ResourceNotFoundError:  # Azure only, the first time

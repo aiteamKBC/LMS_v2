@@ -10,11 +10,12 @@ screens and API client from this file now. The staging address and test accounts
 will follow. Push notifications are not built yet (see the end).
 
 **Added on 2 January 2027:** [`GET access/`](#get-access). Chat opens first to a few
-test accounts, so ask it before showing chat to anybody.
+test accounts, so ask it before showing chat to anybody. Also reactions
+(`reactions`, `reactionsVersion` and the live `reaction` event) and `favourite`.
 
 **Added on 30 December:** `GET members/`, `replyTo` on messages, read ticks
 (`seenThrough` and the live `read` event), deleting a message (`deleted`), pictures (`images`),
-voice messages (`voice`), muting (`muted`),
+voice messages (`voice`), documents (`file`), muting (`muted`),
 and search.
 
 ## Contents
@@ -117,10 +118,13 @@ connection and clear chat data from the phone when the user signs out.
 | POST | `threads/{threadId}/messages/` | Send a message |
 | POST | `threads/{threadId}/read/` | Mark as read |
 | POST | `threads/{threadId}/mute/` | Mute or unmute |
+| POST | `threads/{threadId}/favourite/` | Add to or remove from favourites |
 | POST | `threads/{threadId}/search/` | Search one conversation |
 | GET | `messages/{messageId}/voice/` | One voice message |
+| GET | `messages/{messageId}/file/` | One document |
 | GET | `images/{imageId}/` | One picture |
 | DELETE | `messages/{messageId}/` | Delete my own message |
+| POST | `messages/{messageId}/reaction/` | React with an emoji |
 | POST | `messages/{messageId}/report/` | Report a message |
 | GET | `blocks/` | People I blocked |
 | POST | `blocks/` | Block a classmate |
@@ -136,11 +140,12 @@ There are also `reports/` endpoints. They are for staff on the website, not the 
 Call this first, once after signing in. Show chat only when `open` is `true`.
 
 ```json
-{"open": true}
+{"open": true, "reviewer": false, "files": false}
 ```
 
 It is `false` while chat is switched off, or open only to test accounts and this
-is not one of them. Every other chat request then gives 503.
+is not one of them. Every other chat request then gives 503. Ignore `reviewer`,
+which is for staff on the website. `files` says whether documents can be sent.
 
 During such a trial, people who are not test accounts are left out of
 `directory/`, `members/` and the member counts, and cannot be written to.
@@ -251,6 +256,7 @@ that, always with 200. It is safe to call again. Response for a classmate:
   "lastMessage": null,
   "seenThrough": 0,
   "muted": false,
+  "favourite": false,
   "canSend": true,
   "recipientId": "2",
   "blockedByMe": false
@@ -278,12 +284,14 @@ it with `POST threads/`, so also offer the group, coach and classmates from
         "deleted": false,
         "imageCount": 0,
         "voice": null,
+        "file": null,
         "sender": "Learner 2",
         "isMine": false,
         "createdAt": "2026-12-29T09:02:18.971216+00:00"
       },
       "seenThrough": 0,
       "muted": false,
+      "favourite": false,
       "canSend": true,
       "recipientId": "2",
       "blockedByMe": false
@@ -300,12 +308,14 @@ it with `POST threads/`, so also offer the group, coach and classmates from
         "deleted": false,
         "imageCount": 0,
         "voice": null,
+        "file": null,
         "sender": "Coach 900",
         "isMine": false,
         "createdAt": "2026-12-29T09:02:18.319572+00:00"
       },
       "seenThrough": 1,
       "muted": false,
+      "favourite": false,
       "groupId": "G1",
       "canSend": true
     },
@@ -318,6 +328,7 @@ it with `POST threads/`, so also offer the group, coach and classmates from
       "lastMessage": null,
       "seenThrough": 0,
       "muted": false,
+      "favourite": false,
       "canSend": true
     }
   ]
@@ -331,6 +342,7 @@ it with `POST threads/`, so also offer the group, coach and classmates from
 | `lastMessage` | `null` when there are no messages. Its `id` lets you compare it with a live message |
 | `seenThrough` | The last message that everyone else in the conversation has read, or 0. See [Read ticks](#read-ticks) |
 | `muted` | This person muted the conversation. Show no alert for it, but still count it as unread |
+| `favourite` | This person keeps the conversation as a favourite. Show it above the others. The server does not sort by it |
 | `canSend` | `false` when either classmate has blocked the other. Hide the message box |
 | `groupId` | Only in `group` |
 | `recipientId`, `blockedByMe` | Only in `peer`. A coach also gets `recipientId`, the learner, in `coach` |
@@ -350,8 +362,11 @@ Returns up to 50 messages, oldest first.
       "deleted": false,
       "images": [],
       "voice": null,
+      "file": null,
       "sender": "Learner 1",
       "senderRole": "learner",
+      "reactions": [],
+      "reactionsVersion": 0,
       "isMine": true,
       "createdAt": "2026-12-29T09:02:17.619801+00:00",
       "clientId": "48b59afd-b086-47f4-a548-2e5dceedcb95",
@@ -363,8 +378,11 @@ Returns up to 50 messages, oldest first.
       "deleted": false,
       "images": [],
       "voice": null,
+      "file": null,
       "sender": "Coach 900",
       "senderRole": "coach",
+      "reactions": [],
+      "reactionsVersion": 0,
       "isMine": false,
       "createdAt": "2026-12-29T09:02:18.319572+00:00",
       "clientId": null,
@@ -374,6 +392,7 @@ Returns up to 50 messages, oldest first.
         "deleted": false,
         "imageCount": 0,
         "voice": null,
+        "file": null,
         "sender": "Learner 1",
         "isMine": true
       }
@@ -399,8 +418,11 @@ To load older messages, pass the `before` number you received:
   "deleted": false,
   "images": [],
   "voice": null,
+  "file": null,
   "sender": "Learner 1",
   "senderRole": "learner",
+  "reactions": [],
+  "reactionsVersion": 0,
   "isMine": true,
   "createdAt": "2026-12-29T09:02:17.619801+00:00",
   "clientId": "48b59afd-b086-47f4-a548-2e5dceedcb95",
@@ -498,6 +520,40 @@ parts of a file, which the iPhone player needs when it streams from an address.
 It never changes, so keep it on the phone, and remove it as for pictures.
 403 means the same as for a picture.
 
+### Sending a document
+
+Only when `GET access/` answers `"files": true`. Otherwise hide the button: sending returns 503.
+It is off on the real site until uploaded files are scanned for viruses.
+
+Use the same `POST threads/{threadId}/messages/` as a form (`multipart/form-data`):
+
+| Form field | Value |
+|---|---|
+| `file` | The document, one file, with its name |
+| `clientId` | As above. A retry must send the same file |
+| `body` | Optional text shown with it |
+| `replyTo` | Optional. Leave it out when it is not a reply |
+
+- PDF, Word (`.docx`), Excel (`.xlsx`) or PowerPoint (`.pptx`), up to 20 MB. Older formats
+  (`.doc`, `.xls`, `.ppt`) and files with macros are refused.
+- `images` or `voice` in the same message returns 400.
+- 400 means the file was refused; `error` says why and can be shown. 503 means that it
+  cannot be saved at the moment; let the user retry.
+
+In messages, `lastMessage` and `replyTo`, `file` is `null` or the name and the size in bytes:
+
+```json
+{"file": {"name": "Training plan.pdf", "size": 482133}}
+```
+
+If `body` is empty, show the file name. Searching also finds documents by name.
+
+### `GET messages/{messageId}/file/`
+
+Returns the document as a download, with the session cookie like every other
+request. Save it and let the phone open it in its own viewer, not inside the app.
+Remove it as for pictures. 403 means the same as for a picture.
+
 ### `POST threads/{threadId}/search/`
 
 ```json
@@ -519,12 +575,40 @@ If it is still not there, repeat with the new `before`.
 Send `{"muted": true}` or `{"muted": false}`. Returns the same. It is only for this
 person, and applies on the website and in the app.
 
+### `POST threads/{threadId}/favourite/`
+
+Send `{"favourite": true}` or `{"favourite": false}`. Returns the same. Only for
+this person, like muting.
+
+### `POST messages/{messageId}/reaction/`
+
+Send `{"emoji": "👍"}`. The choices are 👍 ❤️ 😂 😮 😢 🙏, and anything else gives 400.
+Each person has one reaction to a message, so another replaces it. Send
+`{"emoji": null}` to take it back. Returns all the reactions to the message:
+
+```json
+{
+  "reactions": [
+    {"emoji": "👍", "count": 2, "mine": true, "names": ["Learner 2"]},
+    {"emoji": "❤️", "count": 1, "mine": false, "names": ["Coach 900"]}
+  ],
+  "reactionsVersion": 3
+}
+```
+
+`names` leaves out the signed-in person, whose own reaction is `mine`. Messages
+have the same two fields. Keep the reactions with the higher `reactionsVersion`.
+
+It gives 409 for a deleted message, 403 where the person cannot send (taking one
+back is still allowed), and 429 after 60 changes in a minute. A reaction does not
+count as unread and does not change `lastMessage`.
+
 ### `DELETE messages/{messageId}/`
 
 Deletes the person's own message for everyone. Allowed for one hour after
 sending. Ask the user to confirm first, and say that the college keeps a copy.
 
-Returns 200 with the message in its new form: `"deleted": true`, `"body": ""`, `"images": []`, `"voice": null`, `"replyTo": null`.
+Returns 200 with the message in its new form: `"deleted": true`, `"body": ""`, `"images": []`, `"voice": null`, `"file": null`, `"replyTo": null`.
 Deleting it again returns the same.
 
 A deleted message stays in its place in the list. Wherever `deleted` is `true`
@@ -696,8 +780,11 @@ the open conversation once. This picks up anything sent while disconnected.
     "deleted": false,
     "images": [],
     "voice": null,
+    "file": null,
     "sender": "Coach 900",
     "senderRole": "coach",
+    "reactions": [],
+    "reactionsVersion": 0,
     "isMine": false,
     "createdAt": "2026-12-29T09:02:18.319572+00:00",
     "clientId": null,
@@ -707,6 +794,7 @@ the open conversation once. This picks up anything sent while disconnected.
       "deleted": false,
       "imageCount": 0,
       "voice": null,
+      "file": null,
       "sender": "Learner 1",
       "isMine": true
     }
@@ -751,6 +839,21 @@ Keep the larger of this and the `seenThrough` you hold.
 Set `deleted` on that message, on `lastMessage` if it is the same one, and on any
 `replyTo` that quotes it. Remove the text and pictures from the phone's storage too.
 
+**Reactions** arrive for everyone in the conversation, after each change:
+
+```json
+{
+  "type": "reaction",
+  "threadId": "e8d3932f-659f-466a-a296-5948dc7b1146",
+  "messageId": 2,
+  "reactions": [{"emoji": "👍", "count": 1, "mine": false, "names": ["Learner 2"]}],
+  "reactionsVersion": 1
+}
+```
+
+Replace the reactions of that message, unless the `reactionsVersion` you hold is
+the same or higher.
+
 Ignore any `type` you do not know, because more may be added.
 
 Nothing else arrives live. A block, a read on another phone or a change of
@@ -788,6 +891,7 @@ IOWebSocketChannel listen(
   required void Function(Map<String, dynamic>) onMessage,
   required void Function(Map<String, dynamic>) onRead,
   required void Function(Map<String, dynamic>) onDeleted,
+  required void Function(Map<String, dynamic>) onReaction,
   required void Function() onLost,
 }) {
   final authorization = {
@@ -821,6 +925,7 @@ IOWebSocketChannel listen(
         if (event['type'] == 'message') onMessage(event);
         if (event['type'] == 'read') onRead(event);
         if (event['type'] == 'deleted') onDeleted(event);
+        if (event['type'] == 'reaction') onReaction(event);
       }
     } else if (type.endsWith('error')) {
       socket.sink.close(); // onDone runs next
@@ -872,4 +977,4 @@ moves group or gets a new coach. Treat this as normal, not as an error screen.
 - **Push notifications.** They are a later step and this file will be updated then.
   To set them up we need from you: the Android package name, the iOS bundle ID and the Firebase project.
 - **Staging address and test accounts.** Passwords will be sent privately, not in this file.
-- **Not planned for this version:** files other than pictures, voice notes, editing messages and typing indicators.
+- **Not planned for this version:** editing messages and typing indicators.

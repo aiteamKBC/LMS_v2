@@ -8,13 +8,21 @@ interface Conversation {
   before: number | null;
 }
 
-const join = (...lists: ChatMessage[][]) =>
-  [...new Map(lists.flat().map(message => [message.id, message])).values()].sort((a, b) => a.id - b.id);
+/** Later lists win, except for reactions that are known to be newer. */
+function join(...lists: ChatMessage[][]) {
+  const found = new Map<number, ChatMessage>();
+  for (const message of lists.flat()) {
+    const held = found.get(message.id);
+    found.set(message.id, held && !message.deleted && held.reactionsVersion > message.reactionsVersion
+      ? { ...message, reactions: held.reactions, reactionsVersion: held.reactionsVersion } : message);
+  }
+  return [...found.values()].sort((a, b) => a.id - b.id);
+}
 
 /** Blank a deleted message, and any reply's copy of it. */
 const without = (messages: ChatMessage[], id: number) => messages.map(message => {
-  if (message.id === id) return { ...message, body: '', deleted: true, images: [], voice: null, replyTo: null };
-  return message.replyTo?.id === id ? { ...message, replyTo: { ...message.replyTo, body: '', deleted: true, imageCount: 0, voice: null } } : message;
+  if (message.id === id) return { ...message, body: '', deleted: true, images: [], voice: null, file: null, replyTo: null, reactions: [] };
+  return message.replyTo?.id === id ? { ...message, replyTo: { ...message.replyTo, body: '', deleted: true, imageCount: 0, voice: null, file: null } } : message;
 });
 
 /** Add the newest page to what is held, dropping held messages from before a gap. */
@@ -65,10 +73,19 @@ export function useConversation(threadId: string | undefined) {
 
   useEffect(() => { void load(); }, [load]);
 
-  useEffect(() => onChatUpdate(({ threadId: changed, message, previousId, deletedId }) => {
+  useEffect(() => onChatUpdate(({ threadId: changed, message, previousId, deletedId, reacted }) => {
     if (deletedId) {
       if (changed !== threadId) return;
       save({ ...held.current, messages: without(held.current.messages, deletedId) });
+      if (busy.current) again.current = true;
+      return;
+    }
+    if (reacted) {
+      if (changed !== threadId) return;
+      const { messageId, reactions, reactionsVersion } = reacted;
+      if (held.current.messages.some(item => item.id === messageId && !item.deleted && item.reactionsVersion < reactionsVersion)) {
+        save({ ...held.current, messages: held.current.messages.map(item => (item.id === messageId ? { ...item, reactions, reactionsVersion } : item)) });
+      }
       if (busy.current) again.current = true;
       return;
     }

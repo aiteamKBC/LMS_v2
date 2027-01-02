@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from login.models import LoginAccount
 
-from . import images, voices
+from . import files, images, voices
 from .members import LEARNER, AccessError, authenticate_reviewer
 from .models import Attachment, Block, Message, Report, Thread
 from .views import PAGE_SIZE, endpoint, error, number, only, read_json, thread_for
@@ -73,7 +73,7 @@ def _describe(rows, directory):
     return [{
         'id': row.pk, 'reason': row.reason, 'note': row.note, 'reportedBy': row.reporter_name,
         'createdAt': row.created_at.isoformat(),
-        'message': {'body': row.body, 'images': pictures.get(row.message_id, []), 'voice': voices.describe(row.message),
+        'message': {'body': row.body, 'images': pictures.get(row.message_id, []), 'voice': voices.describe(row.message), 'file': files.describe(row.message),
                     'sender': row.message.sender_name, 'senderRole': row.message.sender_role,
                     'createdAt': row.message.created_at.isoformat()},
         'conversation': {'kind': row.message.thread.kind, 'group': groups.get(row.message.thread.group_id, '')},
@@ -126,3 +126,12 @@ def voice(request, account, directory, report_id):
     if row is None:
         return error('Voice message not found.', 404)
     return voices.respond(row.message, cache=False)
+
+
+@endpoint('GET', who=authenticate_reviewer)
+def file(request, account, directory, report_id):
+    """A reported document, also after its sender deleted it."""
+    row = Report.objects.select_related('message').filter(pk=report_id, message__file_id__isnull=False).first()
+    if row is None:
+        return error('File not found.', 404)
+    return files.respond(row.message)

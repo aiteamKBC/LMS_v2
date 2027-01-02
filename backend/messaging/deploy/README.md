@@ -45,3 +45,9 @@ realtime delivery off, remove both settings and restart.
 
 To change the secret, update the stack and the server together. Open connections
 stop receiving until the client renews, within 10 minutes, or reconnects.
+
+## Documents
+
+`MESSAGING_FILES_ENABLED=1` lets people send PDF, Word, Excel and PowerPoint files. Leave it out until
+files in the chat storage are scanned for viruses: the LMS has no scanner yet. Files already sent can
+still be downloaded after it is switched off.

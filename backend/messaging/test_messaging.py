@@ -48,7 +48,7 @@ class People(unittest.TestCase):
     def clear(self):
         with connection.cursor() as cursor:
             cursor.execute('''TRUNCATE messaging.threads, messaging.messages, messaging.read_cursors, messaging.blocks,
-                messaging.reports, messaging.attachments, curriculum.groups,
+                messaging.reports, messaging.attachments, messaging.reactions, curriculum.groups,
                 login."Login_accounts", login."Login_sessions", enrolment."Created_users", enrolment."Staff_users",
                 "Learner".learners''')
         cache.clear()
@@ -297,7 +297,7 @@ class MessagingTests(People):
         reference = str(uuid.uuid4())
         answer = self.say(self.b, thread, 'Yes', reference, replyTo=question['id'])
         self.assertEqual(answer.status_code, 201)
-        quote = {'id': question['id'], 'body': 'س' * 200, 'deleted': False, 'imageCount': 0, 'voice': None, 'sender': 'Learner 1', 'isMine': False}
+        quote = {'id': question['id'], 'body': 'س' * 200, 'deleted': False, 'imageCount': 0, 'voice': None, 'file': None, 'sender': 'Learner 1', 'isMine': False}
         self.assertEqual(answer.json()['replyTo'], quote)
         self.assertEqual([row['replyTo'] for row in self.get(self.a, f'threads/{thread}/messages/').json()['messages']],
                          [None, {**quote, 'isMine': True}])
@@ -325,7 +325,7 @@ class MessagingTests(People):
             self.assertEqual((answer.status_code, answer.json()['body'], answer.json()['deleted']), (200, '', True))
         page = self.get(self.b, f'threads/{thread}/messages/')
         self.assertEqual([row['deleted'] for row in page.json()['messages']], [True, False, True])
-        self.assertEqual(page.json()['messages'][1]['replyTo'], {'id': message, 'body': '', 'deleted': True, 'imageCount': 0, 'voice': None, 'sender': 'Learner 1', 'isMine': False})
+        self.assertEqual(page.json()['messages'][1]['replyTo'], {'id': message, 'body': '', 'deleted': True, 'imageCount': 0, 'voice': None, 'file': None, 'sender': 'Learner 1', 'isMine': False})
         self.assertIsNone(page.json()['messages'][2]['replyTo'])
         listing = self.get(self.b, 'threads/')
         self.assertTrue(next(row for row in listing.json()['threads'] if row['id'] == thread)['lastMessage']['deleted'])
@@ -446,12 +446,12 @@ class MessagingTests(People):
     def test_a_trial_is_only_open_to_the_people_named(self):
         everyone = self.open(self.a, kind='group')
         self.say(self.a, everyone, 'Before the trial')
-        self.assertEqual(self.get(self.b, 'access/').json(), {'open': True})
+        self.assertEqual(self.get(self.b, 'access/').json(), {'open': True, 'reviewer': False, 'files': False})
         coach_sign_in = LoginAccount.objects.get(pk=self.coach1.pk).email
         LoginAccount.objects.filter(pk=self.a.pk).update(email=' Learner1@Example.test ')
         with override_settings(MESSAGING_TESTERS={'learner1@example.test', coach_sign_in}):
             for account, is_open in ((self.a, True), (self.coach1, True), (self.b, False)):
-                self.assertEqual(self.get(account, 'access/').json(), {'open': is_open})
+                self.assertEqual(self.get(account, 'access/').json(), {'open': is_open, 'reviewer': False, 'files': False})
                 for path in ('session/', 'directory/', 'threads/', f'threads/{everyone}/messages/', 'realtime/'):
                     self.assertEqual(self.get(account, path).status_code, 200 if is_open else 503, path)
             self.assertEqual(self.say(self.b, everyone).status_code, 503)
@@ -464,10 +464,10 @@ class MessagingTests(People):
         with override_settings(MESSAGING_TESTERS={'learner1@example.test'}):  # their coach is not in the trial
             self.assertIsNone(self.get(self.a, 'directory/').json()['coach'])
         with override_settings(MESSAGING_TESTERS=set()):  # switched on, but nobody named
-            self.assertEqual(self.get(self.a, 'access/').json(), {'open': False})
+            self.assertEqual(self.get(self.a, 'access/').json(), {'open': False, 'reviewer': False, 'files': False})
             self.assertEqual(self.get(self.a, 'threads/').status_code, 503)
         with override_settings(MESSAGING_ENABLED=False):
-            self.assertEqual(self.get(self.a, 'access/').json(), {'open': False})
+            self.assertEqual(self.get(self.a, 'access/').json(), {'open': False, 'reviewer': False, 'files': False})
         self.assertEqual(Client().get(BASE + 'access/').status_code, 401)
 
     def test_search_covers_the_whole_conversation_for_members_only(self):
@@ -517,6 +517,61 @@ class MessagingTests(People):
             self.assertEqual(self.post(self.b, f'threads/{thread}/mute/', data).status_code, 400, data)
         self.assertEqual(self.post(self.c, f'threads/{thread}/mute/', {'muted': True}).status_code, 403)
 
+    def test_favourites_are_personal(self):
+        thread = self.open(self.a, kind='group')
+        self.post(self.b, f'threads/{thread}/mute/', {'muted': True})
+        self.assertEqual(self.post(self.b, f'threads/{thread}/favourite/', {'favourite': True}).json(), {'favourite': True})
+        mine, other = self.listed(self.b)[thread], self.listed(self.a)[thread]
+        self.assertEqual((mine['favourite'], mine['muted'], other['favourite'], other['muted']), (True, True, False, False))
+        self.post(self.b, f'threads/{thread}/favourite/', {'favourite': False})
+        self.assertEqual((self.listed(self.b)[thread]['favourite'], self.listed(self.b)[thread]['muted']), (False, True))
+        for data in ({}, {'favourite': 1}, {'favourite': True, 'muted': True}):
+            self.assertEqual(self.post(self.b, f'threads/{thread}/favourite/', data).status_code, 400, data)
+        self.assertEqual(self.post(self.c, f'threads/{thread}/favourite/', {'favourite': True}).status_code, 403)
+
+    def react(self, account, message, emoji):
+        return self.post(account, f'messages/{message}/reaction/', {'emoji': emoji})
+
+    def test_one_reaction_each_which_can_be_changed_and_taken_back(self):
+        thread = self.open(self.a, kind='group')
+        message, other = (self.say(self.a, thread).json() for _ in range(2))
+        self.assertEqual((message['reactions'], message['reactionsVersion']), ([], 0))
+        self.react(self.b, message['id'], '😂')
+        self.react(self.b, message['id'], '👍')
+        self.react(self.b, message['id'], '👍')  # no change
+        answer = self.react(self.coach1, message['id'], '👍').json()
+        self.assertEqual(answer, {'reactions': [{'emoji': '👍', 'count': 2, 'mine': True, 'names': ['Learner 2']}], 'reactionsVersion': 3})
+        answer = self.react(self.a, message['id'], '❤️').json()  # one's own message too
+        self.assertEqual([(row['emoji'], row['count'], row['mine'], row['names']) for row in answer['reactions']],
+                         [('👍', 2, False, ['Learner 2', 'Coach 900']), ('❤️', 1, True, [])])
+        rows = self.get(self.b, f'threads/{thread}/messages/').json()['messages']
+        self.assertEqual([[(row['emoji'], row['mine']) for row in item['reactions']] for item in rows], [[('👍', True), ('❤️', False)], []])
+        self.assertEqual([row['emoji'] for row in self.react(self.b, message['id'], None).json()['reactions']], ['👍', '❤️'])
+        self.assertEqual(self.listed(self.b)[thread]['unread'], 2)  # not a message
+        for data in ({}, {'emoji': '💩'}, {'emoji': 'hello'}, {'emoji': ''}, {'emoji': 1}, {'emoji': ['👍']}, {'emoji': '👍', 'name': 'x'}):
+            self.assertEqual(self.post(self.b, f'messages/{other["id"]}/reaction/', data).status_code, 400, data)
+
+    def test_reactions_follow_the_rules_of_the_conversation(self):
+        group, private = self.open(self.a, kind='group'), self.open(self.a, kind='peer', recipientId=str(self.b.subject_id))
+        message, secret = self.say(self.a, group, 'Hello').json()['id'], self.say(self.a, private, 'Hi').json()['id']
+        self.assertEqual(self.react(self.c, message, '👍').status_code, 403)
+        self.assertEqual(self.react(self.coach1, secret, '👍').status_code, 403)
+        self.assertEqual(self.react(self.a, 999_999, '👍').status_code, 403)
+        self.assertEqual(self.react(self.b, secret, '👍').status_code, 200)
+        self.post(self.a, 'blocks/', {'recipientId': str(self.b.subject_id)})
+        self.assertEqual(self.react(self.b, secret, '😂').status_code, 403)
+        self.assertEqual(self.react(self.b, secret, None).json()['reactions'], [])  # taking one back is allowed
+        self.react(self.b, message, '😢')
+        self.assertEqual(self.delete(self.a, message).json()['reactions'], [])
+        self.assertEqual(self.react(self.b, message, '👍').status_code, 409)
+        self.assertEqual(self.get(self.b, f'threads/{group}/messages/').json()['messages'][0]['reactions'], [])
+        move(2, group_id='G3')
+        self.assertEqual(self.react(self.b, message, None).status_code, 403)
+        fresh = self.say(self.a, group).json()['id']
+        with patch('messaging.views.REACTIONS_PER_MINUTE', 3):
+            cache.clear()
+            self.assertEqual([self.react(self.a, fresh, emoji).status_code for emoji in ('👍', None, '👍', None)], [200, 200, 200, 429])
+
     def test_query_count_does_not_grow_with_the_caseload(self):
         def measure():
             totals = []
@@ -556,6 +611,15 @@ class SimultaneousTests(People):
         self.group('G1', 'Group A')
         self.coach(900)
         self.a, self.b = self.learner(1, 'G1'), self.learner(2, 'G1')
+
+    def test_reactions_at_the_same_moment_are_all_kept(self):
+        thread = self.open(self.a, kind='group')
+        message = self.say(self.a, thread).json()['id']
+        answers = self.together(*[lambda account=account: self.post(account, f'messages/{message}/reaction/', {'emoji': '👍'})
+                                  for account in (self.a, self.b, self.a, self.b)])
+        self.assertEqual(answers, [200] * 4)
+        row = self.get(self.a, f'threads/{thread}/messages/').json()['messages'][0]
+        self.assertEqual((row['reactions'][0]['count'], row['reactionsVersion']), (2, 2))
 
     def together(self, *calls):
         barrier = Barrier(len(calls))

@@ -4,7 +4,7 @@
 // ============================================================================
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BellOff, Search, Settings } from 'lucide-react';
+import { BellOff, Search, Settings, Star } from 'lucide-react';
 import type { ChatDirectory, ChatThread } from '@/api/messaging';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { useChatSettings, useMessaging } from '@/hooks/useMessaging';
@@ -30,7 +30,7 @@ interface Chat extends ChatTarget { name: string; detail: string; thread?: ChatT
 
 /**
  * Everyone this person can write to, whether or not a conversation has started.
- * Unread first, then newest, then groups, the learner's coach and people by name.
+ * Favourites first, then unread, then newest, then groups, the learner's coach and people by name.
  */
 function listChats(viewer: Viewer, directory: ChatDirectory, threads: ChatThread[]): Chat[] {
   const started = new Map(threads.map(thread => [targetKey(thread), thread]));
@@ -42,12 +42,13 @@ function listChats(viewer: Viewer, directory: ChatDirectory, threads: ChatThread
   ].map((chat: Chat) => ({ ...chat, thread: started.get(chat.key) }));
   const rank = ({ key }: Chat) => ['group', 'coach', 'learner'].indexOf(key.split(':')[0]);
   const when = ({ thread }: Chat) => (thread?.lastMessage ? Date.parse(thread.updatedAt) : 0);
-  return chats.sort((a, b) => Number(Boolean(b.thread?.unread)) - Number(Boolean(a.thread?.unread))
+  return chats.sort((a, b) => Number(Boolean(b.thread?.favourite)) - Number(Boolean(a.thread?.favourite))
+    || Number(Boolean(b.thread?.unread)) - Number(Boolean(a.thread?.unread))
     || when(b) - when(a) || rank(a) - rank(b) || a.name.localeCompare(b.name));
 }
 
-type Filter = 'all' | 'unread' | 'groups';
-const FILTERS: [Filter, string][] = [['all', 'All'], ['unread', 'Unread'], ['groups', 'Groups']];
+type Filter = 'all' | 'unread' | 'favourites' | 'groups';
+const FILTERS: [Filter, string][] = [['all', 'All'], ['unread', 'Unread'], ['favourites', 'Favourites'], ['groups', 'Groups']];
 
 export function ChatWorkspace({ viewer }: { viewer: Viewer }) {
   const text = TEXT[viewer];
@@ -86,7 +87,7 @@ export function ChatWorkspace({ viewer }: { viewer: Viewer }) {
   const wanted = search.trim().toLocaleLowerCase();
   const matches = chats.filter(chat => chat.name.toLocaleLowerCase().includes(wanted)
     // The open one stays under Unread after it is read, rather than vanishing.
-    && (filter === 'all' || (filter === 'groups' ? Boolean(chat.groupId) : Boolean(chat.thread?.unread) || chat.key === key)));
+    && (filter === 'all' || (filter === 'groups' ? Boolean(chat.groupId) : filter === 'favourites' ? Boolean(chat.thread?.favourite) : Boolean(chat.thread?.unread) || chat.key === key)));
   const open = chats.find(chat => chat.key === key);
 
   return (
@@ -106,11 +107,11 @@ export function ChatWorkspace({ viewer }: { viewer: Viewer }) {
           </div>
             <button ref={gear} type="button" onClick={() => setShowSettings(true)} aria-label="Chat settings" title="Chat settings" className={`${styles.round} text-foreground-600 hover:bg-primary-50`}><Settings size={19} aria-hidden="true" /></button>
           </div>
-          <div role="group" aria-label="Show" className="flex gap-1.5 px-3 pb-2">
+          <div role="group" aria-label="Show" className="flex flex-wrap gap-1.5 px-3 pb-2">
             {FILTERS.map(([value, label]) => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}
               className={`${styles.chip} text-foreground-700`}>{label}</button>)}
           </div>
-          {!matches.length && <p role="status" className="px-4 py-6 text-center text-sm text-foreground-500">{wanted ? `${text.none} “${search.trim()}”.` : filter === 'unread' ? 'No unread messages.' : 'No groups yet.'}</p>}
+          {!matches.length && <p role="status" className="px-4 py-6 text-center text-sm text-foreground-500">{wanted ? `${text.none} “${search.trim()}”.` : filter === 'unread' ? 'No unread messages.' : filter === 'favourites' ? 'No favourites yet. Add one from the menu of its conversation.' : 'No groups yet.'}</p>}
           <ul aria-label="Conversations" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
             {matches.map(chat => {
               const last = chat.thread?.lastMessage;
@@ -129,6 +130,7 @@ export function ChatWorkspace({ viewer }: { viewer: Viewer }) {
                         {last && (last.isMine || chat.groupId) && <span className="max-w-[50%] shrink-0 truncate">{last.isMine ? 'You' : last.sender}:</span>}
                         <span dir="auto" className="min-w-0 truncate">{last ? previewText(last) : chat.detail}</span>
                       </span>
+                      {chat.thread?.favourite && <span title="Favourite" className="shrink-0 text-foreground-500"><Star size={13} fill="currentColor" aria-hidden="true" /><span className="sr-only">Favourite</span></span>}
                       {chat.thread?.muted && <span title="Muted" className="shrink-0 text-foreground-500"><BellOff size={13} aria-hidden="true" /><span className="sr-only">Muted</span></span>}
                       {unread > 0 && <span className="shrink-0 rounded-full bg-[#4f2d7f] px-2 py-0.5 text-[11px] font-bold text-white">{unread}<span className="sr-only"> unread</span></span>}
                     </span>

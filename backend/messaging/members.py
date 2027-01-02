@@ -228,9 +228,13 @@ def authenticate(request, directory):
     raise AccessError()
 
 
-def authenticate_reviewer(request, directory):
+def is_reviewer(account):
     """Named staff only. Being an administrator is not enough to read reports."""
+    return account.subject_type == 'staff' and _clean(account.email).lower() in settings.MESSAGING_REPORT_REVIEWERS
+
+
+def authenticate_reviewer(request, directory):
     account = signed_in(request)
-    if account.subject_type != 'staff' or _clean(account.email).lower() not in settings.MESSAGING_REPORT_REVIEWERS:
+    if not is_reviewer(account):
         raise AccessError('You are not a reviewer of reported messages.')
     return account

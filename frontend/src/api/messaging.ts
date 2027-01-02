@@ -6,16 +6,25 @@ export interface ChatImage { id: string; width: number; height: number }
 
 export interface ChatVoice { seconds: number }
 
-/** The start of a message that another one answers. */
-export interface QuotedMessage { id: number; body: string; deleted: boolean; imageCount: number; voice: ChatVoice | null; sender: string; isMine: boolean }
+/** A document. `size` is in bytes. */
+export interface ChatFile { name: string; size: number }
 
-export interface ChatMessage {
+/** `names` leaves out this person, whose own reaction is `mine`. */
+export interface Reaction { emoji: string; count: number; mine: boolean; names: string[] }
+/** The higher version is the newer one. */
+export interface MessageReactions { reactions: Reaction[]; reactionsVersion: number }
+
+/** The start of a message that another one answers. */
+export interface QuotedMessage { id: number; body: string; deleted: boolean; imageCount: number; voice: ChatVoice | null; file: ChatFile | null; sender: string; isMine: boolean }
+
+export interface ChatMessage extends MessageReactions {
   id: number;
-  /** Empty when deleted or a voice message, and possibly when there are pictures. */
+  /** Empty when deleted or a voice message, and possibly when there are pictures or a document. */
   body: string;
   deleted: boolean;
   images: ChatImage[];
   voice: ChatVoice | null;
+  file: ChatFile | null;
   sender: string;
   senderRole: 'learner' | 'coach';
   isMine: boolean;
@@ -31,7 +40,7 @@ export interface ChatThread {
   name: string;
   unread: number;
   updatedAt: string;
-  lastMessage: { id: number; body: string; deleted: boolean; imageCount: number; voice: ChatVoice | null; sender: string; isMine: boolean; createdAt: string } | null;
+  lastMessage: { id: number; body: string; deleted: boolean; imageCount: number; voice: ChatVoice | null; file: ChatFile | null; sender: string; isMine: boolean; createdAt: string } | null;
   groupId?: string;
   recipientId?: string;
   canSend: boolean;
@@ -39,6 +48,8 @@ export interface ChatThread {
   seenThrough: number;
   /** This person asked for no alerts here. It still counts as unread. */
   muted: boolean;
+  /** Kept at the top of this person's list. */
+  favourite: boolean;
   /** Only on a conversation between two learners. */
   blockedByMe?: boolean;
 }
@@ -80,8 +91,8 @@ async function request<T>(path: string, body?: unknown, method = body === undefi
   return data;
 }
 
-/** Whether the chat is open to this sign-in. During a trial it is only open to the people named on the server. */
-export const fetchChatAccess = async () => (await request<{ open: boolean }>('access/')).open;
+/** `open`: the chat is open to this sign-in; during a trial only to the people named on the server. `reviewer`: may read reported messages. `files`: documents can be sent. */
+export const fetchChatAccess = () => request<{ open: boolean; reviewer: boolean; files: boolean }>('access/');
 
 export const fetchThreads = async () => (await request<{ threads: ChatThread[] }>('threads/')).threads;
 
@@ -105,23 +116,26 @@ export const searchMessages = (threadId: string, text: string, before?: number) 
   request<{ messages: FoundMessage[]; before: number | null }>(`threads/${threadId}/search/`, { text, before });
 
 /** Safe to repeat with the same `clientId`: the message is saved once. */
-export function postMessage(threadId: string, { body, clientId, replyTo, images, voice }: {
-  body: string; clientId: string; replyTo?: number; images: File[]; voice?: File;
+export function postMessage(threadId: string, { body, clientId, replyTo, images, voice, file }: {
+  body: string; clientId: string; replyTo?: number; images: File[]; voice?: File; file?: File;
 }) {
   const path = `threads/${threadId}/messages/`;
-  if (!images.length && !voice) return request<ChatMessage>(path, { body, clientId, replyTo });
+  if (!images.length && !voice && !file) return request<ChatMessage>(path, { body, clientId, replyTo });
   const form = new FormData();
   if (body) form.set('body', body);
   form.set('clientId', clientId);
   if (replyTo) form.set('replyTo', String(replyTo));
   images.forEach(image => form.append('images', image));
   if (voice) form.set('voice', voice);
+  if (file) form.set('file', file);
   return request<ChatMessage>(path, form);
 }
 
 export const imageUrl = (id: string, small = false) => `/learner_api/messaging/images/${id}/${small ? '?size=small' : ''}`;
 
 export const voiceUrl = (messageId: number) => `/learner_api/messaging/messages/${messageId}/voice/`;
+
+export const fileUrl = (messageId: number) => `/learner_api/messaging/messages/${messageId}/file/`;
 
 /** Own messages, within an hour of sending. */
 export const deleteMessage = (messageId: number) => request<ChatMessage>(`messages/${messageId}/`, undefined, 'DELETE');
@@ -130,6 +144,11 @@ export const postRead = (threadId: string, messageId: number) =>
   request<{ readThrough: number }>(`threads/${threadId}/read/`, { messageId });
 
 export const postMuted = (threadId: string, muted: boolean) => request<{ muted: boolean }>(`threads/${threadId}/mute/`, { muted });
+
+export const postFavourite = (threadId: string, favourite: boolean) => request<{ favourite: boolean }>(`threads/${threadId}/favourite/`, { favourite });
+
+/** One for each person; null takes it back. */
+export const postReaction = (messageId: number, emoji: string | null) => request<MessageReactions>(`messages/${messageId}/reaction/`, { emoji });
 
 export const reportMessage = (messageId: number, reason: ReportReason, note: string) =>
   request<{ id: number }>(`messages/${messageId}/report/`, { reason, note });

@@ -97,6 +97,8 @@ class SafetyTests(chat.People):
             self.assertEqual(self.get(account, 'reports/').status_code, 403)
             self.assertEqual(self.post(account, path, {}).status_code, 403)
         self.assertEqual(Client().get(chat.BASE + 'reports/').status_code, 401)
+        reviewer = lambda account: self.get(account, 'access/').json()['reviewer']
+        self.assertEqual([reviewer(account) for account in (self.reviewer, self.a)], [True, False])
         with override_settings(MESSAGING_REPORT_REVIEWERS=set()):  # nobody named yet
             self.assertEqual(self.get(self.reviewer, 'reports/').status_code, 403)
         with override_settings(MESSAGING_REPORT_REVIEWERS={'learner1@example.test'}):  # never a learner

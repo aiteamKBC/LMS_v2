@@ -1,16 +1,18 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { ArrowDown, ArrowLeft, Ban, Bell, BellOff, ChevronDown, Clock, ImagePlus, Info, Mic, MoreVertical, Search, Send, Settings, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, Ban, Bell, BellOff, ChevronDown, Clock, FileText, ImagePlus, Info, Mic, MoreVertical, Paperclip, Search, Send, Settings, Star, StarOff, Trash2, X } from 'lucide-react';
 import { type ChatMessage, type ChatThread, type QuotedMessage } from '@/api/messaging';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { useChatFiles } from '@/hooks/useMessaging';
 import { useToast } from '@/hooks/useToast';
 import { setViewing } from '@/lib/chatAlerts';
-import { discardMessage, drafts, markRead, sendMessage, setBlocked, setMuted, type ChatTarget, type OutgoingMessage } from '@/lib/messagingStore';
+import { discardMessage, drafts, markRead, sendMessage, setBlocked, setFavourite, setMuted, type ChatTarget, type OutgoingMessage } from '@/lib/messagingStore';
 import { Avatar } from './Avatar';
 import { BlockLearner } from './BlockLearner';
 import { ChatMenu, type ChatAction } from './ChatMenu';
 import styles from './Chat.module.css';
 import { clock, dayOf } from './dates';
 import { EmojiButton } from './EmojiButton';
+import { FileCard } from './FileCard';
 import { GroupMembers } from './GroupMembers';
 import { MessageRow } from './MessageRow';
 import { LocalPicture } from './Pictures';
@@ -24,6 +26,8 @@ const MAX_BODY = 4000;
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_IMAGES = 5;
 const MAX_IMAGE_MB = 10;
+const FILE_TYPES = ['.pdf', '.docx', '.xlsx', '.pptx'];
+const MAX_FILE_MB = 20;
 const NEAR_END = 80;
 /** The newest page. Beyond it, hundreds of messages would make typing slow. */
 const ALWAYS_DRAWN = 50;
@@ -63,6 +67,8 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
   const [draft, setDraft] = useState(() => drafts.get(target.key)?.body ?? '');
   const [replyTo, setReplyTo] = useState(() => drafts.get(target.key)?.replyTo ?? null);
   const [images, setImages] = useState(() => drafts.get(target.key)?.images ?? []);
+  const [file, setFile] = useState(() => drafts.get(target.key)?.file ?? null);
+  const canSendFiles = useChatFiles();
   const [found, setFound] = useState<number | null>(null);
   const [showMembers, setShowMembers] = useState(false);
   const [atEnd, setAtEnd] = useState(true);
@@ -70,6 +76,7 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
   const toast = useToast();
   const recorder = useRecorder(message => toast.error('Voice message not recorded', message));
   const picker = useRef<HTMLInputElement>(null);
+  const filePicker = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLOListElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -127,6 +134,7 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
 
   useEffect(() => (threadId ? setViewing(threadId) : undefined), [threadId]);
   const muted = Boolean(thread?.muted);
+  const favourite = Boolean(thread?.favourite);
   const canSend = thread?.canSend !== false;
   const blocked = Boolean(thread?.blockedByMe);
   const [asking, setAsking] = useState(false);
@@ -147,18 +155,31 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
     ...(target.groupId ? [{ label: showMembers ? 'Hide members' : 'Group members', icon: Info, onChoose: () => setShowMembers(!showMembers) }] : []),
     ...(threadId ? [{ label: 'Search', icon: Search, onChoose: () => setSearching(true) }] : []),
     { label: muted ? 'Unmute' : 'Mute', icon: muted ? Bell : BellOff, disabled: busy, onChoose: () => void change(setMuted(target, !muted), muted ? 'Still muted' : 'Not muted') },
+    { label: favourite ? 'Remove from favourites' : 'Add to favourites', icon: favourite ? StarOff : Star, disabled: busy, onChoose: () => void change(setFavourite(target, !favourite), 'Favourites not changed') },
     { label: 'Chat settings', icon: Settings, onChoose: onSettings },
     ...(target.kind === 'peer' ? [{ label: blocked ? 'Unblock' : 'Block', icon: Ban, danger: !blocked, disabled: busy, onChoose: blocked ? unblock : () => setAsking(true) }] : []),
     { label: 'Close chat', icon: X, onChoose: onBack },
   ];
-  const write = (body: string, answering: QuotedMessage | null = replyTo, pictures: File[] = images) => {
+  const write = (body: string, answering: QuotedMessage | null = replyTo, pictures: File[] = images, document: File | null = file) => {
     setDraft(body);
     setReplyTo(answering);
     setImages(pictures);
-    if (body || answering || pictures.length) drafts.set(target.key, { body, replyTo: answering, images: pictures }); else drafts.delete(target.key);
+    setFile(document);
+    if (body || answering || pictures.length || document) drafts.set(target.key, { body, replyTo: answering, images: pictures, file: document }); else drafts.delete(target.key);
+  };
+
+  const attachFile = (chosen: File | undefined) => {
+    if (!chosen) return;
+    if (!FILE_TYPES.some(type => chosen.name.toLowerCase().endsWith(type)) || !chosen.size || chosen.size > MAX_FILE_MB * 1024 ** 2) {
+      toast.error('This file was not added', `Choose a PDF, Word (.docx), Excel (.xlsx) or PowerPoint (.pptx) file up to ${MAX_FILE_MB} MB.`);
+      return;
+    }
+    write(draft, replyTo, images, chosen);
+    box.current?.focus();
   };
 
   const attach = (files: File[]) => {
+    if (file) { toast.error('Pictures were not added', 'Send the document first, or remove it.'); return; }
     const usable = files.filter(file => IMAGE_TYPES.includes(file.type) && file.size > 0 && file.size <= MAX_IMAGE_MB * 1024 ** 2);
     const next = [...images, ...usable].slice(0, MAX_IMAGES);
     if (usable.length < files.length) toast.error('Some pictures were not added', `Choose JPG, PNG or WebP pictures up to ${MAX_IMAGE_MB} MB each.`);
@@ -175,8 +196,8 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
     attach(files);
   };
 
-  const reply = ({ id, body, deleted, images: pictures, voice, sender, isMine }: ChatMessage) => {
-    write(draft, { id, body, deleted, imageCount: pictures.length, voice, sender, isMine });
+  const reply = ({ id, body, deleted, images: pictures, voice, file: document, sender, isMine }: ChatMessage) => {
+    write(draft, { id, body, deleted, imageCount: pictures.length, voice, file: document, sender, isMine });
     box.current?.focus();
   };
 
@@ -248,11 +269,11 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     const body = draft.trim();
-    if (!body && !images.length) return;
+    if (!body && !images.length && !file) return;
     setAtEnd(true);
     toEnd();
-    write('', null, []);
-    void sendMessage(target, { body, replyTo, images });
+    write('', null, [], null);
+    void sendMessage(target, { body, replyTo, images, file });
   };
 
   const sendVoice = async () => {
@@ -313,7 +334,8 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
                 {item.replyTo && <Quote message={item.replyTo} />}
                 {item.images.length > 0 && <div className="flex flex-wrap gap-1 py-1">{item.images.map((file, index) => <LocalPicture key={index} file={file} className={styles.chosen} />)}</div>}
                 {item.voice && <p>{previewText({ ...item, deleted: false, imageCount: 0 })}</p>}
-                {item.body && <p dir="auto" className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{item.body}</p>}
+                {item.file && <FileCard file={item.file} />}
+                {item.body && <p dir="auto" className={`${item.file ? 'w-full' : ''} min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]`}>{item.body}</p>}
                 {item.failed === null && <span className={styles.meta}><Clock size={12} aria-hidden="true" /><span className="sr-only">Sending…</span></span>}
               </div>
               {item.failed !== null && <p role="alert" className="mt-1 text-right text-xs text-red-700">Not sent. {item.failed}{' '}
@@ -340,6 +362,11 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
               className={`${styles.round} ${styles.remove} absolute -right-1.5 -top-1.5 bg-black/70 text-white hover:bg-black`}><X size={13} aria-hidden="true" /></button>
           </li>)}
         </ul>}
+        {file && canSend && <div role="group" aria-label="Document to send" className="mb-1.5 flex items-center gap-2">
+          <FileCard file={file} />
+          <button type="button" aria-label="Remove document" title="Remove" onClick={() => { write(draft, replyTo, images, null); box.current?.focus(); }}
+            className={`${styles.round} ${styles.tiny} text-foreground-600 hover:bg-primary-50`}><X size={16} aria-hidden="true" /></button>
+        </div>}
         {recorder.state !== 'idle' && canSend ? <div role="group" aria-label="Voice recording" className="flex items-center gap-2">
           <button type="button" onClick={recorder.cancel} aria-label="Discard recording" title="Discard" className={`${styles.round} text-red-700 hover:bg-primary-50`}><Trash2 size={20} aria-hidden="true" /></button>
           {recorder.state === 'recording' && <span aria-hidden="true" className={styles.recording} />}
@@ -352,13 +379,18 @@ export function Conversation({ target, name, detail, thread, outgoing, onBack, o
           <EmojiButton disabled={!canSend} onPick={addEmoji} />
           <input ref={picker} type="file" multiple hidden accept={IMAGE_TYPES.join(',')} aria-label="Choose pictures"
             onChange={event => { attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
-          <button type="button" disabled={!canSend || images.length >= MAX_IMAGES} aria-label="Add pictures" title="Add pictures" onClick={() => picker.current?.click()}
-            className={`${styles.round} text-foreground-600 hover:bg-primary-50 disabled:opacity-60`}><ImagePlus size={21} aria-hidden="true" /></button>
+          <input ref={filePicker} type="file" hidden accept={FILE_TYPES.join(',')} aria-label="Choose a document"
+            onChange={event => { attachFile(event.target.files?.[0]); event.target.value = ''; }} />
+          {canSendFiles && canSend ? <ChatMenu label="Attach" trigger={<Paperclip size={20} aria-hidden="true" />} triggerClassName={`${styles.round} text-foreground-600 hover:bg-primary-50`} actions={[
+            { label: 'Photos', icon: ImagePlus, disabled: Boolean(file) || images.length >= MAX_IMAGES, onChoose: () => picker.current?.click() },
+            { label: 'Document', icon: FileText, disabled: images.length > 0, onChoose: () => filePicker.current?.click() },
+          ]} /> : <button type="button" disabled={!canSend || images.length >= MAX_IMAGES} aria-label="Add pictures" title="Add pictures" onClick={() => picker.current?.click()}
+            className={`${styles.round} text-foreground-600 hover:bg-primary-50 disabled:opacity-60`}><ImagePlus size={21} aria-hidden="true" /></button>}
           <textarea ref={box} dir="auto" rows={1} maxLength={MAX_BODY} value={draft} onChange={event => write(event.target.value)} onKeyDown={onKeyDown} onPaste={onPaste}
             disabled={!canSend} aria-label={`Message to ${name}`} placeholder="Write a message"
             className={`${styles.box} min-w-0 flex-1 border border-[var(--kbc-border)] bg-[var(--kbc-surface)] text-foreground-900`} />
-          {!draft.trim() && !images.length && canRecord() ? <button type="button" disabled={!canSend} onClick={() => void recorder.start()} aria-label="Record a voice message" title="Record a voice message"
-            className={`${styles.round} bg-primary-700 text-white hover:bg-primary-800 disabled:opacity-60`}><Mic size={19} aria-hidden="true" /></button> : <button type="submit" disabled={(!draft.trim() && !images.length) || !canSend} aria-label="Send" title="Send"
+          {!draft.trim() && !images.length && !file && canRecord() ? <button type="button" disabled={!canSend} onClick={() => void recorder.start()} aria-label="Record a voice message" title="Record a voice message"
+            className={`${styles.round} bg-primary-700 text-white hover:bg-primary-800 disabled:opacity-60`}><Mic size={19} aria-hidden="true" /></button> : <button type="submit" disabled={(!draft.trim() && !images.length && !file) || !canSend} aria-label="Send" title="Send"
             className={`${styles.round} bg-primary-700 text-white hover:bg-primary-800 disabled:cursor-not-allowed disabled:opacity-60`}>
             <Send size={18} aria-hidden="true" /></button>}
         </div>}
