@@ -80,6 +80,9 @@ async function request<T>(path: string, body?: unknown, method = body === undefi
   return data;
 }
 
+/** Whether the chat is open to this sign-in. During a trial it is only open to the people named on the server. */
+export const fetchChatAccess = async () => (await request<{ open: boolean }>('access/')).open;
+
 export const fetchThreads = async () => (await request<{ threads: ChatThread[] }>('threads/')).threads;
 
 export const fetchDirectory = () => request<ChatDirectory>('directory/');

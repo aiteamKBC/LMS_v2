@@ -70,7 +70,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { useAuth } from "@/hooks/useAuth";
-import { useHasLearnerMessages, useMessaging } from '@/hooks/useMessaging';
+import { useLearnerChat, useMessaging } from '@/hooks/useMessaging';
 import { StudioNavigationGate } from '@/features/learning-view/StudioNavigationGate';
 import { LEARNER_LOGO_URL, LEARNER_SIDEBAR_WIDTH, WORKSPACE_SIDEBAR_WIDTH } from './learnerShellAssets';
 import { SignOutConfirmModal } from './Header';
@@ -370,7 +370,7 @@ export function Sidebar({
     } catch { /* Ignore unavailable browser storage. */ }
   }, [expandedGroups]);
 
-  const hasLearnerMessages = useHasLearnerMessages();
+  const hasLearnerMessages = useLearnerChat() === 'open';
   const filteredNavItems = useMemo(() => {
     const visible = (item: SidebarNavItem) => canSeeNavItem(item.id)
       && (item.id !== 'learner-messages' || hasLearnerMessages)

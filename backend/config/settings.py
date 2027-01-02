@@ -61,6 +61,11 @@ KBC_MOBILE_API_ENABLED = os.environ.get("KBC_MOBILE_API_ENABLED", "0").strip().l
 KBC_MOBILE_COMMS_ENABLED = os.environ.get("KBC_MOBILE_COMMS_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 # Learner, coach and group chat (messaging app). Never on together with KBC_MOBILE_COMMS_ENABLED.
 MESSAGING_ENABLED = os.environ.get("MESSAGING_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+# Who MESSAGING_ENABLED opens it to: sign-in emails separated by commas for a trial, or * for everyone.
+# Nobody while empty. People who are not named cannot use it, be seen in it or be written to.
+MESSAGING_TESTERS = {
+    value.strip().lower() for value in os.environ.get("MESSAGING_TESTERS", "").split(",") if value.strip()
+}
 # Instant delivery of its messages; off unless both are set. See messaging/deploy/README.md.
 MESSAGING_APPSYNC_HOST = os.environ.get("MESSAGING_APPSYNC_HOST", "").strip().lower()
 MESSAGING_REALTIME_SECRET = os.environ.get("MESSAGING_REALTIME_SECRET", "").strip()

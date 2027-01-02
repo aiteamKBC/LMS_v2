@@ -14,7 +14,7 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
 from . import images, realtime, voices
-from .members import COACH, LEARNER, AccessError, Directory, authenticate
+from .members import COACH, LEARNER, AccessError, Directory, authenticate, open_to, signed_in
 from .models import Attachment, Block, Message, ReadCursor, Thread
 
 logger = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ def error(message, status):
     return JsonResponse({'error': message}, status=status)
 
 
-def endpoint(*methods, who=authenticate):
+def endpoint(*methods, who=authenticate, when_off=None):
     def decorate(view):
         @csrf_exempt  # replaced by the X-Requested-With and Origin checks below
         @functools.wraps(view)
@@ -53,6 +53,8 @@ def endpoint(*methods, who=authenticate):
 
         def handle(request, *args, **kwargs):
             if not settings.MESSAGING_ENABLED:
+                if when_off is not None:
+                    return JsonResponse(when_off)
                 return error('Messaging is not enabled yet.', 503)
             if request.method not in methods:
                 return error('Method not allowed.', 405)
@@ -88,6 +90,12 @@ def number(value):
     if isinstance(value, bool) or not re.fullmatch(r'[0-9]{1,18}', str(value)):
         raise ValueError
     return int(value)
+
+
+@endpoint('GET', who=lambda request, directory: signed_in(request), when_off={'open': False})
+def access(request, account, directory):
+    """Whether to show this person the chat at all. An answer, not an error, for those it is not open to."""
+    return JsonResponse({'open': open_to(account)})
 
 
 @endpoint('GET')

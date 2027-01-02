@@ -36,7 +36,7 @@ class People(unittest.TestCase):
     """
 
     def setUp(self):
-        self.enterContext(override_settings(MESSAGING_ENABLED=True, KBC_MOBILE_COMMS_ENABLED=False))
+        self.enterContext(override_settings(MESSAGING_ENABLED=True, MESSAGING_TESTERS={'*'}, KBC_MOBILE_COMMS_ENABLED=False))
         self.addCleanup(self.clear)
         cache.clear()
         self.clients, self.sessions = {}, {}
@@ -442,6 +442,33 @@ class MessagingTests(People):
         self.assertEqual(one_chat_only(None), [])
         with override_settings(KBC_MOBILE_COMMS_ENABLED=True):
             self.assertEqual([item.id for item in one_chat_only(None)], ['messaging.E001'])
+
+    def test_a_trial_is_only_open_to_the_people_named(self):
+        everyone = self.open(self.a, kind='group')
+        self.say(self.a, everyone, 'Before the trial')
+        self.assertEqual(self.get(self.b, 'access/').json(), {'open': True})
+        coach_sign_in = LoginAccount.objects.get(pk=self.coach1.pk).email
+        LoginAccount.objects.filter(pk=self.a.pk).update(email=' Learner1@Example.test ')
+        with override_settings(MESSAGING_TESTERS={'learner1@example.test', coach_sign_in}):
+            for account, is_open in ((self.a, True), (self.coach1, True), (self.b, False)):
+                self.assertEqual(self.get(account, 'access/').json(), {'open': is_open})
+                for path in ('session/', 'directory/', 'threads/', f'threads/{everyone}/messages/', 'realtime/'):
+                    self.assertEqual(self.get(account, path).status_code, 200 if is_open else 503, path)
+            self.assertEqual(self.say(self.b, everyone).status_code, 503)
+            # Nobody else is listed, counted, or can be written to.
+            listed = self.get(self.a, 'directory/').json()
+            self.assertEqual((listed['people'], [group['memberCount'] for group in listed['groups']]), ([], [2]))
+            self.assertEqual([person['id'] for person in self.get(self.coach1, 'directory/').json()['people']], [str(self.a.subject_id)])
+            self.assertEqual(self.post(self.a, 'threads/', {'kind': 'peer', 'recipientId': str(self.b.subject_id)}).status_code, 403)
+            self.assertEqual(self.say(self.a, everyone, 'During').status_code, 201)
+        with override_settings(MESSAGING_TESTERS={'learner1@example.test'}):  # their coach is not in the trial
+            self.assertIsNone(self.get(self.a, 'directory/').json()['coach'])
+        with override_settings(MESSAGING_TESTERS=set()):  # switched on, but nobody named
+            self.assertEqual(self.get(self.a, 'access/').json(), {'open': False})
+            self.assertEqual(self.get(self.a, 'threads/').status_code, 503)
+        with override_settings(MESSAGING_ENABLED=False):
+            self.assertEqual(self.get(self.a, 'access/').json(), {'open': False})
+        self.assertEqual(Client().get(BASE + 'access/').status_code, 401)
 
     def test_search_covers_the_whole_conversation_for_members_only(self):
         thread, private = self.open(self.a, kind='group'), self.open(self.a, kind='coach')

@@ -3,6 +3,7 @@ from django.urls import path
 from . import safety, views
 
 urlpatterns = [
+    path('access/', views.access),
     path('session/', views.session),
     path('directory/', views.people),
     path('members/', views.group_members),

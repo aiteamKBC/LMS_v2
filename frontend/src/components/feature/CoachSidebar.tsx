@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ChevronDown, X } from 'lucide-react';
 import { useAuth } from "@/hooks/useAuth";
-import { useHasCoachMessages, useMessaging } from '@/hooks/useMessaging';
+import { useCoachChat, useMessaging } from '@/hooks/useMessaging';
 import { SidebarIcon, type SidebarNavItem } from './Sidebar';
 import { LEARNER_LOGO_URL } from './learnerShellAssets';
 import styles from './CoachSidebar.module.css';
@@ -30,7 +30,7 @@ export function CoachSidebar({ navItems, mobileOpen, onCloseMobile }: CoachSideb
   const location = useLocation();
   const drawerRef = useRef<HTMLDivElement>(null);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
-  const hasMessages = useHasCoachMessages();
+  const hasMessages = useCoachChat() === 'open';
   const items = navItems.filter(item => canSeeNavItem(item.id) && (item.id !== 'coach-messages' || hasMessages))
     .map(item => ({ ...item, children: item.children?.filter(child => canSeeNavItem(child.id)) }))
     .filter(item => item.href || item.children?.length);

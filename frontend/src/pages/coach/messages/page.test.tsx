@@ -21,15 +21,16 @@ const message = (id: number, body: string, extra: Partial<ChatMessage> = {}): Ch
 const summary = ({ id, body, deleted, images, voice, sender, isMine, createdAt }: ChatMessage) => ({ id, body, deleted, imageCount: images.length, voice, sender, isMine, createdAt });
 
 /** A small stand-in for the API. */
-let server: { threads: ChatThread[]; messages: Record<string, ChatMessage[]>; fail: string | null; calls: string[]; hold: Promise<void> | null };
+let server: { threads: ChatThread[]; messages: Record<string, ChatMessage[]>; fail: string | null; calls: string[]; hold: Promise<void> | null; open: boolean };
 let account = 100;
 
 async function api(url: string, init: RequestInit = {}) {
   const path = url.replace('/learner_api/messaging/', '');
   const form = init.body instanceof FormData ? init.body : null;
   const body = form ? Object.fromEntries(form) : init.body ? JSON.parse(String(init.body)) : null;
-  server.calls.push(`${init.method} ${path}`);
   const reply = (data: unknown, status = 200) => ({ ok: status < 300, status, json: async () => data });
+  if (path === 'access/') return server.fail === path ? reply({ error: 'It broke.' }, 503) : reply({ open: server.open });
+  server.calls.push(`${init.method} ${path}`);
   if (server.fail && path.includes(server.fail)) return reply({ error: 'It broke.' }, 503);
   if (path === 'directory/') return reply({ coach: null, people: [{ id: '1', name: 'Learner One' }, { id: '2', name: 'Learner Two' }], groups: [{ id: 'G1', name: 'Group A', memberCount: 3 }] });
   if (path === 'members/?groupId=G1') return reply({ members: [{ id: '9', name: 'Coach Me', role: 'coach', isMe: true }, { id: '1', name: 'Learner One', role: 'learner', isMe: false }, { id: '7', name: 'Not Mine', role: 'learner', isMe: false }] });
@@ -78,7 +79,7 @@ const thread = (id: string, kind: 'group' | 'coach', other: string, unread: numb
 beforeEach(() => {
   const group = [message(1, 'Old group text'), message(5, 'Group text')];
   const one = [message(3, 'From learner one')];
-  server = { threads: [thread('g', 'group', 'G1', 0, group[1]), thread('one', 'coach', '1', 1, one[0])], messages: { g: group, one }, fail: null, calls: [], hold: null };
+  server = { threads: [thread('g', 'group', 'G1', 0, group[1]), thread('one', 'coach', '1', 1, one[0])], messages: { g: group, one }, fail: null, calls: [], hold: null, open: true };
   who.account = { id: account += 1, access: 'coach' }; // a new account clears the shared store
   who.coach = { hasCoachAccess: true, isViewingAsCoach: false };
   Object.assign(live, { handlers: null, starts: 0, stops: 0 });
@@ -89,6 +90,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const show = async (path = '/coach/messages') => {
   render(<MemoryRouter initialEntries={[path]}><CoachMessagesPage /></MemoryRouter>);
+  await waitFor(() => expect(live.handlers).not.toBeNull());
   await act(async () => { live.handlers.onStatus('live'); live.handlers.onSync(); });
   await screen.findByRole('list', { name: 'Conversations' });
 };
@@ -447,6 +449,7 @@ it('reports a message from somebody else', async () => {
 it('says when loading fails, and recovers', async () => {
   server.fail = 'threads/';
   render(<MemoryRouter><CoachMessagesPage /></MemoryRouter>);
+  await waitFor(() => expect(live.handlers).not.toBeNull());
   await act(async () => { live.handlers.onStatus('off'); });
   expect(await screen.findByText('Messages could not be loaded')).toBeTruthy();
   server.fail = null;
@@ -463,9 +466,29 @@ it('keeps one connection across a page change and drops the last account', async
   cleanup();
   who.account = { id: account += 1, access: 'coach' };
   server.threads = [];
+  live.handlers = null;
   await show();
   expect([live.starts, live.stops]).toEqual([2, 2]);
   expect(badge()).toBe('Messages');
+});
+
+it('stays out of sight until the server opens it to this person', async () => {
+  const page = () => render(<MemoryRouter initialEntries={['/coach/messages']}><CoachMessagesPage /></MemoryRouter>);
+  server.open = false;
+  page();
+  await screen.findByText('Messages are not open yet');
+  expect(screen.queryByRole('link', { name: /Messages/ })).toBeNull();
+  expect([live.starts, server.calls]).toEqual([0, []]); // nothing else was asked for
+  cleanup();
+  who.account = { ...who.account, id: account += 1 };
+  server.fail = 'access/';
+  page();
+  await screen.findByText('Messages could not be opened');
+  cleanup();
+  Object.assign(server, { fail: null, open: true });
+  page(); // a failure is not remembered
+  await waitFor(() => expect(live.starts).toBe(1));
+  expect(screen.getAllByRole('link', { name: /Messages/ }).length).toBeGreaterThan(0);
 });
 
 it('is private to the coach', async () => {

@@ -17,14 +17,15 @@ vi.mock('@/components/feature/WorkspaceShell', () => ({ WorkspaceShell: ({ child
 
 const time = '2026-12-30T10:00:00+00:00';
 const thread = (id: string, extra: Partial<ChatThread>): ChatThread => ({ id, kind: 'group', name: 'x', unread: 0, updatedAt: time, lastMessage: null, canSend: true, seenThrough: 0, muted: false, ...extra });
-let server: { threads: ChatThread[]; calls: { call: string; body: any }[]; directory: object; blocks: object[] };
+let server: { threads: ChatThread[]; calls: { call: string; body: any }[]; directory: object; blocks: object[]; open: boolean };
 let account = 500;
 
 async function api(url: string, init: RequestInit = {}) {
   const path = url.replace('/learner_api/messaging/', '');
   const body = init.body ? JSON.parse(String(init.body)) : null;
-  server.calls.push({ call: `${init.method} ${path}`, body });
   const reply = (data: unknown, status = 200) => ({ ok: status < 300, status, json: async () => data });
+  if (path === 'access/') return reply({ open: server.open });
+  server.calls.push({ call: `${init.method} ${path}`, body });
   if (path === 'directory/') return reply(server.directory);
   if (path === 'threads/' && !body) return reply({ threads: server.threads });
   if (path === 'threads/') {
@@ -46,7 +47,7 @@ async function api(url: string, init: RequestInit = {}) {
 
 beforeEach(() => {
   localStorage.clear();
-  server = { blocks: [{ id: '2', name: 'Amy Classmate' }], calls: [], directory: { groups: [{ id: 'G1', name: 'Group A', memberCount: 3 }], coach: { id: '9', name: 'Zed Coach' }, people: [{ id: '2', name: 'Amy Classmate' }] },
+  server = { open: true, blocks: [{ id: '2', name: 'Amy Classmate' }], calls: [], directory: { groups: [{ id: 'G1', name: 'Group A', memberCount: 3 }], coach: { id: '9', name: 'Zed Coach' }, people: [{ id: '2', name: 'Amy Classmate' }] },
     threads: [thread('g', { groupId: 'G1', name: 'Group A', unread: 2 })] };
   who.account = { id: account += 1, role: 'learner', access: null };
   Object.assign(live, { handlers: null, starts: 0 });
@@ -56,6 +57,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const show = async () => {
   render(<MemoryRouter initialEntries={['/learner/messages']}><LearnerChatPage /></MemoryRouter>);
+  await waitFor(() => expect(live.handlers).not.toBeNull());
   await act(async () => { live.handlers.onStatus('live'); live.handlers.onSync(); });
   await screen.findByRole('list', { name: 'Conversations' });
 };
@@ -119,8 +121,17 @@ it('does not say who blocked whom', async () => {
 it('works for a learner with no group or coach', async () => {
   Object.assign(server, { directory: { groups: [], coach: null, people: [] }, threads: [] });
   render(<MemoryRouter><LearnerChatPage /></MemoryRouter>);
+  await waitFor(() => expect(live.handlers).not.toBeNull());
   await act(async () => { live.handlers.onSync(); });
   expect(await screen.findByText('Nobody to message yet')).toBeTruthy();
+});
+
+it('stays out of sight for a learner who is not in the trial', async () => {
+  server.open = false;
+  render(<MemoryRouter initialEntries={['/learner/messages']}><LearnerChatPage /></MemoryRouter>);
+  await screen.findByText('Messages are not open yet');
+  expect(screen.queryByRole('link', { name: /Messages/ })).toBeNull();
+  expect([live.starts, server.calls]).toEqual([0, []]);
 });
 
 it('stays private when staff look at a learner workspace', () => {

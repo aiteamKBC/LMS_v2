@@ -9,6 +9,9 @@ is not deployed, so there is no server to call yet. You can build the models,
 screens and API client from this file now. The staging address and test accounts
 will follow. Push notifications are not built yet (see the end).
 
+**Added on 2 January 2027:** [`GET access/`](#get-access). Chat opens first to a few
+test accounts, so ask it before showing chat to anybody.
+
 **Added on 30 December:** `GET members/`, `replyTo` on messages, read ticks
 (`seenThrough` and the live `read` event), deleting a message (`deleted`), pictures (`images`),
 voice messages (`voice`), muting (`muted`),
@@ -104,6 +107,7 @@ connection and clear chat data from the phone when the user signs out.
 
 | Method | Path after `/learner_api/messaging/` | Use |
 |---|---|---|
+| GET | `access/` | Whether chat is open to this person |
 | GET | `session/` | The signed-in person |
 | GET | `directory/` | Classmates, coach and groups |
 | GET | `members/` | People in a group |
@@ -126,6 +130,20 @@ connection and clear chat data from the phone when the user signs out.
 There are also `reports/` endpoints. They are for staff on the website, not the app.
 
 ## 4. Who am I, and who can I talk to
+
+### `GET access/`
+
+Call this first, once after signing in. Show chat only when `open` is `true`.
+
+```json
+{"open": true}
+```
+
+It is `false` while chat is switched off, or open only to test accounts and this
+is not one of them. Every other chat request then gives 503.
+
+During such a trial, people who are not test accounts are left out of
+`directory/`, `members/` and the member counts, and cannot be written to.
 
 ### `GET session/`
 
