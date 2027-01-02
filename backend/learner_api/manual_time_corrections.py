@@ -63,20 +63,21 @@ def annotate(learner, report):
     return {**report, 'rows': rows}
 
 
-def require_open_month(owner, month):
+def require_open_month(owner, month, *, query=None):
+    query = query if query is not None else repository.query
     # Same lock/signoff sources used by the existing staff Activity Log editor.
-    if repository.query('''SELECT report_month FROM "Learner".learner_monthly_locks
+    if query('''SELECT report_month FROM "Learner".learner_monthly_locks
         WHERE learner_id=%s AND report_month=%s AND locked_at IS NOT NULL AND unlocked_at IS NULL''', [owner['id'], month]):
         raise ServiceError('This monthly log is locked. No time was changed.', 'month_locked', 409)
-    if repository.query('''SELECT report_month FROM "Learner".learner_monthly_signatures
+    if query('''SELECT report_month FROM "Learner".learner_monthly_signatures
         WHERE learner_id=%s AND report_month=%s AND review_confirmed IS TRUE''', [owner['id'], month]):
         raise ServiceError('This monthly log is signed. No time was changed.', 'month_signed', 409)
     if owner.get('aptem_id'):
-        events = repository.query('''SELECT event_type FROM "Learner".manual_month_finalization_events
+        events = query('''SELECT event_type FROM "Learner".manual_month_finalization_events
             WHERE aptem_id=%s AND report_month=%s ORDER BY id DESC LIMIT 1''', [owner['aptem_id'], month])
         if events and events[0]['event_type'] == 'finalized':
             raise ServiceError('This monthly log is finalized. No time was changed.', 'month_finalized', 409)
-        if repository.query('''SELECT report_month FROM "Learner".monthly_audit_signoffs
+        if query('''SELECT report_month FROM "Learner".monthly_audit_signoffs
             WHERE learner_id=%s AND report_month=%s AND review_confirmed IS TRUE''', [str(owner['aptem_id']), month]):
             raise ServiceError('This monthly log has an audit signature. No time was changed.', 'month_signed', 409)
 

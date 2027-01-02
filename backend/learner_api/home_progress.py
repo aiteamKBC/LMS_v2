@@ -12,8 +12,12 @@ from django.db import DatabaseError, connections
 from .active_users import completed_hours_value_from_progress
 from .apprenticeship_agreement import _group_dates
 from .attendance_lectures import lecture_register
+from .free_course_catalogue import builder_free_courses
+from .learning_plan import read_aptem_subject_rows
+from .mappers import _normalize_free_courses, stored_training_plan
 from .subject_dates import as_date
-from .training_plan_dashboard import plan_planned_hours, rows
+from .subject_origins import imported_course_links
+from .training_plan_dashboard import learner_programme_planned_hours, plan_planned_hours, rows
 from .otjh_totals import completed_otjh
 from . import canonical_learning
 from .current_learning import actual_time_seconds
@@ -21,6 +25,7 @@ from .current_learning import actual_time_seconds
 log = logging.getLogger(__name__)
 ACCEPTED = {'accepted', 'partial'}
 SUBMITTED = {'submitted_for_tutor_review', 'submitted', 'pending_review'}
+FREE_COURSE_SOURCE_PREFIXES = ('FREECOURSE-MM-', 'FREECOURSE-MBA-', 'FREECOURSE-MOVE-')
 
 
 def hours(value):
@@ -33,6 +38,56 @@ def hours(value):
 
 def counts(items, predicate):
     return {'completed': sum(bool(predicate(item)) for item in items), 'total': len(items)}
+
+
+def home_module_counts(source, learning):
+    """Include staff-visible Aptem modules in the learner home denominator."""
+    totals = learning['moduleTotals']
+    if not getattr(source, 'aptem_id', None) or any(
+        entry.get('assignmentMode') == 'explicit' for entry in stored_training_plan(source) or ()
+    ):
+        return totals
+
+    counted_ids = {module['id'] for module in learning['modules']}
+    counted_cards = [card for card in learning['cards'] if card['id'] in counted_ids]
+    represented_modules = {card.get('moduleId') for card in counted_cards}
+    historical_refs = counted_ids | {
+        card['importedCourseRef'] for card in counted_cards if card.get('importedCourseRef')
+    }
+    candidates = {
+        row['module_catalogue_id']: row for row in read_aptem_subject_rows(source)
+        if row.get('module_catalogue_id') and row['source_type'] != 'free_course'
+        and row['module_catalogue_id'] not in represented_modules
+        and f"current:{row['module_catalogue_id']}" not in counted_ids
+    }
+    if not candidates:
+        return totals
+
+    imports = imported_course_links(
+        [(module_id, row['source_id']) for module_id, row in candidates.items()
+         if row['source_type'] == 'mba-legacy'],
+        [{'id': module_id} for module_id in candidates],
+    )
+    missing = {module_id for module_id in candidates
+               if imports.get(f'current:{module_id}') not in historical_refs}
+    if not missing:
+        return totals
+
+    assigned_modules = set(learning['assignedModuleIds'])
+    builder = builder_free_courses(sorted(missing | assigned_modules), include_content=False)
+    free_modules = {course['moduleId'] for course in builder}
+    assigned_free_ids = {course['freeCourseId'] for course in builder if course['moduleId'] in assigned_modules}
+    standalone = getattr(source, 'free_courses', None)
+    if isinstance(standalone, list):
+        assigned_free_ids.update(course['freeCourseId'] for course in _normalize_free_courses(standalone))
+
+    # An Aptem suggestion may have been assigned through its Free Course copy.
+    # Imported and moved courses retain the original curriculum id in their id.
+    free_course_origins = {
+        module_id for module_id in missing
+        if any(f'{prefix}{module_id}' in assigned_free_ids for prefix in FREE_COURSE_SOURCE_PREFIXES)
+    }
+    return {**totals, 'total': totals['total'] + len(missing - free_modules - free_course_origins)}
 
 
 def apply_canonical_home_metrics(home, metrics):
@@ -166,7 +221,7 @@ def summarise_home(activities, native, progress, submissions, assigned, start, e
 
 def read_home_progress(
     source, kind, activities, native, progress, assigned, end, *,
-    attendance_module_ids=None, canonical_metrics=None, canonical_records=None,
+    attendance_module_ids=None, canonical_metrics=None, canonical_records=None, use_learner_programme_plan=True,
 ):
     start, _, _ = _group_dates(source)
     with connections['enrolment'].cursor() as cur:
@@ -189,8 +244,8 @@ def read_home_progress(
     home = summarise_home(
         activities, native, progress, submissions, assigned, start, end, lectures, historical_hours,
     )
-    # Actual and Planned are one programme-wide SSOT pair. Missing consolidated
-    # identity fails closed instead of switching to another data source.
+    # Reuse the canonical progress metrics. The learner-facing plan is resolved
+    # separately so it matches My Learning's programme total.
     metrics = canonical_metrics if canonical_metrics is not None else canonical_learning.metrics(source.pk)
     result = apply_canonical_home_metrics(home, metrics)
     # The activity denominator is the complete assigned catalogue, exactly as
@@ -203,7 +258,7 @@ def read_home_progress(
         profile = LearnerProfile(id=owner['id'], enrolment_id=source.pk)
         learning = read_learning_progress(source, profile, owner=owner, include_free_courses=True)
         result['activities'] = learning['activities']
-        result['modules'] = learning['moduleTotals']
+        result['modules'] = home_module_counts(source, learning)
         result['freeCourses'] = learning.get('freeCourses')
     # Use the same verified live credit as My Learning. The register is already
     # scoped to this learner; reuse it rather than fetching attendance twice.
@@ -215,18 +270,29 @@ def read_home_progress(
         owner = owner or canonical_learning.require_profile(source.pk)
         records = (canonical_records if canonical_records is not None
                    else canonical_learning.entries_for(owner, lineage_only=True))
+        # Programme totals already include these occurrences even if a legacy
+        # attendance row has no module or component attribution.
+        recorded_occurrences = {
+            str(record['attendance_occurrence_id']) for record in records
+            if record.get('attendance_occurrence_id') and canonical_learning.counts_as_actual(record)
+            and canonical_learning.recorded_seconds(record) > 0
+        }
+        missing_credits = [credit for credit in credits
+                           if str(credit.get('occurrenceId') or '') not in recorded_occurrences]
         extra = supplement_module_hours(
-            {credit['moduleId']: {'hours': {'actual': 0}} for credit in credits}, records, credits)
+            {credit['moduleId']: {'hours': {'actual': 0}} for credit in missing_credits},
+            records, missing_credits)
         actual = round(result['otjh']['actual'] + sum(item['hours']['actual'] for item in extra.values()), 4)
         planned_hours = result['otjh']['planned']
         result['otjh'].update(actual=actual, percent=round(actual / planned_hours * 100, 2)
                               if planned_hours else None)
     planned = (metrics.get('otjh') or {}).get('planned') if metrics else None
-    if result['otjh'].get('planned') is None:
-        # No SSOT programme plan yet (e.g. a new cohort awaiting the target
-        # sync): use the learning-plan total the Overview tab also uses.
-        planned = plan_planned_hours(source, getattr(source, '_canonical_profile', None)
-                                     or canonical_learning.profile(source.pk))
+    if use_learner_programme_plan:
+        owner = owner or canonical_learning.require_profile(source.pk)
+        planned = learner_programme_planned_hours(source, owner)
+    elif result['otjh'].get('planned') is None:
+        planned = plan_planned_hours(source, owner or canonical_learning.profile(source.pk))
+    if use_learner_programme_plan or result['otjh'].get('planned') is None:
         actual = result['otjh']['actual']
         result['otjh'].update(planned=planned, percent=round(actual / planned * 100, 2)
                               if actual is not None and planned else None)

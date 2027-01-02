@@ -85,6 +85,9 @@ from coach_api.validation import (
     validate_month,
     validation_error_response,
 )
+from coach_api.feedback_edit import (
+    EDIT_ACTION, MARKING_FEEDBACK_MAX_LENGTH, NOT_DRAFT, archive_replaced_feedback, save_feedback_edit,
+)
 from coach_api.feedback_format import feedback_plain_text, sanitize_feedback
 from config.retry import retry_call
 from config.observability import metric_event
@@ -380,12 +383,11 @@ MARKING_OVERDUE_DAYS = 7
 #: coach's to mark. Without this the queue's All tab listed drafts (rendered as
 #: "Pending" by the SPA's fallback label) that no status tab would ever show.
 #: ``is distinct from`` keeps any row with a NULL status, as before.
-MARKING_QUEUE_EXCLUDE_DRAFTS_SQL = "status is distinct from 'draft'"
+MARKING_QUEUE_EXCLUDE_DRAFTS_SQL = NOT_DRAFT
 
 #: Ceiling on coach feedback. Generous rather than tight: the stored column is
 #: unbounded text, and the AI-assisted draft alone runs to 6000-7500 characters
 #: before the coach edits it. Mirrored by the SPA's own counter.
-MARKING_FEEDBACK_MAX_LENGTH = 20000
 
 #: Activity types marked as a work product rather than through the learner's
 #: reflection on the activity. An assignment produces an artefact the coach
@@ -15724,10 +15726,14 @@ def coach_marking_queue(request, submission_id=None):
                 return JsonResponse({"detail": "Submission not found."}, status=404)
             from .ksb_review import detail_context
             from .marking_parts import monthly_sections
+            from learner_api.assignment_attempts import document
+            from learner_api.feedback_amendments import feedback_state
 
             row = dict(zip(columns, value))
             try:
                 item = detail_context(serialize_marking_submission(row))
+                item.update(feedback_state(document(row["full_submission"]), row["status"],
+                                           row["coach_feedback"], row["reviewed_at"]))
                 # A monthly report is reviewed in two tabs (steps 2-4, steps 5-8);
                 # the step content for both travels with the detail only.
                 sections = monthly_sections(row)
@@ -15746,6 +15752,8 @@ def coach_marking_queue(request, submission_id=None):
             if payload.get('action') == 'review_ksbs':
                 from .ksb_review import save_review
                 return save_review(request, submission_id, allowed_learner_ids, payload)
+            if payload.get('action') == EDIT_ACTION:
+                return save_feedback_edit(request, submission_id, allowed_learner_ids, payload)
             validator = ObjectValidator(payload)
             decision = validator.text(
                 "decision",
@@ -15781,7 +15789,10 @@ def coach_marking_queue(request, submission_id=None):
             return validation_error_response(exc)
 
         try:
-            with connections["enrolment"].cursor() as cur:
+            with transaction.atomic(using="enrolment"), connections["enrolment"].cursor() as cur:
+                # Written first, so replaced feedback is never lost.
+                archive_replaced_feedback(cur, request, submission_id, allowed_learner_ids,
+                                          feedback, PENDING_KSB_REVIEW_SQL)
                 cur.execute(
                     """
                     update "Learner"."learning_reflection_submissions"

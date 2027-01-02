@@ -7,6 +7,7 @@ import styles from './studentHome.module.css';
 import type { useLectureProgress } from '@/hooks/useLectureProgress';
 import { lectureProgressBreakdown } from '../attendance/lectureProgress';
 import { FreeCourseProgressSummary } from '@/components/feature/FreeCourseProgressSummary';
+import { formatProgrammePlannedHours, programmePlannedHoursLabel } from '../programmePlannedHours';
 
 const numeric = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 2 });
 const hours = (value: number | null | undefined) => value == null ? '—' : `${numeric.format(value)} h`;
@@ -42,14 +43,14 @@ export function ProgressCard({ data, loading, error, refresh, dashboardHref, lin
         <div key={`${actualArc}:${submittedArc}`} className={`${styles.ring} kbc-animated-conic-ring ${pending ? 'animate-pulse' : ''}`} style={{ '--kbc-ring-target': `${actualArc}%`, '--kbc-ring-submitted-target': `${actualArc + submittedArc}%` } as CSSProperties}
           role={percent == null ? undefined : 'progressbar'} aria-label="OTJ progress"
           aria-valuenow={percent == null ? undefined : Math.min(100, percent)} aria-valuemin={0} aria-valuemax={100}
-          aria-valuetext={`Completed (Actual): ${hours(otjh?.actual)}; Submitted: ${hours(otjh?.submitted)}; Total Planned: ${hours(otjh?.planned)}`}>
+          aria-valuetext={`Completed (Actual): ${hours(otjh?.actual)}; Submitted: ${hours(otjh?.submitted)}; ${programmePlannedHoursLabel}: ${formatProgrammePlannedHours(otjh?.planned)}`}>
           <span><span>{pending ? null : percent == null ? '—' : <>{numeric.format(percent)}<small>%</small></>}</span></span>
         </div>
         <strong>OTJ Progress</strong>
         <dl className={styles.hourLegend}>
           <div><dt><i className={styles.actualDot}/>Completed (Actual)</dt><dd>{figure(hours(otjh?.actual))}</dd></div>
           <div><dt title="Assignment and extra activity hours awaiting tutor review"><i className={styles.submittedDot}/>Submitted</dt><dd>{figure(hours(otjh?.submitted))}</dd></div>
-          <div><dt>Total Planned</dt><dd>{figure(hours(otjh?.planned))}</dd></div>
+          <div><dt>{programmePlannedHoursLabel}</dt><dd>{figure(formatProgrammePlannedHours(otjh?.planned))}</dd></div>
         </dl>
       </div>
       <div className={styles.progressDetails}>

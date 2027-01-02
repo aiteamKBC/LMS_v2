@@ -10,6 +10,7 @@ import type { Subject, UnifiedLearningSummary } from './learningSummary';
 import { recommendedLearningSubject } from './subjectLearning';
 import { nextIncompleteSubject } from './resumeLearning';
 import { formatHoursMinutes } from '@/utils/learnerJourney';
+import { formatProgrammePlannedHours, programmePlannedHoursLabel } from '../programmePlannedHours';
 import styles from './SubjectWorkspace.module.css';
 import { TransferProgress } from './TransferProgress';
 import { moduleTeachingActive } from './teachingActivity';
@@ -36,7 +37,7 @@ export function CompactModules({ kind, id, catalogue: incomingCatalogue, loading
   const requestedWeek = params.get('week');
   const resume = params.get('resume') === '1';
   const selected = requested || (requestedActivity ? `activity:${requestedActivity}` : null);
-  const module = useMyLearningModule(kind, id, selected);
+  const module = useMyLearningModule(kind, id, selected, view === 'catalogue');
   const [search, setSearch] = useState('');
   const activitySearch = useMyLearningSearch(kind,id,search,!selected && view === 'catalogue');
   const [upcomingState, setUpcomingState] = useState<{ catalogue: MyLearningCatalogue; links: UpcomingLearningLink[] } | null>(null);
@@ -130,6 +131,7 @@ export function CompactModules({ kind, id, catalogue: incomingCatalogue, loading
     if (!module.data && !module.error) return <SubjectCardsSkeleton />;
     if (!module.data) return <LearningReadError message={module.error} onRetry={module.refresh} />;
     return <StudentActivityPanel kind={kind} learnerId={id} real={module.data.detail} data={module.data.activity}
+      requiredActivitiesOnly={module.data.showRequiredActivitiesOnly} progressFacts={module.data.progressFacts}
       resolvedMetadata={module.data.metadata} catalogueSubjects={subjects} loading={module.loading} error={module.error || null}
       onRetry={module.refresh} onProgress={changes => {
         if (changes) setProgressOverrides(previous => ({ ...previous, ...Object.fromEntries(changes.map(change => [change.id, change])) }));
@@ -172,7 +174,7 @@ export function CompactModules({ kind, id, catalogue: incomingCatalogue, loading
       }} />
     <div className="flex flex-wrap gap-6 rounded-xl bg-background-100 px-4 py-3 text-xs">
       <div><span className="block text-foreground-500">Recorded OTJH</span><strong>{catalogue.otjh.actual == null ? 'Unavailable' : formatHoursMinutes(catalogue.otjh.actual)}</strong></div>
-      <div><span className="block text-foreground-500">Planned OTJH</span><strong>{catalogue.otjh.planned == null ? 'Unavailable' : formatHoursMinutes(catalogue.otjh.planned)}</strong></div>
+      <div><span className="block text-foreground-500">{programmePlannedHoursLabel}</span><strong>{formatProgrammePlannedHours(catalogue.otjh.planned)}</strong></div>
     </div>
     <p className="text-[12px] text-foreground-500">Programme totals include accepted historical hours and new recorded learning. Planned hours come from your training plan.</p>
   </section>;

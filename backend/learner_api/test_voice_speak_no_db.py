@@ -163,20 +163,63 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertEqual([c['url'] for c in first], [c['url'] for c in again])
         self.assertCountEqual(calls.generated, expected[1:])
 
-    def test_number_style_covers_all_six_choices_and_preserves_validation(self):
+    def test_ten_option_labels_keep_the_existing_number_format(self):
         scope, _, _ = load()
         phrase = scope['phrase_text']
-        for index, letter in enumerate('ABCDEF', 1):
-            self.assertEqual(phrase('option', {'style': 'number', 'letter': letter}), f'Option {index}.')
+        names = 'one two three four five six seven eight nine ten'.split()
+        for index, letter in enumerate('ABCDEFGHIJ', 1):
+            with self.subTest(letter=letter):
+                self.assertEqual(phrase('option', {'letter': letter}), f'Option {letter}.')
+                label = phrase('option', {'style': 'number', 'letter': letter})
+                self.assertEqual(label, f'Option {index}.')
+                self.assertTrue(scope['spoken_matches'](label, f'option {names[index - 1]}'))
+
+    def test_say_option_lists_up_to_ten_choices_in_both_styles(self):
+        scope, _, _ = load()
+        phrase = scope['phrase_text']
         self.assertEqual(phrase('say_option', {'style': 'number', 'count': 1}), 'Say option one.')
         self.assertEqual(phrase('say_option', {'style': 'number', 'count': 6}),
                          'Say option one, option two, option three, option four, option five or option six.')
+        self.assertEqual(phrase('say_option', {'count': 10}),
+                         'Say Option A, Option B, Option C, Option D, Option E, Option F, Option G, '
+                         'Option H, Option I or Option J.')
+        self.assertEqual(phrase('say_option', {'style': 'number', 'count': 10}),
+                         'Say option one, option two, option three, option four, option five, option six, '
+                         'option seven, option eight, option nine or option ten.')
+
+    def test_multiple_answers_keep_the_example_and_the_selected_order_through_j(self):
+        scope, _, _ = load()
+        phrase = scope['phrase_text']
+        self.assertEqual(phrase('say_options_multiple', {'count': 10}),
+                         'Say every option you choose, like option A and option C.')
+        self.assertEqual(phrase('say_options_multiple', {'style': 'number', 'count': 10}),
+                         'Say every option you choose, like option one and option three.')
         self.assertEqual(phrase('you_chose', {'style': 'number', 'letters': 'FDA'}),
                          'You chose option six, option four and option one.')
-        invalid = [('option', {'letter': 'G'}), ('say_option', {'count': 7}), ('you_chose', {'letters': 'AA'})]
+        self.assertEqual(phrase('you_chose', {'letters': 'J,G'}), 'You chose Option J and Option G.')
+        self.assertEqual(phrase('you_chose', {'style': 'number', 'letters': 'ABCDEFGHIJ'}),
+                         'You chose option one, option two, option three, option four, option five, option six, '
+                         'option seven, option eight, option nine and option ten.')
+
+    def test_option_validation_rejects_out_of_range_and_duplicate_choices(self):
+        scope, _, _ = load()
+        phrase = scope['phrase_text']
+        invalid = [('option', {'letter': 'K'}), ('say_option', {'count': 11}),
+                   ('you_chose', {'letters': 'AA'}), ('you_chose', {'letters': 'JK'})]
         for key, args in invalid:
-            with self.assertRaises(ClipRefused):
-                phrase(key, {'style': 'number', **args})
+            for style in ({}, {'style': 'number'}):
+                with self.subTest(key=key, args=args, style=style), self.assertRaises(ClipRefused):
+                    phrase(key, {**style, **args})
+
+    def test_new_labels_are_cached_without_regenerating_old_labels(self):
+        scope, storage, calls = load()
+        storage[scope['clip_key']('Option 6.')] = b'legacy'
+        clips = [{'phrase': 'option', 'args': {'letter': c, 'style': 'number'}} for c in 'FGHIJ']
+        first = scope['speak_clips'](request(clips))['clips']
+        again = scope['speak_clips'](request(clips, account=8))['clips']
+        self.assertEqual([clip['new'] for clip in first], [False, True, True, True, True])
+        self.assertEqual([clip['new'] for clip in again], [False] * 5)
+        self.assertCountEqual(calls.generated, ['Option 7.', 'Option 8.', 'Option 9.', 'Option 10.'])
 
     def test_journey_and_quiz_tips_are_separate_clips_in_the_requested_order(self):
         scope, _, calls = load()
@@ -193,6 +236,29 @@ class VoiceSpeakTests(unittest.TestCase):
         result = scope['speak_clips'](request(clips))['clips']
         self.assertEqual([c.get('text') for c in result], expected)
         scope['speak_clips'](request(clips[1:3], account=8))
+        self.assertCountEqual(calls.generated, expected)
+
+    def test_quiz_waiting_and_weak_connection_are_fixed_clips_and_unknown_keys_are_refused(self):
+        scope, storage, calls = load()
+        clips = [{'phrase': 'quiz_waiting'}, {'phrase': 'connection_weak'}]
+        expected = [
+            "I'll wait here with the quiz. Say skip to keep listening, or press play when you're ready.",
+            "The connection is weak, so I'll wait here with the quiz. "
+            "Press play to try again, or say skip to keep listening.",
+        ]
+        first = scope['speak_clips'](request(clips))['clips']
+        self.assertEqual([clip.get('text') for clip in first], expected)
+        for clip in first:
+            self.assertTrue(clip['url'])
+            self.assertTrue(clip['new'])
+            self.assertIn(scope['clip_key'](clip['text']), storage)
+
+        again = scope['speak_clips'](request(clips + [{'phrase': 'unknown_quiz_prompt'}],
+                                             account=8, name='Test Learner'))['clips']
+        self.assertEqual([clip['text'] for clip in again[:2]], expected)
+        self.assertEqual([clip['new'] for clip in again[:2]], [False, False])
+        self.assertEqual(again[2]['code'], 'clip_refused')
+        self.assertNotIn('url', again[2])
         self.assertCountEqual(calls.generated, expected)
 
     def test_skipped_question_clips_use_the_right_wording_and_are_reused(self):

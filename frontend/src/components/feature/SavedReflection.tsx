@@ -1,3 +1,4 @@
+import { FeedbackUpdatedLabel } from './FeedbackUpdatedLabel';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { loadLearningReflectionSubmission, type StoredLearningReflectionSubmission } from '@/api/reflectionSubmission';
@@ -11,11 +12,38 @@ interface SavedReflectionProps {
   activityType: string;
   activityId: string;
   timeOnly?: boolean;
+  /** Quiz completion alone does not establish that a reflection was saved. */
+  verifyExists?: boolean;
 }
 
 /** Read the submitted document without starting the editable reflection flow. */
 export function SavedReflection(props: SavedReflectionProps) {
+  if (props.verifyExists) return <VerifiedSavedReflection key={JSON.stringify([props.learnerKind, props.learnerId, props.activityType, props.activityId])} {...props} />;
   return <SavedReflectionForActivity key={JSON.stringify([props.learnerKind, props.learnerId, props.activityType, props.activityId])} {...props} />;
+}
+
+function VerifiedSavedReflection(props: SavedReflectionProps) {
+  const { learnerKind, learnerId, activityType, activityId } = props;
+  const [state, setState] = useState<'loading' | 'saved' | 'absent' | 'error'>('loading');
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setState('loading');
+    void loadLearningReflectionSubmission({ learnerKind, learnerId, activityType, activityId }, { revalidate: true })
+      .then(submission => {
+        if (active) setState(submission === null ? 'absent' : submission.id ? 'saved' : 'error');
+      })
+      .catch(() => { if (active) setState('error'); });
+    return () => { active = false; };
+  }, [learnerKind, learnerId, activityType, activityId, revision]);
+  if (state === 'loading') return <p role="status" className="mt-3 text-sm text-foreground-500">Checking saved reflection…</p>;
+  if (state === 'absent') return null;
+  if (state === 'error') return <div className="mt-3 text-sm">
+    <p role="alert">Saved reflection availability could not be checked.</p>
+    <button type="button" className="mt-2 font-semibold underline" onClick={() => setRevision(value => value + 1)}>Retry reflection check</button>
+  </div>;
+  // Opening still revalidates the authorized document and latest coach review.
+  return <SavedReflectionForActivity {...props} />;
 }
 
 function SavedReflectionForActivity(props: SavedReflectionProps) {
@@ -106,6 +134,7 @@ function SavedReflectionContent({ learnerKind, learnerId, activityType, activity
         <Value label="Signed declaration">{confirmed(saved.signedDeclaration)}</Value>
         <Value label="Evidence consent">{confirmed(saved.evidenceConsentConfirmed)}</Value>
       </dl>
+      <FeedbackUpdatedLabel at={saved.feedbackUpdatedAt} />
       <TextSection title="Coach feedback" text={saved.coachFeedback} />
       <ReflectionTimeHistory saved={saved} />
       {saved.reviewedBy && <p className="text-xs text-foreground-500">Reviewed by {saved.reviewedBy}

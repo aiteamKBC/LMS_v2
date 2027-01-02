@@ -6715,7 +6715,7 @@ def holiday_date_set(holidays):
     dates = set()
     for item in holidays or []:
         if isinstance(item, dict):
-            start = parse_date(item.get('startDate') or item.get('start_date') or item.get('date'))
+            start = parse_date(item.get('startDate') or item.get('start_date') or item.get('date') or item.get('holiday_date'))
             end = parse_date(item.get('endDate') or item.get('end_date') or item.get('date')) or start
         else:
             start = parse_date(item)
@@ -9468,6 +9468,8 @@ def teams_non_delivery_reason(targets, time_zone='Europe/London', holiday_rows=N
     holidays = get_holiday_rows_safe() if holiday_rows is None else (holiday_rows or [])
     policy = None
     closure_plan = {}
+    approved = None
+    used_exceptions = set()
     if module_catalogue_id:
         from curriculum_api.delivery_calendar import module_policy, policy_holidays
         module = authoring_module_exists(module_catalogue_id) or {}
@@ -9496,7 +9498,17 @@ def teams_non_delivery_reason(targets, time_zone='Europe/London', holiday_rows=N
             from curriculum_api.calendar_policy import non_delivery_reason
             reason = non_delivery_reason(local.date(), policy, holidays)
         from curriculum_api.live_holiday_policy import closed_date_reason
-        reason = closed_date_reason(closure_plan, local.date()) or reason
+        closure = closed_date_reason(closure_plan, local.date())
+        if closure and not reason:
+            from curriculum_api.reading_week import approved_days
+            if approved is None:
+                approved = approved_days(module, closure_plan)
+            day = local.date().isoformat()
+            component_id = clean_str(target.get('componentId')) if isinstance(target, dict) else ''
+            if day in approved and day not in used_exceptions and (not component_id or component_id == approved[day]):
+                used_exceptions.add(day)
+                continue
+        reason = closure or reason
         if reason:
             session_number = parse_int(
                 target.get('session_number') or target.get('sessionNumber'), 0,
@@ -11104,7 +11116,7 @@ def resolved_live_session_date(
     """
     # A booked additional meeting owns its date even in the primary slot.
     # Main-calendar overrides cannot reschedule that separate event.
-    if clean_str(settings.get('extraTeamsMeetingUrl')):
+    if clean_str(settings.get('extraTeamsMeetingUrl')) or settings.get('readingWeekApproval'):
         return stored_date
     slots = week_slots if isinstance(week_slots, list) else []
     planned = slots[offset] if offset < len(slots) else {}
@@ -11680,7 +11692,10 @@ def module_delivery_row(module_row, group_row=None):
     return resolved
 
 
-def module_delivery_session_plan(module, session_count, start, holidays=None, week_count=0):
+def module_delivery_session_plan(
+    module, session_count, start, holidays=None, week_count=0, *,
+    holidays_resolved=False, include_reading_week_exceptions=True,
+):
     """The dated plan one module actually runs to, holiday shifts included.
 
     ``holidays`` is the parent cohort's ticked selection, nothing wider: an empty
@@ -11695,6 +11710,8 @@ def module_delivery_session_plan(module, session_count, start, holidays=None, we
     day at all. There is no weekday to skip onto in that case, so it stays a
     plain count of weeks and reports no shifts.
     """
+    # Read-only projections can provide the effective holiday set and check
+    # authored live components themselves, without additional calendar reads.
     if any(item.get('_calendarError') for item in (holidays or [])):
         from curriculum_api.country_calendars import CalendarUnavailable
         raise CalendarUnavailable(next(item['_calendarError'] for item in holidays if item.get('_calendarError')))
@@ -11704,12 +11721,13 @@ def module_delivery_session_plan(module, session_count, start, holidays=None, we
     weekly = module_weekly_schedule(module)
     delivery_days = ', '.join(slot['day'] for slot in weekly) or module.get('session_week_day') or module.get('week_days') or module.get('delivery_days') or ''
     from curriculum_api.calendar_policy import england_holiday_rows
-    if module.get('calendar_policy') or module.get('calendarPolicy') or any(
-            item.get('source') == 'calendarific' for item in (holidays or [])):
-        from curriculum_api.delivery_calendar import module_holidays
-        holidays = module_holidays(module, holidays)
-    else:
-        holidays = england_holiday_rows(holidays)
+    if not holidays_resolved:
+        if module.get('calendar_policy') or module.get('calendarPolicy') or any(
+                item.get('source') == 'calendarific' for item in (holidays or [])):
+            from curriculum_api.delivery_calendar import module_holidays
+            holidays = module_holidays(module, holidays)
+        else:
+            holidays = england_holiday_rows(holidays)
     applied_holidays = holidays or []
     from curriculum_api.live_holiday_policy import with_closed_weeks
 
@@ -11722,6 +11740,9 @@ def module_delivery_session_plan(module, session_count, start, holidays=None, we
         weekday = WEEKDAY_INDEX[str(first_day).lower()] if first_day else (0 if delivery_days else start.weekday() if start else 0)
         result = with_closed_weeks(plan, holiday_details_by_date(applied_holidays), start,
                                    module.get('end_date') or module.get('endDate'), weekday)
+        if include_reading_week_exceptions and result.get('closedWeeks') and isinstance(result.get('weeks'), list):
+            from curriculum_api.reading_week import project_calendar_exceptions
+            result = project_calendar_exceptions(module, result)
         return apply_session_overrides(result, module)
 
     if calendar_weeks:
@@ -17596,7 +17617,7 @@ def allowed_component_setting_keys(component_type):
     if frontend_component_type(component_type) in {'live-session', 'video', 'recording-placeholder'}:
         allowed |= RECORDING_SOURCE_SETTING_KEYS
     if frontend_component_type(component_type) == 'live-session':
-        allowed |= LIVE_SESSION_TRACKING_SETTING_KEYS
+        allowed |= LIVE_SESSION_TRACKING_SETTING_KEYS | {'readingWeekApproval', 'readingWeekRequest'}
     return allowed
 
 
@@ -19038,6 +19059,15 @@ def save_component_builder_payload(payload, component_id=None):
                     and not existing_row.get('deleted_at')
                     and clean_str(existing_row.get('week_id')) == week_id
                     and clean_str(existing_row.get('module_catalogue_id')) == module_catalogue_id)
+        # Only the authorised module save can issue or withdraw a decision.
+        settings.pop('readingWeekRequest', None)
+        settings.pop('readingWeekApproval', None)
+        previous = component_builder_settings(existing_row) if existing_row else {}
+        if previous.get('readingWeekApproval'):
+            if not retained or settings.get('sessionDate') != previous.get('sessionDate'):
+                raise ModuleAuthoringValidationError([{'path': 'settings.sessionDate', 'message':
+                    'Review this reading week exception in Module Builder before changing the date.'}])
+            settings['readingWeekApproval'] = previous['readingWeekApproval']
         if not retained:
             week_rows = active_week_rows(authoring_fetch_all(
                 AUTHORING_WEEKS_TABLE, 'module_catalogue_id = %s', [module_catalogue_id], 'display_order, week_number, id'))
@@ -21127,7 +21157,7 @@ def apply_module_session_plan_to_weeks(module, group_row, weeks, *, holidays=Non
                 settings = component.get('settings') if isinstance(component.get('settings'), dict) else {}
                 # A separately booked meeting retains its own date, clock and
                 # link when weeks move, including when it is the first session.
-                if clean_str(settings.get('extraTeamsMeetingUrl')):
+                if clean_str(settings.get('extraTeamsMeetingUrl')) or settings.get('readingWeekApproval'):
                     continue
                 # A live session runs on the day its week runs on. The date on
                 # the component is a copy of the plan's, so it follows the plan
@@ -24177,7 +24207,7 @@ MODULE_ARCHIVED_SAVE_REFUSED = (
 def save_module_authoring_structure(
     module_catalogue_id, payload, *, repair_links=True, write_changed_only=False,
     light=False, stored_rows=None, stored_structure=None, build_result=True,
-    _legacy_live_ids=None,
+    _legacy_live_ids=None, exception_request=None,
 ):
     """Persist one module's structure.
 
@@ -24466,7 +24496,7 @@ def save_module_authoring_structure(
         'calendar_policy': merge_policy(payload, existing_module_row)}
     stored_live_rows = (list(stored_rows.get(AUTHORING_COMPONENTS_TABLE) or []) if light else
         authoring_fetch_all(AUTHORING_COMPONENTS_TABLE, 'module_catalogue_id = %s', [module_catalogue_id]))
-    weeks = without_new_closed_live(closure_module, weeks, stored_live_rows)
+    weeks = without_new_closed_live(closure_module, weeks, stored_live_rows, request=exception_request)
     checklist, quality_score = module_authoring_quality_check({**payload, 'weekStructure': weeks})
     declared_total = otjh_hours_from_minutes(sum(component_expected_otjh_minutes(component)
         for week in weeks for component in week.get('components') or []))
@@ -28263,7 +28293,7 @@ def curriculum_module_structure(request, module_catalogue_id):
                 result = save_module_authoring_structure(
                     resolved_catalogue_id, full_payload, write_changed_only=True,
                     light=source_rows is not None, stored_rows=source_rows,
-                    stored_structure=stored_structure, build_result=False,
+                    stored_structure=stored_structure, build_result=False, exception_request=request,
                 )
             else:
                 if collaboration_enabled(resolved_catalogue_id):
@@ -28271,7 +28301,7 @@ def curriculum_module_structure(request, module_catalogue_id):
                     lease_error = check_structure_save(request, resolved_catalogue_id, stored_guard, payload, payload)
                     if lease_error is not None:
                         return lease_error
-                result = save_module_authoring_structure(resolved_catalogue_id, payload)
+                result = save_module_authoring_structure(resolved_catalogue_id, payload, exception_request=request)
             if module_catalogue_id.startswith('training-module-'):
                 link_training_row_to_catalogue(
                     module_catalogue_id.replace('training-module-', '', 1),

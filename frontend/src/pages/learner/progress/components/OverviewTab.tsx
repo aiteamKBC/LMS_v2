@@ -11,6 +11,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { RowsSkeleton } from '@/components/feature/Skeletons';
 import { toneStyle, type StatusTone } from '@/lib/statusTone';
 import type { LearnerMetrics } from '@/api/learnerMetrics';
+import { dashboardOtjhProgress } from '@/pages/workspace/learner/dashboardOtjhProgress';
 
 export type ProgressTabKey = 'overview' | 'otjh' | 'ksbs';
 
@@ -48,7 +49,7 @@ function ProgressStat({
         <p className="truncate text-[12px] font-semibold text-foreground-500">{label}</p>
         <p className={`mt-1 text-[22px] font-semibold leading-none tabular-nums ${tone === 'neutral' ? 'text-foreground-900' : style.text}`}>{value}</p>
         <ProgressBar percent={percent} tone={percent == null || tone === 'neutral' ? undefined : style.dot} className="mt-2.5" />
-        {caption ? <p className="mt-1.5 truncate text-[12px] leading-snug text-foreground-500">{caption}</p> : null}
+        {caption ? <p className="mt-1.5 text-[12px] leading-snug text-foreground-500">{caption}</p> : null}
       </div>
     </button>
   );
@@ -79,14 +80,22 @@ export function OverviewTab({
 
   const usesAuditTotals = auditOtjhActual != null || auditOtjhPlanned != null;
   const usesCombinedSubjects = !usesAuditTotals && recordedOtjhTotal != null;
-  const completedHours = hasMetrics ? metrics?.otjh.actual ?? 0 : usesAuditTotals ? (auditOtjhActual ?? 0) : usesCombinedSubjects ? (recordedOtjhTotal ?? 0) : parseHours(real?.completedHours);
-  const targetHours = hasMetrics ? metrics?.otjh.planned ?? 0 : usesAuditTotals ? (auditOtjhPlanned ?? 0) : usesCombinedSubjects ? 0 : parseHours(real?.targetHours);
-  const otjhPct = targetHours > 0 ? Math.min(100, Math.round((completedHours / targetHours) * 100)) : null;
-  const otjhStatus = hasMetrics ? (metrics?.otjh.actual == null || metrics?.otjh.planned == null ? null : completedHours < targetHours ? 'Needs attention' : 'On track') : usesAuditTotals
-    ? (targetHours > 0 && completedHours < targetHours ? 'Needs attention' : 'On track')
+  const completedHours = hasMetrics ? metrics?.otjh.actual : usesAuditTotals ? auditOtjhActual
+    : recordedOtjhTotal ?? parseHours(real?.completedHours);
+  const plannedHours = hasMetrics ? metrics?.otjh.planned : auditOtjhPlanned;
+  // The programme plan can include future hours. Only compare against hours due today.
+  const { target: targetHours, percent: otjhPct } = dashboardOtjhProgress(
+    completedHours,
+    hasMetrics ? metrics?.otjh.targetToDate : usesCombinedSubjects ? null : real?.targetHours,
+  );
+  const canCompare = completedHours != null && targetHours != null;
+  const otjhStatus = hasMetrics || usesAuditTotals
+    ? !canCompare ? null : completedHours < targetHours ? 'Needs attention' : 'On track'
     : usesCombinedSubjects ? null : real?.otjhStatus || null;
   const otjhAtRisk = /at risk|attention/i.test(otjhStatus || '');
-  const otjhBehind = Math.max(0, targetHours - completedHours);
+  const otjhBehind = canCompare ? Math.max(0, targetHours - completedHours) : 0;
+  const targetCaption = targetHours == null ? 'Target to date unavailable' : `Target to date ${formatHoursMinutes(targetHours)}`;
+  const planCaption = plannedHours == null ? 'Training plan hours unavailable' : `TP Planned ${formatHoursMinutes(plannedHours)}`;
 
   const ksbProgress = useKsbProgress(real);
   const ksbTotal = ksbProgress.length;
@@ -121,13 +130,13 @@ export function OverviewTab({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <ProgressStat
           icon="ri-calendar-check-line" label="OTJ Hours" tone={otjhStatus ? (otjhAtRisk ? 'caution' : 'positive') : 'brand'} accent="green"
-          value={hasMetrics && metrics?.otjh.actual == null ? '—' : formatHoursMinutes(completedHours)}
+          value={completedHours == null ? '—' : formatHoursMinutes(completedHours)}
           percent={otjhPct}
-          caption={hasMetrics ? metrics?.otjh.planned == null ? 'Training plan hours unavailable' : `TP Planned ${formatHoursMinutes(targetHours)}` : usesAuditTotals
-            ? `Target ${formatHoursMinutes(targetHours)}`
+          caption={hasMetrics || usesAuditTotals
+            ? `${targetCaption} · ${planCaption}`
             : usesCombinedSubjects
             ? `Across ${subjectCount || 0} subjects`
-            : targetHours > 0
+            : targetHours != null && targetHours > 0
               ? `Target ${formatHoursMinutes(targetHours)}${otjhStatus ? ` · ${otjhStatus}` : ''}`
               : 'No target set yet'}
           onClick={() => onNavigateTab('otjh')}
@@ -161,8 +170,10 @@ export function OverviewTab({
               size="sm"
               variant="empty"
               icon="ri-checkbox-circle-line"
-              title={hasKsbData ? "You're all caught up" : 'No KSBs defined yet'}
-              description={hasKsbData ? 'Hours and KSBs both look on track.' : 'Your programme has not defined any KSBs yet.'}
+              title={hasKsbData ? canCompare ? "You're all caught up" : 'KSBs look on track' : 'No KSBs defined yet'}
+              description={hasKsbData
+                ? canCompare ? 'Hours and KSBs both look on track.' : 'OTJ hours cannot be compared yet.'
+                : 'Your programme has not defined any KSBs yet.'}
             />
           ) : (
             attentionItems.map((item, i) => (

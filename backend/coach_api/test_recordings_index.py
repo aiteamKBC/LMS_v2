@@ -15,7 +15,9 @@ from django.test.utils import CaptureQueriesContext
 from coach_api.models import CoachingCalendarIndex, CoachingCalendarMeeting, CoachingRecordingJob
 from coach_api import recordings_index as index
 from coach_api import recordings_jobs as jobs
+from coach_api import recordings_calendar_sync as sync, recordings_recovery as recovery, views
 from coach_api.recordings_calendar import compare_coach_calendar
+from coach_api.recordings_calendar_media import event_context
 from coach_api.management.commands import backfill_coaching_calendar_index as backfill
 
 OWNER = 'coach@example.invalid'
@@ -120,6 +122,140 @@ class CoachingCalendarIndexTests(TestCase):
     def test_duplicate_occurrences_use_existing_first_event_semantics(self):
         self.assertEqual(self.publish([EVENT, {**EVENT, 'subject': 'Duplicate'}]), 1)
         self.assertEqual(CoachingCalendarMeeting.objects.get().event['subject'], EVENT['subject'])
+
+    def completed(self):
+        original = {**EVENT, 'isCancelled': False, 'isAllDay': False, 'seriesMasterId': None,
+                    'iCalUId': 'original', 'sensitivity': 'normal'}
+        context = event_context(OWNER, original)
+        file = {'id': 'one', 'meetingId': 'target', 'callId': 'call', 'contentCorrelationId': 'part',
+                'meetingOrganizer': {'user': {'id': 'organizer', 'tenantId': 'tenant'}},
+                'createdDateTime': context['start'], 'endDateTime': context['end']}
+        artifact = {**views.serialize_coach_meeting_artifact('recording', file),
+                    'sourceAvailable': True, 'sourceCheckedAt': STAMP.isoformat()}
+        return CoachingRecordingJob.objects.create(key=jobs.job_key('evidence', context), kind='evidence',
+            owner_email=OWNER, context=context, last_success_at=STAMP, state='idle',
+            result={'event': original, 'base': 'users/organizer/onlineMeetings/target',
+                    'organizer': OWNER, 'artifacts': [artifact]})
+
+    def republish(self, events):
+        index.publish_calendar_index(self.key, CONTEXT, events, STAMP, preserve_recordings=True)
+        return index.indexed_calendars([self.source], START, END)[self.key]
+
+    def test_repeated_move_preserves_original_once_without_creating_a_watch_or_new_booking(self):
+        job = self.completed()
+        moved = {**job.result['event'], 'start': {'dateTime': '2026-10-21T09:00:00Z'},
+                 'end': {'dateTime': '2026-10-21T10:00:00Z'}}
+        for _ in range(2):
+            events = self.republish([moved])
+            self.assertEqual(len(events), 2)
+            self.assertEqual(event_context(OWNER, events[0]), job.context)
+            self.assertTrue(events[0]['lmsHistoricalRecording'])
+            self.assertNotIn('watchEligible', events[0])
+            self.assertTrue(events[1]['watchEligible'])
+            self.assertEqual(CoachingCalendarIndex.objects.get().event_count, 2)
+        booking = {'owner_email': OWNER, 'learner_id': 1, 'event_type': 'mcr', 'event_key': 'mcr:1',
+                   'graph_event_id': EVENT['id'], 'scheduled_date': datetime(2026, 10, 21).date(),
+                   'scheduled_time': datetime(2026, 10, 21, 10).time()}
+        result = compare_coach_calendar(events, [booking], [{'id': 1, 'email': 'learner@example.invalid'}],
+            coach_email=OWNER, start=START, end=END, now=STAMP)
+        self.assertEqual([row['eventKey'] for row in result['meetings']], [None, 'mcr:1'])
+        self.assertEqual(CoachingRecordingJob.objects.get().result, job.result)
+
+    def test_cross_month_move_requires_a_current_replacement_and_ignores_stale_windows(self):
+        job = self.completed()
+        moved = {**job.result['event'], 'start': {'dateTime': '2026-11-21T09:00:00Z'},
+                 'end': {'dateTime': '2026-11-21T10:00:00Z'}}
+        later = {**CONTEXT, 'start': END.isoformat(), 'end': '2026-12-01T00:00:00Z'}
+        self.assertEqual(self.republish([]), [])
+        index.publish_calendar_index('next', later, [moved], STAMP)
+        self.assertEqual(len(self.republish([])), 1)
+        index.publish_calendar_index('newer', later, [], STAMP + timedelta(minutes=1))
+        self.assertEqual(self.republish([]), [])
+
+    def test_private_cancelled_reassigned_or_overlapping_moves_cannot_republish_a_file(self):
+        job = self.completed()
+        moved = {**job.result['event'], 'start': {'dateTime': '2026-10-21T09:00:00Z'},
+                 'end': {'dateTime': '2026-10-21T10:00:00Z'}}
+        for change in ({'isCancelled': True}, {'sensitivity': 'private'}, {'attendees': []},
+                       {'organizer': {'emailAddress': {'address': OTHER}}}, {'onlineMeeting': None},
+                       {'id': 'another'}, {'start': {'dateTime': '2026-10-20T09:30:00Z'}}):
+            with self.subTest(change=change):
+                self.assertEqual(len(self.republish([{**moved, **change}])), 1)
+        job.result['artifacts'][0]['sourceAvailable'] = False
+        job.save()
+        self.assertEqual(len(self.republish([moved])), 1)
+
+    def test_unique_early_or_late_physical_call_is_bound_to_the_original_schedule_only(self):
+        job = self.completed()
+        event, base = job.result['event'], job.result['base']
+        self.publish([event])
+        for hour in ('06', '14'):
+            file = {**job.result['artifacts'][0]['metadata'],
+                    'createdDateTime': f'2026-10-20T{hour}:01:00Z', 'endDateTime': f'2026-10-20T{hour}:50:00Z'}
+            with patch.object(sync, 'graph_target', return_value=(base, OWNER)), \
+                    patch.object(sync, 'recent_read', return_value=[file]), \
+                    patch.object(views, 'get_graph_settings', return_value={'base_url': 'https://example.invalid', 'tenant_id': 'tenant'}):
+                self.assertEqual(sync.fetch_recordings(job.context, event)[2], [])
+                files = sync.fetch_recordings(job.context, event, recover=True)[2]
+            self.assertEqual(len(files), 1)
+            self.assertTrue(recovery.verified_call(job, files[0], current=file))
+            for name in ('id', 'callId', 'contentCorrelationId', 'meetingId', 'endDateTime'):
+                self.assertFalse(recovery.verified_call(job, files[0], current={**file, name: 'changed'}))
+            self.assertFalse(recovery.verified_call(job, {**files[0], 'lmsOffSchedule': {}}))
+        self.publish([{**event, 'isCancelled': True}])
+        self.assertFalse(recovery.verified_call(job, files[0]))
+
+    def test_no_fallback_for_an_ambiguous_missing_private_or_shared_call(self):
+        job = self.completed()
+        event, base = job.result['event'], job.result['base']
+        file = {**job.result['artifacts'][0]['metadata'], 'createdDateTime': '2026-10-20T14:01:00Z',
+                'endDateTime': '2026-10-20T14:50:00Z'}
+        def select(rows, original=event):
+            return recovery.off_schedule_call(job.context, original, base, OWNER, rows, 'tenant')
+        self.assertIsNone(select([file]))
+        self.publish([event])
+        self.assertIsNone(select([file, {**file, 'id': 'second'}]))
+        for change in ({'seriesMasterId': 'recurring'}, {'sensitivity': 'private'}, {'attendees': []},
+                       {'isCancelled': True}, {'attendees': event['attendees'] * 2}):
+            self.assertIsNone(select([file], {**event, **change}))
+        for change in ({'meetingId': 'another'}, {'meetingOrganizer': {}}, {'callId': None},
+                       {'createdDateTime': '2026-10-19T14:01:00Z', 'endDateTime': '2026-10-19T14:51:00Z'}):
+            self.assertIsNone(select([{**file, **change}]))
+        self.publish([event, {**event, 'id': 'second'}])
+        self.assertIsNone(select([file]))
+        self.publish([event])
+        CoachingRecordingJob.objects.create(key='reuse', kind='evidence', owner_email=OWNER,
+            context={**job.context, 'event': 'another'}, result={'base': base})
+        self.assertIsNone(select([file]))
+
+    def test_worker_reconciles_a_recording_only_copy_to_one_original_slot_on_refresh(self):
+        job = self.completed()
+        original, base = job.result['event'], job.result['base']
+        file = {**job.result['artifacts'][0]['metadata'],
+                'createdDateTime': '2026-10-20T13:01:00Z', 'endDateTime': '2026-10-20T13:50:00Z'}
+        actual = {**original, 'start': {'dateTime': file['createdDateTime']}, 'end': {'dateTime': file['endDateTime']}}
+        context = event_context(OWNER, actual)
+        CoachingRecordingJob.objects.create(key=jobs.job_key('evidence', context), kind='evidence',
+            context=context, owner_email=OWNER, last_success_at=STAMP, state='idle',
+            result={**job.result, 'lmsRecordingOnly': {'version': 1, 'scheduledContext': job.context},
+                    'artifacts': [views.serialize_coach_meeting_artifact('recording', file)]})
+        job.result['artifacts'] = []
+        job.save()
+        self.publish([original])
+        with patch('coach_api.recordings_api._coaches', return_value=[{'email': OWNER}]), \
+                patch.object(sync, 'graph_target', return_value=(base, OWNER)), \
+                patch.object(sync, 'recent_read', return_value=[file]), \
+                patch.object(views, 'get_graph_settings', return_value={'base_url': 'https://example.invalid', 'tenant_id': 'tenant'}), \
+                patch('coach_api.recordings_transport.recording_accessible', return_value=True), \
+                patch.object(sync, 'fetch_attendance') as attendance:
+            jobs.execute_job(job)
+        attendance.assert_not_called()
+        job.refresh_from_db()
+        self.assertEqual(jobs.source_summary(job)['readyCount'], 1)
+        self.assertTrue(recovery.verified_call(job, job.result['artifacts'][0], current=file))
+        visible = self.republish([original])
+        self.assertEqual([event_context(OWNER, row) for row in visible], [job.context])
+        self.assertEqual(job.result['event'], original)
 
     def test_original_title_cancellation_matching_and_timezone_semantics_survive_projection(self):
         event = {**EVENT, 'isCancelled': True,

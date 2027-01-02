@@ -1,3 +1,4 @@
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { LoadingLabel, LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -10,6 +11,7 @@ import styles from './monthlySubmission.module.css';
 import { AssignmentSubmissions, type AssignmentSubmissionHistory } from './AssignmentSubmissions';
 import { AssignmentAttachment } from './AssignmentAttachment';
 import { formatSubmissionHours } from './submissionHours';
+import { useMonthlyAssignmentDetail } from './useMonthlySubmission';
 import { AssignmentFeedbackButton } from './AssignmentFeedbackButton';
 import { AssignmentAmendmentButton } from './AssignmentAmendmentButton';
 
@@ -25,9 +27,16 @@ function ResourceLinks({ links }: { links: AssignmentResourceLink[] }) {
   </li>)}</ul>;
 }
 
-export function AssignmentDetailsCard({ assignment, group, kind, learnerId }: {
+export function AssignmentDetailsCard({ assignment: row, group, kind, learnerId, loadDetails = false, navigation, readOnly = false }: {
   assignment: MonthlyAssignmentRow; group: AssignmentMonth; kind: LearnerKind; learnerId: string;
+  /** List rows omit the brief, topics, files and KSBs; read them for this assignment. */
+  loadDetails?: boolean;
+  navigation?: { assignmentHref: string; calendarHref: string };
+  readOnly?: boolean;
 }) {
+  const details = useMonthlyAssignmentDetail(kind, learnerId, row.id, loadDetails);
+  const assignment: MonthlyAssignmentRow = details.data ? { ...row, ...details.data, componentId: row.componentId } : row;
+  const briefPending = loadDetails && !details.data;
   const [history, setHistory] = useState<AssignmentSubmissionHistory | null>(null);
   const [revision, setRevision] = useState(0);
   const selectedHistory = history?.kind === kind && history.learnerId === learnerId && history.activityId === assignment.id ? history : null;
@@ -52,6 +61,11 @@ export function AssignmentDetailsCard({ assignment, group, kind, learnerId }: {
     notes: `Assignment support: ${assignment.title}\n${group.label}${group.topics.length ? ` — ${group.topics.join(' · ')}` : ''}\n${[assignment.module, assignment.week].filter(Boolean).join(' · ')}`.slice(0, 500) });
   const ksbs = [...new Map((assignment.ksbMappings || []).map(mapping => [mapping.code, mapping])).values()];
   return <section className={styles.hero} aria-labelledby="assignment-details-title">
+    <GuidanceScreenRegistration workflow="assignment" page="Monthly Assignment" step="Assignment brief" priority={10}
+      state={readOnly ? 'readonly' : briefPending ? 'loading' : assignment.awaitingBrief ? 'blocked' : 'available'}
+      next={readOnly || briefPending || assignment.awaitingBrief ? undefined : 'assignment-open'}
+      actions={readOnly ? [] : [{ target: 'assignment-open', label: 'Open assignment', enabled: !briefPending && !assignment.awaitingBrief,
+        instruction: 'Read your assignment brief, then use this existing assignment button to open your work.' }]} />
     <div className={styles.heroHeader}>
       <div className={styles.heroHeading}><span className={styles.heroIcon}><FileText size={24} aria-hidden="true" /></span><div>
         <p className={styles.eyebrow}>Your monthly assignment</p>
@@ -59,8 +73,8 @@ export function AssignmentDetailsCard({ assignment, group, kind, learnerId }: {
         {(group.label !== monthName(group.month) || otherTopics.length > 0) && <p className={styles.focus}>{[group.label !== monthName(group.month) ? group.label : '', ...otherTopics].filter(Boolean).join(' · ')}</p>}
       </div></div>
       <div className={styles.feedbackActions}>
-        <AssignmentAmendmentButton key={`edit:${kind}:${learnerId}:${assignment.id}`} kind={kind} learnerId={learnerId}
-          activityId={assignment.id} submission={selectedHistory?.submission} onSaved={() => setRevision(value => value + 1)} />
+        {!readOnly && <AssignmentAmendmentButton key={`edit:${kind}:${learnerId}:${assignment.id}`} kind={kind} learnerId={learnerId}
+          activityId={assignment.id} submission={selectedHistory?.submission} onSaved={() => setRevision(value => value + 1)} />}
         <AssignmentFeedbackButton key={`${kind}:${learnerId}:${assignment.id}`} attempt={latestAttempt}
           marking={assignment.marking} status={assignment.status}
           disabled={assignment.status !== 'todo' && assignment.submissionCount !== 0 && (!selectedHistory || selectedHistory.loading)}
@@ -77,7 +91,10 @@ export function AssignmentDetailsCard({ assignment, group, kind, learnerId }: {
         </p>}
         <p className={styles.eyebrow}>Assignment question</p>
         <h3>{assignment.title}</h3>
-        {questionHtml ? <div className={styles.question} dangerouslySetInnerHTML={{ __html: questionHtml }} />
+        {briefPending ? details.error ? <div role="alert" className={styles.error}><p>{details.error}</p>
+          <button type="button" onClick={details.retry}>Retry assignment brief</button></div>
+          : <p className={styles.question} role="status">Loading the assignment brief…</p>
+        : questionHtml ? <div className={styles.question} dangerouslySetInnerHTML={{ __html: questionHtml }} />
           : <p className={styles.question}>{rawQuestion || (attachmentUrl
             ? 'Read the attached file for the assignment instructions, then start your submission.'
             : 'Your tutor has not added the assignment question yet. Use the support button if you need help getting started.')}</p>}
@@ -121,9 +138,11 @@ export function AssignmentDetailsCard({ assignment, group, kind, learnerId }: {
     <div className={styles.heroFooter}>
       <p>Prepare your answer, supporting evidence and KSB examples. You can save a draft at any step.</p>
       <div className={styles.actions}>
-        {assignment.awaitingBrief ? <button type="button" className={styles.primary} disabled>{assignment.action}</button>
-          : <Link className={styles.primary} data-status={assignment.status} to={href}>{assignment.action}<ArrowRight size={17} aria-hidden="true" /></Link>}
-        <Link className={styles.secondary} to={`/learner/calendar?${supportParams}`}><MessageCircle size={17} aria-hidden="true" />Book 1:1 coach support</Link>
+        {readOnly ? <span>Read-only learner preview</span> : <>
+          {assignment.awaitingBrief ? <button type="button" className={styles.primary} disabled>{assignment.action}</button>
+            : <Link data-studio-guide="assignment-open" className={styles.primary} data-status={assignment.status} to={navigation?.assignmentHref ?? href}>{assignment.action}<ArrowRight size={17} aria-hidden="true" /></Link>}
+          <Link className={styles.secondary} to={`${navigation?.calendarHref ?? '/learner/calendar'}?${supportParams}`}><MessageCircle size={17} aria-hidden="true" />Book 1:1 coach support</Link>
+        </>}
       </div>
     </div>
   </section>;

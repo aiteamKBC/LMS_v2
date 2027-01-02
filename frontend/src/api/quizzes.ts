@@ -1,3 +1,4 @@
+import type { QuizGradeSettings } from '@/lib/quizGradeSettings';
 import { learningFetch } from '@/lib/personalLearning';
 import { readLearnerJson } from './learnerRead';
 // ============================================================================
@@ -37,7 +38,23 @@ export interface QuizQuestion {
   answerCount?: number;
 }
 
+export interface QuizPolicy {
+  enabled: boolean;
+  attemptsUsed: number;
+  attemptLimit: number | null;
+  bestGrade: number | null;
+  passed: boolean;
+  canAttempt: boolean;
+  unavailableReason: string | null;
+}
+
 export interface Quiz {
+  policyEnabled?: boolean;
+  quizPolicy?: QuizPolicy;
+  attemptHistory?: boolean;
+  showCorrectAnswer?: boolean;
+  quizStyle?: 'default' | 'pagination' | 'global';
+  gradeSettings?: QuizGradeSettings | null;
   id: number;
   unavailableReason?: string | null;
   title: string;
@@ -63,6 +80,7 @@ export interface Quiz {
 export type QuizAnswerValue = number | number[] | string | string[] | Record<string, string>;
 
 export interface QuizSubmission {
+  componentId?: string;
   retakeTimeChoice?: 'keep' | 'new' | 'correct' | 'add' | 'retry';
   retakeTimeReason?: string;
   retakePreviousSeconds?: number;
@@ -121,6 +139,7 @@ export interface QuizAttempt {
 }
 
 export interface QuizAttemptResult {
+  quizPolicy?: QuizPolicy;
   attempt: QuizAttempt;
   breakdown: QuizQuestionResult[];   // full-text, for the results screen
   earned: number;
@@ -188,8 +207,12 @@ async function request<T>(url: string, init?: globalThis.RequestInit): Promise<T
   return data as T;
 }
 
-export function fetchQuiz(quizId: number, learnerId?: string): Promise<Quiz> {
-  return request<Quiz>(`${BASE}/${quizId}/${learnerId?.startsWith('pl.') ? `?learnerId=${encodeURIComponent(learnerId)}` : ''}`);
+export function fetchQuiz(quizId: number, kindOrLearner?: string, learnerId?: string, componentId?: string): Promise<Quiz> {
+  if (learnerId && componentId) {
+    const query = new URLSearchParams({ kind: kindOrLearner || '', learnerId, componentId });
+    return request<Quiz>(`${BASE}/${quizId}/?${query}`);
+  }
+  return request<Quiz>(`${BASE}/${quizId}/${kindOrLearner?.startsWith('pl.') ? `?learnerId=${encodeURIComponent(kindOrLearner)}` : ''}`);
 }
 
 export function submitQuizAttempt(

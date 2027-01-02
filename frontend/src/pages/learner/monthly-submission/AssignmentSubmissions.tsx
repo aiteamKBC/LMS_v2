@@ -9,6 +9,7 @@ import { formatSystemTimestamp } from '@/lib/format';
 import { AssignmentDownload } from './AssignmentDownload';
 import { AssignmentFeedback } from './AssignmentFeedback';
 import { AssignmentFeedbackButton } from './AssignmentFeedbackButton';
+import { FeedbackUpdatedLabel } from '@/components/feature/FeedbackUpdatedLabel';
 import { FormattedFeedback } from '@/components/feature/FormattedFeedback';
 import { statusLabels } from './model';
 import { formatSubmissionHours } from './submissionHours';
@@ -74,6 +75,7 @@ export function AssignmentSubmissions({ kind, learnerId, activityId, status, sub
         <p className={styles.feedbackReviewer}>Actual hours: <strong>{formatSubmissionHours(attempt.actualTimeHours)}</strong></p>
         <details className={styles.submittedAnswer}><summary>View submitted answer</summary><p>{attempt.answer || 'No written answer recorded.'}</p></details>
         {!feedbackInDialog && <><h5>Coach feedback</h5>
+        <FeedbackUpdatedLabel at={attempt.feedbackUpdatedAt} />
         {attempt.coachFeedback ? <FormattedFeedback value={attempt.coachFeedback} className={styles.attemptFeedback} />
           : <p className={styles.attemptFeedback}>{['submitted_for_tutor_review', 'pending', 'escalated'].includes(attempt.status)
             ? 'Awaiting coach review. Feedback will appear here once reviewed.' : 'No written feedback was added to this submission.'}</p>}

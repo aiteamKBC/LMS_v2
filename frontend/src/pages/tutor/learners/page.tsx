@@ -17,8 +17,8 @@ interface Learner {
   programme: string;
   cohort: string;
   group: string;
-  modules: { id: string; name: string }[];
-  progress: number;
+  modules: { id: string; name: string; progress: number | null }[];
+  progress: number | null;
   attendance: number;
   evidenceSubmitted: number;
   evidenceRequired: number;
@@ -58,9 +58,13 @@ function average(values: number[]) {
   return values.length ? Math.round(values.reduce((total, value) => total + value, 0) / values.length) : 0;
 }
 
-function ModuleCard({ moduleName, learners, onSelect }: { moduleName: string; learners: Learner[]; onSelect: (learnerId: string) => void }) {
+const NO_PLAN_ACTIVITIES = 'No activities in plan';
+
+function ModuleCard({ moduleId, moduleName, learners, onSelect }: { moduleId: string; moduleName: string; learners: Learner[]; onSelect: (learnerId: string) => void }) {
   const highRisk = learners.filter(learner => learner.riskLevel === 'high').length;
-  const averageProgress = average(learners.map(learner => learner.progress));
+  const moduleProgress = (learner: Learner) => learner.modules.find(module => module.id === moduleId)?.progress ?? null;
+  // Learners with nothing planned have no progress to average, which is not 0%.
+  const knownProgress = learners.map(moduleProgress).filter((value): value is number => value !== null);
   const averageAttendance = average(learners.map(learner => learner.attendance));
 
   return (
@@ -79,7 +83,7 @@ function ModuleCard({ moduleName, learners, onSelect }: { moduleName: string; le
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-4 text-right">
-            <div><p className="text-lg font-bold tabular-nums">{averageProgress}%</p><p className="text-[9px] uppercase tracking-wider text-white/55">Avg progress</p></div>
+            <div><p className="text-lg font-bold tabular-nums">{learners.length > 0 && knownProgress.length === 0 ? 'N/A' : `${average(knownProgress)}%`}</p><p className="text-[9px] uppercase tracking-wider text-white/55">Avg progress</p></div>
             <div><p className="text-lg font-bold tabular-nums">{averageAttendance}%</p><p className="text-[9px] uppercase tracking-wider text-white/55">Avg attendance</p></div>
           </div>
         </div>
@@ -96,6 +100,7 @@ function ModuleCard({ moduleName, learners, onSelect }: { moduleName: string; le
           </div>
         ) : learners.map(learner => {
           const otjhProgress = learner.otjhTarget > 0 ? Math.min(100, Math.round((learner.otjhHours / learner.otjhTarget) * 100)) : 0;
+          const progress = moduleProgress(learner);
           return (
             <button key={learner.id} type="button" onClick={() => onSelect(learner.id)} className="grid min-w-[760px] w-full cursor-pointer grid-cols-[minmax(190px,1.4fr)_minmax(150px,1fr)_minmax(150px,1fr)_minmax(150px,1fr)_auto] items-start gap-3 px-5 py-4 text-left transition-colors hover:bg-primary-50/40">
               <span className="flex min-w-0 items-center gap-3">
@@ -108,8 +113,8 @@ function ModuleCard({ moduleName, learners, onSelect }: { moduleName: string; le
               </span>
 
               <span className="block">
-                <span className="mb-1 flex items-center justify-between text-[10px] text-foreground-500"><span>Progress</span><span className="font-semibold text-foreground-700">{learner.progress}%</span></span>
-                <span className="block h-1.5 rounded-full bg-background-200"><span className={`block h-1.5 rounded-full ${progressClassName(learner.progress)}`} style={{ width: `${learner.progress}%` }} /></span>
+                <span className="mb-1 flex items-center justify-between text-[10px] text-foreground-500"><span>Progress</span><span className="font-semibold text-foreground-700">{progress === null ? NO_PLAN_ACTIVITIES : `${progress}%`}</span></span>
+                <span className="block h-1.5 rounded-full bg-background-200"><span className={`block h-1.5 rounded-full ${progressClassName(progress ?? 0)}`} style={{ width: `${progress ?? 0}%` }} /></span>
                 <span className="mt-1 block text-[10px] text-foreground-400">Attendance {learner.attendance}% - Evidence {learner.evidenceSubmitted}/{learner.evidenceRequired}</span>
               </span>
 
@@ -200,7 +205,7 @@ export default function TutorLearnersPage() {
         ) : loadError ? (
           <div className="rounded-2xl border border-red-200 bg-red-50 p-10 text-center"><AppIcon className="ri-error-warning-line text-3xl text-red-500" /><p className="mt-3 text-sm font-semibold text-red-800">Unable to load learners</p><p className="mt-1 text-[12px] text-red-700">{loadError}</p></div>
         ) : moduleGroups.length > 0 ? (
-          <div className="space-y-5">{moduleGroups.map(module => <ModuleCard key={module.id} moduleName={module.name} learners={module.learners} onSelect={setSelectedLearnerId} />)}</div>
+          <div className="space-y-5">{moduleGroups.map(module => <ModuleCard key={module.id} moduleId={module.id} moduleName={module.name} learners={module.learners} onSelect={setSelectedLearnerId} />)}</div>
         ) : (
           <div className="rounded-2xl border border-foreground-200/60 bg-background-50 p-10 text-center"><AppIcon className="ri-book-open-line text-3xl text-foreground-300" /><p className="mt-3 text-sm font-semibold text-foreground-700">No assigned modules found</p><p className="mt-1 text-[12px] text-foreground-400">Ask an administrator to assign modules to this tutor.</p></div>
         )}
@@ -209,7 +214,7 @@ export default function TutorLearnersPage() {
           {selectedLearner && <div className="space-y-5">
             <div className="flex items-start justify-between"><div><h3 className="font-heading text-sm font-semibold text-foreground-900">{selectedLearner.name}</h3><p className="mt-0.5 text-[11px] text-foreground-400">{selectedLearner.programme} - {selectedLearner.cohort}</p><p className="text-[11px] text-foreground-400">Last active: {selectedLearner.lastActive}</p></div><span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${riskClassName(selectedLearner.riskLevel)}`}>{riskLabel(selectedLearner.riskLevel)}</span></div>
             <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-xl bg-background-100/50 p-3.5 text-center"><p className="mb-1 text-[10px] text-foreground-400">Progress</p><div className="mb-1.5 h-2 w-full rounded-full bg-background-200"><div className={`h-2 rounded-full ${progressClassName(selectedLearner.progress)}`} style={{ width: `${selectedLearner.progress}%` }} /></div><p className="font-heading text-xl font-bold text-foreground-900">{selectedLearner.progress}%</p></div>
+              <div className="rounded-xl bg-background-100/50 p-3.5 text-center"><p className="mb-1 text-[10px] text-foreground-400">Progress</p><div className="mb-1.5 h-2 w-full rounded-full bg-background-200"><div className={`h-2 rounded-full ${progressClassName(selectedLearner.progress ?? 0)}`} style={{ width: `${selectedLearner.progress ?? 0}%` }} /></div>{selectedLearner.progress === null ? <p className="text-[12px] font-semibold text-foreground-700">{NO_PLAN_ACTIVITIES}</p> : <p className="font-heading text-xl font-bold text-foreground-900">{selectedLearner.progress}%</p>}</div>
               <div className="rounded-xl bg-background-100/50 p-3.5 text-center"><p className="mb-1 text-[10px] text-foreground-400">Attendance</p><p className={`font-heading text-xl font-bold ${selectedLearner.attendance >= 90 ? 'text-emerald-600' : selectedLearner.attendance >= 85 ? 'text-amber-600' : 'text-red-600'}`}>{selectedLearner.attendance}%</p></div>
               <div className="rounded-xl bg-background-100/50 p-3.5 text-center"><p className="mb-1 text-[10px] text-foreground-400">KSB Status</p><p className="font-heading text-lg font-bold text-foreground-900">{selectedLearner.ksbStatus.split(' ')[0]}</p><p className="text-[10px] text-foreground-400">{selectedLearner.ksbStatus.replace(/^\S+\s*/, '')}</p></div>
               <div className="rounded-xl bg-background-100/50 p-3.5 text-center"><p className="mb-1 text-[10px] text-foreground-400">OTJH</p><p className="font-heading text-xl font-bold text-foreground-900">{selectedLearner.otjhHours}<span className="text-sm text-foreground-400">/{selectedLearner.otjhTarget}</span></p><p className="text-[10px] text-foreground-400">hours completed</p></div>

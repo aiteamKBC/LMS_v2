@@ -1,914 +1,171 @@
+import { useActivityGuidanceWorkflow } from '@/features/studio/ai/guidance';
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
+import { useExplicitDialogDismissal } from '@/components/feature/DialogDismissalPolicy';
+import { useComponentActivityLifecycle, completionTimeFor, decodeInlineText, nextActivityRoute, type TimeSource } from './useComponentActivityLifecycle';
+import { useMyLearningModule } from '@/api/myLearning';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { fileProbe } from './page.helpers';
 import { LearnerLoadError } from '@/components/feature/LearnerLoadError';
-import { archiveTimingDraft, timingSessionExpired } from '@/lib/timingRecovery';
-import { useManualTimeConfirmation } from '@/hooks/useManualTimeConfirmation';
+
+
 import { ActivityRetakeTimeDialog, ActivityTimeLimitNotice } from '@/components/feature/ActivityRetakeTimeDialog';
-import { activityTimeSeconds, applyActivityTime, countedActivityTime, activityTimeIssue, type ActivityTimeChoice } from '@/lib/activityTimeDecision';
+import { activityTimeSeconds, applyActivityTime, activityTimeIssue, type ActivityTimeChoice } from '@/lib/activityTimeDecision';
 import { ManualTimeSummary } from '@/components/feature/ManualTimeConfirmation';
-import { startActivityClock } from '@/lib/activityClock';
 import { fetchAttachmentResource, fetchPdfResource } from '@/api/pdfResource';
-import { observeRewardInterval, flushRewardObservations, clearRewardObservations, REWARDS_UNAVAILABLE_NOTICE } from '@/lib/rewardTracking';
+
 import { SessionResults } from '@/components/feature/SessionResults';
-import { narrationFromHtml, narrationFromPdf, ReadingNarrationError, ReadingPdfNarrationContext, useReadingNarration, type PdfPageReader } from './readingNarration';
+import { narrationFromHtml, narrationFromPdf, ReadingNarrationError, ReadingPdfNarrationContext, useReadingNarration, type PdfPageReader, type NarrationOptions, type NarrationNavigation } from './readingNarration';
 import { parsePersonalLearning } from '@/lib/personalLearning';
 import { PreviousLearningNotice } from '@/pages/learner/my-learning/PreviousLearningNotice';
-import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { AppIcon } from '@/components/feature/AppIcon';
-import { Mic } from 'lucide-react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Eraser, Mic } from 'lucide-react';
+
 import DOMPurify from 'dompurify';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { roleNavMap } from '@/mocks/navigation';
 import { EmptyState } from '@/pages/users/components/ui';
-import { fetchLearnerDetail, type LearnerDetail, type LearnerKind, type LearnerKsbItem } from '@/api/learnerDetail';
-import { subscribeLearnerReadInvalidation } from '@/api/learnerRead';
-import { markingVerdict } from '@/lib/markingVerdict';
+import { type LearnerKind } from '@/api/learnerDetail';
+
+
 import { LiveSessionLearningStatus } from '@/components/feature/LiveSessionLearningStatus';
-import { submitVideoProgress } from '@/api/videos';
-import { submitComponentProgress } from '@/api/components';
-import { startTimeTracking, resumeTimeTracking, checkpointTimeTracking, type TimeTrackingSession, type TrackingCountingMode } from '@/api/timeTracking';
-import { EvidenceFilesButton, EvidencePreviewModal, type EvidencePreview } from '@/components/feature/EvidenceFilesButton';
+
+
+
+import { EvidencePreviewModal } from '@/components/feature/EvidenceFilesButton';
 import { AssignmentEvidence } from '@/components/feature/AssignmentEvidence';
-import {
-  buildLearnerJourney, componentTypeMeta, componentContentKind, componentNoun, hasComponentContent, isOpenableComponent, gradePercent, formatHoursMinutes,
-  componentCriteria, componentRequiresEvidence, completedComponentIds, isComponentComplete, isMonthlyAssignment,
-  type JourneyComponent,
-} from '@/utils/learnerJourney';
-import { fetchEvidence, getEvidenceDownloadUrl, deleteEvidence, type EvidenceRecord } from '@/api/evidence';
+import { componentContentKind, type JourneyComponent } from '@/utils/learnerJourney';
+
 import { ReflectionWindow } from '@/components/feature/ReflectionWindow';
 import { ActivityKsbMappings } from '@/components/feature/ActivityKsbMappings';
 import { SavedReflection } from '@/components/feature/SavedReflection';
 import { FormattedFeedback } from '@/components/feature/FormattedFeedback';
-import { formatClock, formatRecordedClock, parseClockSeconds } from '@/components/feature/ReflectionWindow.helpers';
+import { formatClock, parseClockSeconds } from '@/components/feature/ReflectionWindow.helpers';
 import { ReflectionChoicePopup } from '@/components/feature/ReflectionChoicePopup';
 import { VideoPlayer, parseVideoUrl } from '@/components/feature/VideoPlayer';
-import { rememberLearner } from '@/hooks/useMyLearner';
-import { useLearnerWorkspaceAccess } from '@/hooks/useLearnerWorkspaceAccess';
+
+
 import { formatSystemTimestamp, systemTimeZoneName } from '@/lib/format';
-import {
-  activityTimerStorageKey,
-  canResumeActivityTimer,
-  clearActivityTimer,
-  readActivityTimer,
-  saveActivityTimerElapsed,
-  saveActivityTimerSession,
-} from '@/lib/activityTimer';
+
 import { ReadOnlyLearnerNotice } from '@/components/feature/ReadOnlyLearnerNotice';
 import { ComponentAccessNotice } from '@/components/feature/ComponentAccessNotice';
-import { useComponentAccessWindow } from '@/hooks/useComponentAccessWindow';
+
 import { CompletionTimeDialog } from '@/components/feature/CompletionTimeDialog';
-import { CompletionValidationError, type WorkingRuleReason } from '@/lib/completionValidation';
+
 import { RowsSkeleton } from '@/components/feature/Skeletons';
-import { ActivitySidebar } from './ActivitySidebar';
+import { PresentedActivitySidebar as ActivitySidebar } from './PresentedActivitySidebar';
 import { ActivityPlanDetails } from './ActivityPlanDetails';
 import { optionalVideoTimePrompt } from '@/utils/activityPlan';
 import { AudioYouTubeAlternative } from './AudioYouTubeAlternative';
-import { isNavigableComponent, placeActivity, weekDisplayLabel, type ActivityPlacement } from './weekPreview';
+
 import { componentRoute } from './componentRoute';
 import { ActivityElapsedTimer } from './ActivityElapsedTimer';
+
 import { ActivityTimeSpentInput } from './ActivityTimeSpentInput';
 import layoutStyles from './ComponentActivityLayout.module.css';
 import { AssignmentSubmissionWizard, type AssignmentCompletion } from './AssignmentSubmissionWizard';
 import { AssignmentBriefPanel } from './AssignmentBriefSections';
-import { useSavedAssignmentAccess } from './useSavedAssignmentAccess';
+
 import { absoluteDocUrl, resolveDocEmbed } from '@/lib/docEmbed';
 import { normalizeAuthoredHtml, sanitizeCurriculumHtml } from '@/lib/curriculumHtml';
+import { embeddedReadingPdfs } from './embeddedReadingPdf';
 import { AuthoredContent } from '@/components/feature/AuthoredContent';
 import { downloadReadingPdf, readingFiles } from './readingDownloads';
 import { SlideDeckViewer } from '@/components/feature/SlideDeckViewer';
+import { useReadingPreferences, useReadingStorage } from './useReadingPreferences';
 import { ReadingSurface } from './ReadingSurface';
+import { ReadingParagraphContext, paragraphReadingHtml } from './readingParagraphs';
 import { ReadingAttachmentText } from './ReadingAttachmentText';
 import { PdfReadingText } from './PdfReadingText';
+import { PdfSideNavigation } from './PdfSideNavigation';
 import { extractScannedPage } from './readingOcr';
-import { clearReadingHighlights, highlightReadingSelection, readingHighlightColourHex, ReadingToolsContext, READING_HIGHLIGHT_COLOURS, DEFAULT_READING_PREFERENCES, readingStorageKey, readStoredJson, type ReadingAnnotations, type ReadingPreferences, type ReadingColourMode, type ReadingFont, type ReadingHighlightColour } from './readingAccessibility';
-import {
-  loadTeamsMeetingArtifacts,
-  teamsMeetingArtifactContentUrl,
-  type TeamsMeetingArtifactsResult,
-} from '@/pages/curriculum/module-builder/moduleAuthoringData';
+import { clearReadingHighlights, highlightReadingSelection, readingHighlightColourHex, ReadingToolsContext, READING_HIGHLIGHT_COLOURS, DEFAULT_READING_PREFERENCES, readStoredJson, type ReadingAnnotations, type ReadingPreferences, type ReadingColourMode, type ReadingFont, type ReadingHighlightColour } from './readingAccessibility';
+
 
 const learnerNav = roleNavMap.learner;
 
-type Phase = 'consume' | 'time-entry' | 'reflection-choice' | 'reflect' | 'lecture-reflect' | 'confirm';
-type TimeSource = 'timer' | 'input';
+export type ComponentActivityLifecycle = ReturnType<typeof useComponentActivityLifecycle>;
 
-interface DoneRecord { activityKey: string; componentId: string; timeTaken: string | null }
-
-interface FoundContext extends ActivityPlacement {
-  component: JourneyComponent;
-}
-
-interface TimedCompletion {
-  submittedAt?: string | null;
-  timeTaken?: string | null;
-  passed?: boolean | null;
-  retakeTimeChoice?: ActivityTimeChoice | 'keep' | 'new';
-}
-
-/** The counted successful time for one sidebar activity. */
-function completionTimeFor(component: JourneyComponent, detail: LearnerDetail | null): string | null {
-  let records: TimedCompletion[] = [];
-  if (component.isQuiz) {
-    records = (component.quizAttempts || []).filter((attempt) => attempt.passed);
-  } else if (component.componentId && componentContentKind(component.type) === 'video') {
-    records = (detail?.videoProgress || []).filter(
-      (entry) => entry.componentId === component.componentId && entry.passed !== false,
-    );
-  } else if (component.componentId) {
-    records = (detail?.componentProgress || []).filter(
-      (entry) => entry.componentId === component.componentId && entry.passed !== false,
-    );
-  }
-
-  return records.length ? formatClock(countedActivityTime(records)) : null;
-}
-
-/** Find the target component + its week/module context inside the built journey. */
-function locate(detail: LearnerDetail | null, componentId: string, completedIds: Set<string>): FoundContext | null {
-  const placement = placeActivity(detail, { componentId }, completedIds);
-  const component = placement?.weekComponents.find((c) => c.componentId === componentId);
-  return placement && component ? { ...placement, component } : null;
-}
-
-function nextActivityRoute(detail: LearnerDetail | null, currentComponentId: string | undefined, kind: string | undefined, id: string | undefined): { href: string; label: string } | null {
-  if (!detail || !currentComponentId || !kind || !id) return null;
-  const journey = buildLearnerJourney(detail);
-  const ordered = journey.flatMap((module) => (
-    module.weeks.flatMap((week, index) => (
-      week.components.map((component) => ({ module: module.module, week: week.week, weekLabel: weekDisplayLabel(module.weeks, index), component }))
-    ))
-  ));
-  const currentIndex = ordered.findIndex((item) => item.component.componentId === currentComponentId);
-  if (currentIndex < 0) return null;
-  const next = ordered
-    .slice(currentIndex + 1)
-    .find((item) => hasComponentContent(item.component) && isNavigableComponent(item.component));
-  if (!next) return null;
-  const meta = componentTypeMeta(next.component.title);
-  return {
-    href: componentRoute(kind, id, next.component, next.module, next.week),
-    label: `${meta.detail || meta.label} · ${next.weekLabel} · ${next.module}`,
-  };
-}
-
-export default function ComponentViewPage() {
-  const { kind, id, componentId } = useParams<{ kind: string; id: string; componentId: string }>();
-  const timerStorageKey = activityTimerStorageKey(kind, id, componentId);
-  const [readyContent, setReadyContent] = useState<{ key: string } | null>(null);
-  const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
-  useEffect(() => { rememberLearner(kind, id); }, [kind, id]);
-  // Reachable by URL even now the plan rows are inert for a staff viewer.
-  // Completing the component here would be recorded as the learner's own work.
-  const { canProgress } = useLearnerWorkspaceAccess(id);
-  // Scoped to this component's cohort, so the dialog only ever refuses this
-  // learner's own college closures.
-  const componentAccess = useComponentAccessWindow(componentId);
-
-  const [detail, setDetail] = useState<LearnerDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [loadRevision, setLoadRevision] = useState(0);
-
-  const [phase, setPhase] = useState<Phase>('consume');
-  // Real playback state (video only), driven by the player.
-  const [realDuration, setRealDuration] = useState<number | null>(null);
-  const [playerPlaying, setPlayerPlaying] = useState(false);
-  const [unsupported, setUnsupported] = useState(false); // no player progress events → wall-clock
-  const [wallElapsed, setWallElapsed] = useState(
-    () => readActivityTimer(timerStorageKey)?.elapsedSeconds ?? 0,
-  );
-  const elapsedRef = useRef(wallElapsed);
-  elapsedRef.current = wallElapsed;
-  const [manualTimeSeconds, setManualTimeSeconds] = useState<number | null>(null);
-  const { confirmTime, timeConfirmation } = useManualTimeConfirmation();
-  const confirmedManualTime = useRef<number | null>(null);
-  useEffect(() => { confirmedManualTime.current = null; }, [manualTimeSeconds, componentId, kind, id]);
-  const [recordingWatchSeconds, setRecordingWatchSeconds] = useState(0);
-  const [timeSource, setTimeSource] = useState<TimeSource>('timer');
-  // Opened only by a server refusal of the Finish click; null while learning.
-  const [correction, setCorrection] = useState<{ reason: WorkingRuleReason | ''; holidayName: string } | null>(null);
-  const [correctionError, setCorrectionError] = useState('');
-  // The reflection the learner already gave, replayed with their declared
-  // instant so Final Submit does not ask for it again.
-  const lastReflectionRef = useRef<{ ksbs: string[]; feedback: string; reportedTime: string; assignmentTopicId?: string; timeTakenSeconds?: number; timeEntrySource?: 'timer' | 'input' }>({
-    ksbs: [], feedback: '', reportedTime: '',
-  });
-  const lastReflectionSkippedRef = useRef(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [expiredTiming, setExpiredTiming] = useState(false);
-  const [recoveringTiming, setRecoveringTiming] = useState(false);
-  const [timingNotice, setTimingNotice] = useState('');
-  const recoveryInFlight = useRef(false);
-  useEffect(() => { setExpiredTiming(false); setTimingNotice(''); }, [timerStorageKey]);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [record, setRecord] = useState<DoneRecord | null>(null);
-  const [lectureReflectionSaved, setLectureReflectionSaved] = useState<{ activityKey: string; version: number; addedSeconds: number; timeChoice?: string } | null>(null);
-  const [reflectionInitialTab, setReflectionInitialTab] = useState<'learning' | 'otjh'>('learning');
-  const [repeating, setRepeating] = useState(false);
-  const [retakeOpen, setRetakeOpen] = useState(false);
-  const [timeDecision, setTimeDecision] = useState<{ choice: ActivityTimeChoice; reason: string; previousSeconds: number } | null>(null);
-  const [timeLimitIssue, setTimeLimitIssue] = useState('');
-  const [refreshError, setRefreshError] = useState<string | null>(null);
-  const [rewardNotice, setRewardNotice] = useState('');
-  // Bumped by the uploader so the criteria panel re-checks after an upload.
-  const [evidenceVersion, setEvidenceVersion] = useState(0);
-  const [evidenceFiles, setEvidenceFiles] = useState<EvidenceRecord[]>([]);
-  const [pendingEvidenceFileName, setPendingEvidenceFileName] = useState<string | null>(null);
-  const [confirmingEvidenceRemoval, setConfirmingEvidenceRemoval] = useState(false);
-  const [removingEvidence, setRemovingEvidence] = useState(false);
-  const [evidencePreview, setEvidencePreview] = useState<EvidencePreview | null>(null);
-  const evidenceInputId = useId();
-  const timerRef = useRef<ReturnType<typeof startActivityClock> | null>(null);
-  const timerRemainder = useRef({ milliseconds: 0 });
-  const completionInFlightRef = useRef(false);
-  const [trackingGeneration, setTrackingGeneration] = useState(0);
-  const trackingSessionRef = useRef<TimeTrackingSession | null>(null);
-  const trackingPromiseRef = useRef<Promise<TimeTrackingSession> | null>(null);
-  const [timingSyncError, setTimingSyncError] = useState<string | null>(null);
-  const currentTimingKeyRef = useRef(timerStorageKey);
-  currentTimingKeyRef.current = timerStorageKey;
-
-  // React Router can reuse this page while only the component id changes.
-  // Restore the independently saved counter for the newly selected activity.
-  useEffect(() => {
-    setPhase('consume');
-    setRecord(null);
-    setRepeating(false);
-    setRetakeOpen(false); setTimeDecision(null); setTimeLimitIssue('');
-    setRefreshError(null);
-    setRewardNotice('');
-    setSubmitError(null);
-    setPlayerPlaying(false);
-    setUnsupported(false);
-    setRealDuration(null);
-    setWallElapsed(readActivityTimer(timerStorageKey)?.elapsedSeconds ?? 0);
-    timerRemainder.current.milliseconds = 0;
-    setManualTimeSeconds(null);
-    setRecordingWatchSeconds(0);
-    setTimeSource('timer');
-    setCorrection(null);
-    setCorrectionError('');
-    setPendingEvidenceFileName(null);
-    setEvidenceFiles([]);
-    setEvidencePreview(null);
-    // A pending "Remove this file?" must not survive onto the next activity.
-    setConfirmingEvidenceRemoval(false);
-  }, [timerStorageKey]);
-
-  useEffect(() => {
-    if ((kind !== 'commercial' && kind !== 'apprenticeship') || !id) {
-      setLoadError('Unknown learner.');
-      setLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setLoading(true);
-    setLoadError(null);
-    fetchLearnerDetail(kind as LearnerKind, id, { componentId, ...(loadRevision ? { revalidate: true } : {}) })
-      .then((d) => { if (!cancelled) setDetail(d); })
-      .catch((e) => { if (!cancelled) setLoadError(e instanceof Error ? e.message : 'Could not load component'); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [kind, id, componentId, loadRevision]);
-
-  // Keep completion state derived from the same progress records used by the
-  // learner journey. This is also needed by the sidebar's done counts.
-  const completedIds = useMemo(() => {
-    const ids = completedComponentIds(detail);
-    // A successful save stays visible even if the subsequent refresh fails.
-    if (record?.activityKey === timerStorageKey) ids.add(record.componentId);
-    return ids;
-  }, [detail, record, timerStorageKey]);
-  const ctx = useMemo(
-    () => (componentId ? locate(detail, componentId, completedIds) : null),
-    [detail, componentId, completedIds],
-  );
-  const component = ctx?.component ?? null;
-  const recordedEvent = Boolean(component?.recordingSeriesId && component.recordingSessionNumber && component.recordingDate);
-  const contentReadyKey = `${timerStorageKey}:${component?.resourceUrl || ''}`;
-  // A cached preview can load before passive cleanup runs. Give each visit a
-  // fresh identity instead of clearing an already received readiness event.
-  const previewInstance = useMemo(() => ({ key: contentReadyKey }), [contentReadyKey]);
-  const currentPreview = useRef(previewInstance);
-  currentPreview.current = previewInstance;
-  const onContentReady = useCallback(() => {
-    if (currentPreview.current === previewInstance) setReadyContent(previewInstance);
-  }, [previewInstance]);
-  // Where this activity stands with the coach. Only meaningful for an activity
-  // the author sent for validation: everything else is finished when the
-  // learner completes it. Without this the page said "Ready to complete" on
-  // work that had already been submitted and rejected.
-  const marking = componentId ? detail?.componentMarkingStatus?.[componentId] : undefined;
-  // Driven by whether the work was actually submitted, not by the component's
-  // validation flag. A coach can review anything a learner hands in, and most
-  // reflection components carry no flag — gating on it hid a rejection with
-  // 692 characters of feedback behind a "Ready to complete" banner.
-  const verdict = markingVerdict(marking?.status);
-  const meta = component ? componentTypeMeta(component.title) : null;
-  const learnerKsbs: LearnerKsbItem[] = detail?.ksbs ?? [];
-
-  const contentKind = componentContentKind(component?.type);
-  const waitsForPreview = contentKind === 'reading' || (contentKind === 'slides' && Boolean(component?.resourceUrl));
-  const isVideo = contentKind === 'video';
-  const isAudio = contentKind === 'audio';
-  // Live sessions and assignments use learner-entered time instead of exposing
-  // a page timer. The signed session still runs invisibly so the server can cap
-  // and verify the submitted duration.
-  const isLiveSession = (component?.type || '').trim().toLowerCase().replace(/[\s-]+/g, '_') === 'live_session';
-  const liveSessionTimeLocked = isLiveSession && component?.liveSessionAccess?.open !== true;
-  const canUseComponent = canProgress && componentAccess.open;
-  const canRecordTime = canUseComponent && !liveSessionTimeLocked;
-  const timeLockMessage = component?.liveSessionAccess?.message || 'Time entry opens after the session ends and its recording is ready to watch.';
-  useEffect(() => {
-    if ((!recordedEvent && !isLiveSession) || (kind !== 'commercial' && kind !== 'apprenticeship') || !id || !componentId) return;
-    let disposed = false;
-    let sequence = 0;
-    const refresh = () => {
-      const current = ++sequence;
-      // A saved watch report can complete this activity. Keep the player and
-      // its position mounted while refreshing the server-owned completion.
-      // This is a read responding to invalidation, not another mutation. A
-      // forced read invalidates again and synchronously re-enters this listener.
-      void fetchLearnerDetail(kind, id, { componentId, revalidate: true }).then(updated => {
-        if (!disposed && current === sequence) {
-          setDetail(updated);
-          setRefreshError(null);
-        }
-      }).catch(() => {
-        if (!disposed && current === sequence) setRefreshError('Lecture completion could not refresh. Refresh the page to reload it.');
-      });
-    };
-    const unsubscribe = subscribeLearnerReadInvalidation(refresh);
-    const interval = liveSessionTimeLocked ? window.setInterval(refresh, 30_000) : undefined;
-    if (liveSessionTimeLocked) window.addEventListener('focus', refresh);
-    return () => { disposed = true; unsubscribe(); window.clearInterval(interval); window.removeEventListener('focus', refresh); };
-  }, [kind, id, componentId, recordedEvent, isLiveSession, liveSessionTimeLocked]);
-  const hasActivityPanel = isVideo || isLiveSession;
-  // Every assignment uses the eight-step monthly submission, regardless of
-  // legacy author flags elsewhere in the learner's plan.
-  const isAssignment = isMonthlyAssignment(component, detail?.components);
-  const isPlainAssignment = !isAssignment && componentRequiresEvidence(component?.type);
-  const completed = !!component && isComponentComplete(component, completedIds);
-  const attendedLecture = isLiveSession && component?.liveSessionLearning?.attendance === 'present';
-  const recordingAttempt = isAssignment || (!attendedLecture && (!completed || repeating));
-  const nextActivity = useMemo(() => nextActivityRoute(detail, componentId, kind, id), [detail, componentId, kind, id]);
-  const hasFixedLiveCredit = isLiveSession && detail?.componentProgress?.some(
-    entry => entry.componentId === componentId && entry.timeTrackingSource === 'completed_live_session' && entry.passed !== false,
-  );
-  const completedTime = hasFixedLiveCredit && component
-    ? completionTimeFor(component, detail)
-    : record?.activityKey === timerStorageKey
-    ? formatRecordedClock(record.timeTaken)
-    : component ? completionTimeFor(component, detail) : null;
-  const liveSessionRetakeLocked = isLiveSession && (
-    liveSessionTimeLocked || attendedLecture || component?.attendanceCompleted === true || (parseClockSeconds(completedTime) ?? 0) >= 150 * 60
-  );
-  const noun = componentNoun(component?.type);
-  const contentOpenable = component ? isOpenableComponent(component) || (isAssignment && !!component.componentId) : false;
-  const savedAssignment = useSavedAssignmentAccess(kind, id, componentId, isAssignment && !contentOpenable && canUseComponent);
-  const openable = contentOpenable || savedAssignment.status === 'available';
-
-  // Approved evidence uploaded for this component. Owned here (not inside the
-  // uploader) because the completion gate depends on it.
-  const [evidenceCount, setEvidenceCount] = useState(0);
-  const needsEvidence = componentRequiresEvidence(component?.type);
-  const usesManualTimeOnly = isLiveSession || needsEvidence;
-  const manualTimeMissing = usesManualTimeOnly && (manualTimeSeconds == null || manualTimeSeconds <= 0);
-
-  useEffect(() => {
-    if (usesManualTimeOnly) setTimeSource('input');
-  }, [usesManualTimeOnly]);
-
-  useEffect(() => {
-    // Only assignments collect evidence — nothing to look up elsewhere.
-    if (!needsEvidence || !kind || !id || !componentId) return;
-    let cancelled = false;
-    fetchEvidence(kind as LearnerKind, id, { sectionRef: componentId })
-      .then((rows) => {
-        if (!cancelled) {
-          setEvidenceFiles(rows);
-          setEvidenceCount(rows.filter((r) => r.status === 'approved').length);
-        }
-      })
-      .catch(() => { /* the criteria panel just shows 0; the server re-checks on submit */ });
-    return () => { cancelled = true; };
-  }, [needsEvidence, kind, id, componentId, evidenceVersion]);
-
-  const criteria = component ? componentCriteria(component, evidenceCount) : null;
-  const finishDisabled = !canRecordTime || (!!criteria && !criteria.met) || (!isLiveSession && manualTimeMissing);
-
-  const moduleTitle = ctx?.moduleTitle ?? searchParams.get('module') ?? '';
-  const weekTitle = ctx?.weekTitle ?? searchParams.get('week') ?? '';
-  const weekLabel = ctx?.weekLabel ?? weekTitle;
-  const backHref = kind && id ? `/workspace/learner/${kind}/${id}/dashboard` : '/workspace/learner/dashboard';
-
-
-  // A quiz component has nowhere to show its questions — the quiz page owns
-  // that. Reaching this page for one (a direct link, a bookmark, the sidebar
-  // before its quiz was linked) would otherwise show the generic "complete this
-  // activity" card instead of the quiz.
-  const linkedQuizId = component?.isQuiz ? component.quizMeta?.quizId ?? null : null;
-  useEffect(() => {
-    if (linkedQuizId == null || !kind || !id) return;
-    navigate(
-      `/learner/quiz/${kind}/${id}/${linkedQuizId}`
-      + `?module=${encodeURIComponent(moduleTitle)}&week=${encodeURIComponent(weekTitle)}`,
-      { replace: true },
-    );
-  }, [linkedQuizId, kind, id, moduleTitle, weekTitle, navigate]);
-
-  const parsed = useMemo(() => (isVideo && component?.videoUrl ? parseVideoUrl(component.videoUrl) : null), [isVideo, component?.videoUrl]);
-  const pageTitle = decodeInlineText(meta?.detail || meta?.label || 'Activity');
-  const activityEvidenceContext: EvidenceContext | null = component
-    && componentId
-    && id
-    && (kind === 'commercial' || kind === 'apprenticeship')
-    ? {
-        kind,
-        learnerId: id,
-        componentId,
-        onUploaded: (files) => {
-          setEvidenceFiles(files);
-          setEvidenceVersion((version) => version + 1);
-          // Also fires when a file is removed, and the optimistic label set at
-          // file-choice time would otherwise keep naming a file that is gone.
-          if (files.length === 0) setPendingEvidenceFileName(null);
-        },
-        trainingPlanDetails: {
-          moduleId: component.moduleId ?? null,
-          moduleTitle: moduleTitle || null,
-          weekId: component.weekId ?? null,
-          weekTitle: weekTitle || null,
-          componentId,
-          componentTitle: pageTitle,
-          componentType: component.type || null,
-        },
-      }
-    : null;
-  const visibleEvidenceFile = evidenceFiles[0] ?? null;
-  const evidenceFileLabel = pendingEvidenceFileName || visibleEvidenceFile?.filename || null;
-  const evidenceFileStatus = visibleEvidenceFile?.status || (pendingEvidenceFileName ? 'pending' : null);
-  // Deleting the stored file and letting the control fall back to its upload
-  // state *is* the reupload path — there is no separate replace call.
-  const removeEvidenceFile = async (fileId: string) => {
-    setSubmitError(null);
-    setRemovingEvidence(true);
-    try {
-      await deleteEvidence(kind as LearnerKind, id || '', fileId);
-      setPendingEvidenceFileName(null);
-      setConfirmingEvidenceRemoval(false);
-      // Bumping the version re-runs the fetch effect above, which is what keeps
-      // `evidenceCount` — and so the criteria gate and the Finish button — in
-      // step. Setting the file list here directly would leave that count stale.
-      setEvidenceVersion((version) => version + 1);
-    } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : 'Could not remove the evidence file.');
-    } finally {
-      setRemovingEvidence(false);
-    }
-  };
-
-  const openEvidenceFile = async (file: EvidenceRecord) => {
-    try {
-      const url = await getEvidenceDownloadUrl(kind as LearnerKind, id || '', file.id);
-      setEvidencePreview({ file, url });
-    } catch (error) {
-      setSubmitError(error instanceof Error ? error.message : 'Could not open the evidence file.');
-    }
-  };
-
-  // Non-video content has no player progress → run the wall-clock.
-  useEffect(() => { if (component && !isVideo) setUnsupported(true); }, [component, isVideo]);
-
-  // Seeking changes the playhead/duration metadata, but cannot add watched time.
-  const elapsedSeconds = wallElapsed;
-  const submittedTimeSeconds = usesManualTimeOnly
-    ? manualTimeSeconds ?? 0
-    : timeSource === 'input' && manualTimeSeconds != null
-      ? manualTimeSeconds
-      : elapsedSeconds;
-  // Planned time in the reflection window: always the component's
-  // authored expected_otjh (its OTJ hours) when set, so "the planned time"
-  // means the same thing for every component type in the training plan.
-  // Falls back to the real video length / authored duration only when no
-  // expected_otjh was set for this component.
-  // The planned time as a number of hours, from whichever source is authoritative
-  // for this component. Every branch converts to hours here so the reflection
-  // window is never handed a value whose unit depends on where it came from:
-  // expected_otjh is already hours, a real video length is seconds, and an
-  // authored duration is minutes.
-  const plannedHours =
-    component?.expectedOtjh != null && component.expectedOtjh > 0
-      ? component.expectedOtjh
-      : isVideo && realDuration !== null
-        ? realDuration / 3600
-        : component?.durationMinutes
-          ? component.durationMinutes / 60
-          : null;
-
-  // Shown to the learner. Rendered from the hours above rather than from each
-  // source's own units, so "Planned time" reads as hours-and-minutes ("1h 42m")
-  // everywhere instead of switching to an HH:MM:SS clock for videos — which is what
-  // made a 1h42m video look like 102 hours.
-  const plannedTimeLabel = plannedHours != null ? formatHoursMinutes(plannedHours) : '';
-
-  const trackingMode: TrackingCountingMode = isVideo || isAudio
-    ? 'active_playback'
-    : 'visible_page';
-
-  // The server signs this learner/activity start for verification evidence,
-  // separately from the Timer/Input duration chosen at completion.
-  useEffect(() => {
-    if (phase !== 'consume' || !recordingAttempt || !openable || !componentId || !kind || !id || !canRecordTime) return;
-    const learnerKind = kind as LearnerKind;
-    const activityKind = isVideo ? 'video' : 'component';
-    let cancelled = false;
-    trackingSessionRef.current = null;
-
-    const savedTimer = readActivityTimer(timerStorageKey);
-    // Audio already counted playback before its session was labelled correctly.
-    // Keep a still-valid older session and its saved seconds when resuming.
-    if (canResumeActivityTimer(savedTimer, trackingMode)
-        || (isAudio && canResumeActivityTimer(savedTimer, 'visible_page'))) {
-      const savedSession = savedTimer!.session!;
-      if (savedSession.rewardTracking || savedSession.persistent) {
-        const resumed = savedSession.persistent
-          ? checkpointTimeTracking(savedSession, activityKind, componentId, learnerKind, id, savedTimer!.elapsedSeconds)
-          : resumeTimeTracking(savedSession, activityKind, componentId).catch(error => {
-            if (!timingSessionExpired(error)) throw error;
-            return checkpointTimeTracking(savedSession, activityKind, componentId, learnerKind, id, savedTimer!.elapsedSeconds);
-          });
-        trackingPromiseRef.current = resumed;
-        resumed.then(session => { if (!cancelled) {
-          trackingSessionRef.current = session;
-          saveActivityTimerSession(timerStorageKey, session);
-          const seconds = Math.max(elapsedRef.current, savedTimer!.elapsedSeconds, session.savedSeconds || 0);
-          elapsedRef.current = seconds; setWallElapsed(seconds); saveActivityTimerElapsed(timerStorageKey, seconds);
-          setExpiredTiming(false); setTimingSyncError(null);
-        } })
-          .catch(error => { if (!cancelled) { setExpiredTiming(true); setSubmitError(error instanceof Error ? error.message : 'Study timing could not synchronize. Your draft is kept.'); } });
-      } else {
-        trackingSessionRef.current = savedSession;
-        trackingPromiseRef.current = Promise.resolve(savedSession);
-      }
-      setWallElapsed(savedTimer!.elapsedSeconds);
-      return () => { cancelled = true; };
-    }
-
-    // Ask the server to validate and recover older drafts before using them.
-    if (savedTimer?.session) {
-      // Recover expired legacy drafts under their original signature and ID.
-      const pending = checkpointTimeTracking(savedTimer.session, activityKind, componentId, learnerKind, id, savedTimer.elapsedSeconds);
-      trackingPromiseRef.current = pending;
-      pending.then(session => { if (!cancelled) {
-        trackingSessionRef.current = session; saveActivityTimerSession(timerStorageKey, session);
-        const seconds = Math.max(elapsedRef.current, savedTimer.elapsedSeconds, session.savedSeconds || 0);
-        elapsedRef.current = seconds; setWallElapsed(seconds); saveActivityTimerElapsed(timerStorageKey, seconds);
-        setExpiredTiming(false); setSubmitError(null);
-      } }).catch(error => { if (!cancelled) { setExpiredTiming(true); setSubmitError(error instanceof Error ? error.message : 'Your time could not sync. Your draft is kept.'); } });
-      return () => { cancelled = true; };
-    }
-
-    const pending = startTimeTracking(activityKind, componentId, learnerKind, id, trackingMode);
-    trackingPromiseRef.current = pending;
-    pending
-      .then((session) => {
-        if (!cancelled) {
-          trackingSessionRef.current = session;
-          saveActivityTimerSession(timerStorageKey, session);
-        }
-      })
-      .catch((error) => {
-        if (!cancelled) setSubmitError(error instanceof Error ? error.message : 'Could not start activity timing');
-      });
-    return () => { cancelled = true; };
-  }, [phase, recordingAttempt, openable, componentId, kind, id, canRecordTime, isVideo, isAudio, trackingMode, timerStorageKey, trackingGeneration]);
-
-  const restartTiming = async () => {
-    if (recoveryInFlight.current || !componentId || !kind || !id || !canRecordTime) return;
-    recoveryInFlight.current = true; setRecoveringTiming(true);
-    try {
-      const saved = readActivityTimer(timerStorageKey);
-      archiveTimingDraft(timerStorageKey, trackingSessionRef.current || saved?.session || null,
-        Math.max(elapsedRef.current, saved?.elapsedSeconds || 0), { reflection: lastReflectionRef.current, manualTimeSeconds, timeSource });
-      const previous = trackingSessionRef.current || saved?.session;
-      if (!previous) throw new Error('Your timing draft is unavailable. Keep this page open and contact support.');
-      const session = await checkpointTimeTracking(previous, isVideo ? 'video' : 'component', componentId, kind, id,
-        Math.max(elapsedRef.current, saved?.elapsedSeconds || 0));
-      if (currentTimingKeyRef.current !== timerStorageKey) return;
-      const seconds = Math.max(elapsedRef.current, saved?.elapsedSeconds || 0, session.savedSeconds || 0);
-      localStorage.setItem(timerStorageKey, JSON.stringify({ session, elapsedSeconds: seconds }));
-      trackingSessionRef.current = session; trackingPromiseRef.current = Promise.resolve(session);
-      elapsedRef.current = seconds; setWallElapsed(seconds);
-      setExpiredTiming(false); setSubmitError(null);
-      setTimingSyncError(null);
-      setTimingNotice('Your time has been restored. Your reflection and entered time are kept. You can finish the activity.');
-    } catch (error) { setSubmitError(error instanceof Error ? error.message : 'Could not restore your timing session. Your draft is kept.'); }
-    finally { recoveryInFlight.current = false; setRecoveringTiming(false); }
-  };
-
-  useEffect(() => {
-    if (!recordingAttempt || !componentId || !kind || !id || !canRecordTime) return;
-    let cancelled = false;
-    let busy = false;
-    const sync = async () => {
-      const session = trackingSessionRef.current || readActivityTimer(timerStorageKey)?.session;
-      if (!session?.persistent || busy || completionInFlightRef.current) return;
-      busy = true;
-      try {
-        const restored = await checkpointTimeTracking(session, isVideo ? 'video' : 'component', componentId, kind, id, elapsedRef.current);
-        if (cancelled || (trackingSessionRef.current && trackingSessionRef.current.sessionId !== session.sessionId)) return;
-        trackingSessionRef.current = restored;
-        trackingPromiseRef.current = Promise.resolve(restored);
-        saveActivityTimerSession(timerStorageKey, restored);
-        setExpiredTiming(false);
-        if (restored.rewardTracking) await flushRewardObservations(restored, isVideo ? 'video' : 'component', componentId);
-        if (!cancelled) setTimingSyncError(null);
-      } catch (error) {
-        if (!cancelled) setTimingSyncError(`Your time could not sync. Your draft is kept on this device. ${error instanceof Error ? error.message : 'Retry when connected.'}`);
-      }
-      finally { busy = false; }
-    };
-    const interval = setInterval(() => void sync(), 60000);
-    window.addEventListener('online', sync);
-    return () => { cancelled = true; clearInterval(interval); window.removeEventListener('online', sync); };
-  }, [recordingAttempt, componentId, kind, id, canRecordTime, isVideo, timerStorageKey]);
-
-  // Ordinary page content counts only while visible. Media counts while it is
-  // genuinely playing, even when the learner switches tab or opens another
-  // application. Hidden tabs throttle intervals, so active audio/video uses
-  // wall-clock deltas rather than assuming each callback is exactly one second.
-  useEffect(() => {
-    const activeMedia = isVideo || isAudio;
-    if (phase !== 'consume' || retakeOpen || !recordingAttempt || !canRecordTime || expiredTiming) return;
-    // Downloading/parsing a document is not study time; wait for its first page.
-    if (waitsForPreview && (loading || loadError || !openable || readyContent !== previewInstance)) return;
-    if (activeMedia ? !playerPlaying : (!unsupported && !playerPlaying)) return;
-    const clock = startActivityClock({
-      onInterval: (start,end) => {
-        try { observeRewardInterval(trackingSessionRef.current,start,end); }
-        catch { setSubmitError('Your measured-time draft could not be saved. Keep this page open and retry saving.'); }
-      },
-      countInBackground: activeMedia,
-      pauseOnUnload: contentKind === 'reading',
-      remainder: timerRemainder.current,
-      onElapsed: (increment) => {
-        const next = elapsedRef.current + increment;
-        elapsedRef.current = next;
-        // Persist synchronously: React may ignore a state update during unmount.
-        saveActivityTimerElapsed(timerStorageKey, next);
-        setWallElapsed(next);
-      },
-    });
-    timerRef.current = clock;
-    return () => clock.stop();
-  }, [phase, retakeOpen, recordingAttempt, canRecordTime, unsupported, playerPlaying, isVideo, isAudio, timerStorageKey, contentKind, loading, loadError, openable, waitsForPreview, readyContent, previewInstance, expiredTiming]);
-
-  const finishConsuming = () => {
-    if (!recordingAttempt || !canRecordTime) return;
-    timerRef.current?.stop();
-    if (optionalVideoTimePrompt(component, submittedTimeSeconds)) {
-      // Embedded players may not report playback. Offer manual entry before
-      // reflection can submit zero, without converting planned time into credit.
-      setTimeSource('input');
-      setPhase('time-entry');
-      return;
-    }
-    if (isLiveSession && manualTimeMissing) {
-      setPhase('time-entry');
-      return;
-    }
-    if (component?.reflectionRequired === false) {
-      setPhase('confirm');
-      return;
-    }
-    setPhase('reflection-choice');
-  };
-
-  const confirmCompletion = () => {
-    if (!component || !canRecordTime) return;
-    if (manualTimeMissing) return;
-    if (timeSource === 'input') confirmedManualTime.current = submittedTimeSeconds;
-    if (phase === 'time-entry' && component.reflectionRequired !== false) {
-      setPhase('reflection-choice');
-      return;
-    }
-    void finalizeSubmit({
-      ksbs: (component.ksbMappings || []).map(mapping => mapping.code),
-      feedback: '',
-      reportedTime: `${submittedTimeSeconds / 60} minutes`,
-    }, { manualTimeConfirmed: true });
-  };
-
-  const finishLectureReflection = async (reflection: { additionalReflectionSeconds?: number; reflectionTimeChoice?: string }) => {
-    const savedActivityKey = timerStorageKey;
-    if (!kind || !id || !componentId || currentTimingKeyRef.current !== savedActivityKey) return;
-    setLectureReflectionSaved(current => ({ activityKey: savedActivityKey, version: (current?.version || 0) + 1,
-      addedSeconds: reflection.additionalReflectionSeconds || 0, timeChoice: reflection.reflectionTimeChoice }));
-    setPhase('consume');
-    setRefreshError(null);
-    try {
-      const refreshed = await fetchLearnerDetail(kind as LearnerKind, id, { componentId, force: true });
-      if (currentTimingKeyRef.current === savedActivityKey) setDetail(refreshed);
-    } catch {
-      if (currentTimingKeyRef.current === savedActivityKey) {
-        setRefreshError('Your reflection was submitted. Refresh the page to reload its review status.');
-      }
-    }
-  };
-
-  const finalizeSubmit = async (
-    reflection: { ksbs: string[]; feedback: string; reportedTime: string; assignmentTopicId?: string; timeTakenSeconds?: number; timeEntrySource?: 'timer' | 'input' },
-    options: { rethrow?: boolean; skipReflection?: boolean; declaredCompletedAt?: string; manualTimeConfirmed?: boolean } = {},
-  ) => {
-    if (!component || !componentId || !kind || !id || completionInFlightRef.current || !canRecordTime) return;
-    // Working-time rules stay on the server. The learner can press Finish anytime;
-    // the server judges the instant and refuses with a 409 that has written
-    // nothing, which opens the correction dialog below.
-    const declared = options.declaredCompletedAt ?? null;
-    const finalTimeSeconds = reflection.timeTakenSeconds ?? submittedTimeSeconds;
-    const finalTimeSource = reflection.timeEntrySource ?? timeSource;
-    const limitIssue = !isAssignment ? activityTimeIssue(timeDecision?.previousSeconds ?? 0, finalTimeSeconds, timeDecision?.choice) : '';
-    if (limitIssue) { setTimeLimitIssue(limitIssue); return; }
-    lastReflectionRef.current = reflection;
-    lastReflectionSkippedRef.current = options.skipReflection === true;
-    completionInFlightRef.current = true;
-    setSubmitting(true);
-    setSubmitError(null);
-    if (declared) setCorrectionError('');
-    setRefreshError(null);
-    try {
-      if (finalTimeSource === 'input' && !options.manualTimeConfirmed && confirmedManualTime.current !== finalTimeSeconds
-        && !await confirmTime(finalTimeSeconds)) {
-        setPhase('consume');
-        requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[aria-label="Hours spent"]')?.focus());
-        return;
-      }
-      if (finalTimeSource === 'input') confirmedManualTime.current = finalTimeSeconds;
-      let tracking = trackingSessionRef.current || await trackingPromiseRef.current;
-      if (!tracking) throw new Error('Activity timing did not start. Reopen the activity and try again.');
-      if (currentTimingKeyRef.current !== timerStorageKey) return;
-      // A start that resolves after leaving consume must survive a failed checkpoint.
-      trackingSessionRef.current = tracking;
-      saveActivityTimerSession(timerStorageKey, tracking);
-      if (tracking.persistent || !canResumeActivityTimer({ session: tracking, elapsedSeconds: elapsedRef.current }, tracking.countingMode)) {
-        tracking = await checkpointTimeTracking(tracking, isVideo ? 'video' : 'component', componentId, kind, id, elapsedRef.current)
-          .catch(error => { setExpiredTiming(true); throw error; });
-        trackingSessionRef.current = tracking;
-        saveActivityTimerSession(timerStorageKey, tracking);
-      }
-      let rewardsUnavailable = tracking.rewardTracking === false;
-      if (tracking.rewardTracking && finalTimeSource === 'timer') {
-        rewardsUnavailable = await flushRewardObservations(tracking,isVideo?'video':'component',componentId, Boolean(tracking.persistent)) === 'not_enabled';
-      }
-      if (isVideo) {
-        const res = await submitVideoProgress(componentId, kind as 'commercial' | 'apprenticeship', id, {
-          week: weekTitle || null, module: moduleTitle || null,
-          startedAt: tracking.startedAt, timeTakenSeconds: finalTimeSeconds, trackingToken: tracking.trackingToken,
-          timeEntrySource: finalTimeSource,
-          ...(timeDecision ? { retakeTimeChoice: timeDecision.choice, retakeTimeReason: timeDecision.reason, retakePreviousSeconds: timeDecision.previousSeconds } : {}),
-          declaredCompletedAt: declared,
-          videoTitle: meta?.detail || meta?.label || 'Video',
-          ksbs: reflection.ksbs, feedback: reflection.feedback, reportedTime: reflection.reportedTime,
-          skipReflection: options.skipReflection === true,
-        });
-        setRecord({ activityKey: timerStorageKey, componentId, timeTaken: res.record.countedSeconds != null ? formatClock(res.record.countedSeconds) : res.record.timeTaken });
-      } else {
-        const res = await submitComponentProgress(componentId, kind as 'commercial' | 'apprenticeship', id, {
-          week: weekTitle || null, module: moduleTitle || null,
-          startedAt: tracking.startedAt, timeTakenSeconds: finalTimeSeconds, trackingToken: tracking.trackingToken,
-          timeEntrySource: finalTimeSource,
-          ...(timeDecision && !isAssignment ? { retakeTimeChoice: timeDecision.choice, retakeTimeReason: timeDecision.reason, retakePreviousSeconds: timeDecision.previousSeconds } : {}),
-          declaredCompletedAt: declared,
-          componentTitle: pageTitle, componentType: component.type || undefined,
-          plannedOtjh: plannedTimeLabel,
-          ...(reflection.assignmentTopicId ? { assignmentTopicId: reflection.assignmentTopicId } : {}),
-          ksbs: reflection.ksbs, feedback: reflection.feedback, reportedTime: reflection.reportedTime,
-          skipReflection: options.skipReflection === true,
-        });
-        setRecord({ activityKey: timerStorageKey, componentId, timeTaken: res.record.countedSeconds != null ? formatClock(res.record.countedSeconds) : res.record.timeTaken });
-      }
-      setRewardNotice(rewardsUnavailable && ['video', 'audio', 'reading', 'slides'].includes(contentKind)
-        ? REWARDS_UNAVAILABLE_NOTICE : '');
-      clearRewardObservations(tracking);
-      clearActivityTimer(timerStorageKey);
-      setWallElapsed(0);
-      timerRemainder.current.milliseconds = 0;
-      setManualTimeSeconds(null);
-      if (reflection.assignmentTopicId) setTrackingGeneration(value => value + 1);
-      setTimeSource(usesManualTimeOnly ? 'input' : 'timer');
-      setRepeating(false);
-      setTimeDecision(null);
-      // A refresh failure after a committed completion must not invite the
-      // learner to submit the same timing session again.
-      const refreshed = await fetchLearnerDetail(kind as LearnerKind, id, { componentId }).catch(() => {
-        setRefreshError('Your completion was saved. Refresh the page to reload the activity list.');
-        return detail;
-      });
-      setDetail(refreshed);
-      setPhase('consume');
-      // The completion is committed, so any correction dialog has served its
-      // purpose and must not linger over the finished activity.
-      setCorrection(null);
-      setCorrectionError('');
-    } catch (e) {
-      if (timingSessionExpired(e)) setExpiredTiming(true);
-      if (e instanceof CompletionValidationError) {
-        // Nothing was written. Ask for a working instant instead of reporting
-        // a failure; a refusal of an instant the learner already chose is shown
-        // inside the dialog so it stays open.
-        if (declared) {
-          setCorrectionError(e.message);
-        } else {
-          setCorrection({ reason: e.reason, holidayName: e.holidayName });
-          setCorrectionError('');
-        }
-        setSubmitError(null);
-        // The assignment wizard awaits this call: it must not treat a refusal
-        // as a submission, so it still sees the throw while the dialog opens.
-        if (options.rethrow) throw e;
-        return;
-      }
-      const message = e instanceof Error ? e.message : 'Could not save progress';
-      if (declared) setCorrectionError(message);
-      else setSubmitError(message);
-      if (options.rethrow) throw e;
-    } finally {
-      completionInFlightRef.current = false;
-      setSubmitting(false);
-    }
-  };
-
-  const submitDeclared = (declaredAt: string) => {
-    void finalizeSubmit(lastReflectionRef.current, {
-      declaredCompletedAt: declaredAt,
-      manualTimeConfirmed: true,
-      skipReflection: lastReflectionSkippedRef.current,
-    });
-  };
-
-  const activityHeading = component && (
-    <div className={isVideo ? layoutStyles.videoHeading : 'min-w-0'}>
-      <span className={isVideo
-        ? layoutStyles.videoEyebrow
-        : `text-[10px] font-semibold uppercase tracking-wider inline-flex items-center gap-1 ${meta?.color || 'text-foreground-500'}`}>
-        <AppIcon className={meta?.icon || 'ri-checkbox-circle-line'} /> {meta?.label || 'Activity'}
-      </span>
-      <h1 className={isVideo ? layoutStyles.videoTitle : 'mt-1 text-xl md:text-2xl font-heading font-bold text-foreground-900 leading-tight'}>{pageTitle}</h1>
-      <div className={isVideo ? layoutStyles.videoMeta : 'mt-2 flex flex-wrap items-center gap-3 text-[13px] text-foreground-500'}>
-        {isVideo && realDuration !== null ? (
-          <span className="inline-flex items-center gap-1"><AppIcon className="ri-time-line" />{formatClock(realDuration)}</span>
-        ) : component.durationMinutes != null && (
-          <span className="inline-flex items-center gap-1"><AppIcon className="ri-time-line" />{component.durationMinutes} min</span>
+/** Both learning views render the same completion, correction and recovery dialogs. */
+export function ActivityCompletionDialogs({ activity }: { activity: ComponentActivityLifecycle }) {
+  const { componentAccess, phase, setPhase, expiredTiming, manualTimeSeconds, setManualTimeSeconds, timeConfirmation, timeSource, setTimeSource, correction, setCorrection, correctionError, setCorrectionError, submitting, recoveringTiming, submitError, setRepeating, retakeOpen, setRetakeOpen, timeDecision, setTimeDecision, timeLimitIssue, setTimeLimitIssue, evidencePreview, setEvidencePreview, component, isLiveSession, canRecordTime, completed, completedTime, noun, usesManualTimeOnly, pageTitle, evidenceFileLabel, elapsedSeconds, submittedTimeSeconds, restartTiming, confirmCompletion, finalizeSubmit, submitDeclared } = activity;
+  return <>        {timeConfirmation}
+        {retakeOpen && canRecordTime && <ActivityRetakeTimeDialog previousSeconds={activityTimeSeconds({ timeTaken: completedTime })} onClose={() => setRetakeOpen(false)} onChoose={(choice, reason) => {
+          const previousSeconds = activityTimeSeconds({ timeTaken: completedTime });
+          setTimeDecision({ choice, reason, previousSeconds }); setRetakeOpen(false); setRepeating(true);
+          setManualTimeSeconds(current => current ?? (choice === 'correct' ? previousSeconds : null));
+          setTimeSource(choice === 'correct' || usesManualTimeOnly ? 'input' : 'timer');
+        }} />}
+        {timeLimitIssue && <ActivityTimeLimitNotice message={timeLimitIssue} onEdit={() => {
+          setTimeLimitIssue(''); if (phase === 'reflection-choice') setPhase('consume');
+          requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[aria-label="Hours spent"]')?.focus());
+        }} />}
+        {canRecordTime && (phase === 'confirm' || phase === 'time-entry') && (
+          <CompletionConfirmPopup
+            title={pageTitle}
+            noun={noun}
+            previousTimeLabel={completed ? completedTime : null}
+            decision={timeDecision?.choice}
+            countedTimeLabel={timeDecision ? formatClock(applyActivityTime(timeDecision.previousSeconds, submittedTimeSeconds, timeDecision.choice)) : undefined}
+            timeIssue={activityTimeIssue(timeDecision?.previousSeconds ?? 0, submittedTimeSeconds, timeDecision?.choice)}
+            timerLabel={formatClock(elapsedSeconds)}
+            inputLabel={manualTimeSeconds == null ? null : formatClock(manualTimeSeconds)}
+            inputSeconds={manualTimeSeconds}
+            onInputChange={(seconds) => {
+              setManualTimeSeconds(seconds);
+              setTimeSource('input');
+            }}
+            selectedSource={timeSource}
+            manualTimeOnly={usesManualTimeOnly}
+            continueToReflection={phase === 'time-entry' && component?.reflectionRequired !== false}
+            timeEntryHint={isLiveSession ? 'Enter the time you spent on this session to continue.' : optionalVideoTimePrompt(component, submittedTimeSeconds)}
+            evidenceFileName={evidenceFileLabel}
+            submitting={submitting}
+            error={submitError}
+            onSelectSource={setTimeSource}
+            onCancel={() => setPhase('consume')}
+            onConfirm={confirmCompletion}
+            onRecoverTiming={expiredTiming ? restartTiming : undefined}
+            recoveringTiming={recoveringTiming}
+          />
         )}
-        <ActivityPlanDetails hours={component.expectedOtjh} componentType={component.type}
-          optionalVideo={component.optionalVideo} kind={kind} learnerId={id} />
-        {weekLabel && <span className="inline-flex items-center gap-1"><AppIcon className="ri-calendar-line" />{weekLabel}</span>}
-      </div>
-    </div>
-  );
+        {phase === 'reflection-choice' && (
+          <ReflectionChoicePopup
+            noun={noun}
+            submitting={submitting}
+            error={submitError}
+            onCancel={() => setPhase('consume')}
+            onAddReflection={() => setPhase('reflect')}
+            onRecoverTiming={expiredTiming ? restartTiming : undefined}
+            recoveringTiming={recoveringTiming}
+            onFinishWithoutReflection={() => void finalizeSubmit({
+              ksbs: (component?.ksbMappings || []).map(mapping => mapping.code),
+              feedback: '',
+              reportedTime: `${submittedTimeSeconds / 60} minutes`,
+            }, { skipReflection: true })}
+          />
+        )}
+        {evidencePreview && (
+          <EvidencePreviewModal preview={evidencePreview} onClose={() => setEvidencePreview(null)} />
+        )}
+        {correction && (
+          <CompletionTimeDialog
+            reason={correction.reason}
+            holidayName={correction.holidayName}
+            holidays={componentAccess.holidays ?? []}
+            submitting={submitting}
+            serverError={correctionError}
+            onSubmit={submitDeclared}
+            onClose={() => { setCorrection(null); setCorrectionError(''); }}
+          />
+        )}</>;
+}
 
-  return (
-    <WorkspaceShell
-      role="learner" roleLabel={learnerNav.label} navItems={learnerNav.items} workspaceLabel={learnerNav.workspaceLabel}
-      pageTitle={pageTitle}
-      pageSubtitle={[moduleTitle, weekLabel].filter(Boolean).join(' · ')}
-      userName="Learner" userRole="Learner"
-      hideBreadcrumbs
-    >
-      <div className="mx-auto page-container min-w-0 w-full space-y-3 p-3 md:space-y-4 md:p-6">
-        {expiredTiming && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4">
-          <p>Your time needs to sync before you finish. Your previous time and answers are kept.</p>
-          <button type="button" disabled={recoveringTiming} onClick={restartTiming} className="mt-2 font-semibold underline">{recoveringTiming ? 'Restoring...' : 'Restore saved time'}</button>
-        </div>}
-        {timingSyncError && <p role="status" className="rounded-xl border border-amber-300 p-3">{timingSyncError}</p>}
-        {timingNotice && <p role="status" className="rounded-xl border p-3">{timingNotice}</p>}
-        {loading ? (
-          <div className="bg-background-50 rounded-2xl border border-foreground-200/60 p-5"><RowsSkeleton rows={4} avatar={false} /></div>
-        ) : loadError ? (
-          <LearnerLoadError title="Could not load this learning activity" error={loadError} onRetry={() => setLoadRevision(value => value + 1)} />
-        ) : !component ? (
-          <div className="bg-background-50 rounded-2xl border border-foreground-200/60 p-6"><EmptyState text="Component not found in this learner's plan." /></div>
-        ) : !canProgress ? (
-          <ReadOnlyLearnerNotice what="complete their own training-plan activities" onBack={() => navigate(backHref)} />
-        ) : !componentAccess.open ? (
-          <ComponentAccessNotice onBack={() => navigate(backHref)} />
-        ) : !openable && savedAssignment.status === 'checking' ? (
-          <div className="bg-background-50 rounded-2xl border border-foreground-200/60 p-5"><RowsSkeleton rows={4} avatar={false} /></div>
-        ) : !openable && savedAssignment.status === 'error' ? (
-          <div className="bg-background-50 rounded-2xl border border-foreground-200/60 p-6">
-            <p role="alert" className="text-sm text-red-700">Could not load your saved assignment.</p>
-            <button type="button" onClick={savedAssignment.retry} className="mt-3 text-sm underline">Retry saved assignment</button>
-          </div>
-        ) : !openable ? (
-          <div className="bg-background-50 rounded-2xl border border-foreground-200/60 p-6"><EmptyState text="This component can't be completed here yet." /></div>
-        ) : isVideo && !parsed && !recordedEvent ? (
-          <div className="bg-background-50 rounded-2xl border border-foreground-200/60 p-6"><EmptyState text="This video has no playable URL yet." /></div>
-        ) : phase === 'reflect' || phase === 'lecture-reflect' ? (
-          <div className="space-y-4">
+export function ActivityReflection({ activity }: { activity: ComponentActivityLifecycle }) {
+  const { kind, id, componentId, componentAccess, detail, phase, setPhase, timeSource, submitting, submitError, reflectionInitialTab, component, learnerKsbs, liveSessionTimeLocked, completed, attendedLecture, completedTime, noun, moduleTitle, weekTitle, weekLabel, pageTitle, elapsedSeconds, submittedTimeSeconds, plannedHours, plannedTimeLabel, finishLectureReflection, finalizeSubmit } = activity;
+  if (!component) return null;
+  return (          <div className="space-y-4">
             <ReflectionWindow
               noun={noun}
               plannedTimeLabel={plannedTimeLabel}
@@ -937,10 +194,75 @@ export default function ComponentViewPage() {
               reflectionQuestion={component.reflectionQuestion}
               onClose={() => setPhase('consume')}
             />
+          </div>);
+}
+
+export default function ComponentViewPage({ studio }: { studio?: { kind: LearnerKind; id: string; componentId: string; readOnly: boolean; backHref: string; presentationOnly?: boolean } } = {}) {
+  const activity = useComponentActivityLifecycle(studio);
+  const { kind, id, componentId, timerStorageKey, searchParams, navigate, canProgress, componentAccess, detail, loading, loadError, setLoadRevision, phase, setPhase, realDuration, setRealDuration, setPlayerPlaying, setUnsupported, setWallElapsed, expiredTiming, timingSyncError, manualTimeSeconds, setManualTimeSeconds, recordingWatchSeconds, setRecordingWatchSeconds, timeSource, setTimeSource, submitting, recoveringTiming, timingNotice, lectureReflectionSaved, setReflectionInitialTab, repeating, setRetakeOpen, timeDecision, refreshError, rewardNotice, evidenceFiles, setPendingEvidenceFileName, confirmingEvidenceRemoval, setConfirmingEvidenceRemoval, removingEvidence, evidenceInputId, completedIds, ctx, component, recordedEvent, onContentReady, marking, verdict, meta, learnerKsbs, contentKind, isVideo, isLiveSession, liveSessionTimeLocked, canUseComponent, canRecordTime, timeLockMessage, hasActivityPanel, isAssignment, isPlainAssignment, completed, attendedLecture, recordingAttempt, nextActivity, completedTime, liveSessionRetakeLocked, noun, savedAssignment, openable, evidenceCount, usesManualTimeOnly, manualTimeMissing, criteria, finishDisabled, moduleTitle, weekTitle, weekLabel, backHref, parsed, pageTitle, activityEvidenceContext, visibleEvidenceFile, evidenceFileLabel, evidenceFileStatus, removeEvidenceFile, openEvidenceFile, elapsedSeconds, submittedTimeSeconds, restartTiming, finishConsuming, finalizeSubmit } = activity;
+  const navigationModule = component?.moduleId ? `current:${component.moduleId}` : moduleTitle ? `unlinked:${moduleTitle}` : undefined;
+  const navigationRead = useMyLearningModule(kind === 'commercial' || kind === 'apprenticeship' ? kind : undefined,
+    studio ? undefined : id, navigationModule, true);
+  const presentedNext = !navigationRead.error && navigationRead.data
+    ? navigationRead.data.showRequiredActivitiesOnly
+      ? nextActivityRoute(navigationRead.data.detail, componentId, kind, id) : nextActivity
+    : null;
+  const activityHeading = component && (
+    <div className={isVideo ? layoutStyles.videoHeading : 'min-w-0'}>
+      <span className={isVideo
+        ? layoutStyles.videoEyebrow
+        : `text-[10px] font-semibold uppercase tracking-wider inline-flex items-center gap-1 ${meta?.color || 'text-foreground-500'}`}>
+        <AppIcon className={meta?.icon || 'ri-checkbox-circle-line'} /> {meta?.label || 'Activity'}
+      </span>
+      <h1 className={isVideo ? layoutStyles.videoTitle : 'mt-1 text-xl md:text-2xl font-heading font-bold text-foreground-900 leading-tight'}>{pageTitle}</h1>
+      <div className={isVideo ? layoutStyles.videoMeta : 'mt-2 flex flex-wrap items-center gap-3 text-[13px] text-foreground-500'}>
+        {isVideo && realDuration !== null ? (
+          <span className="inline-flex items-center gap-1"><AppIcon className="ri-time-line" />{formatClock(realDuration)}</span>
+        ) : component.durationMinutes != null && (
+          <span className="inline-flex items-center gap-1"><AppIcon className="ri-time-line" />{component.durationMinutes} min</span>
+        )}
+        <ActivityPlanDetails hours={component.expectedOtjh} componentType={component.type} optionalVideo={component.optionalVideo} kind={kind} learnerId={id} />
+        {weekLabel && <span className="inline-flex items-center gap-1"><AppIcon className="ri-calendar-line" />{weekLabel}</span>}
+      </div>
+    </div>
+  );
+
+  const content = (
+      <div className="mx-auto page-container min-w-0 w-full space-y-3 p-3 md:space-y-4 md:p-6">
+        {isAssignment && expiredTiming && <GuidanceScreenRegistration workflow="assignment" page="Monthly Assignment" priority={80} step="Restore saved activity time" state={recoveringTiming ? 'loading' : 'blocked'} next="assignment-restore-time"
+          errors={['Activity time must be restored before submission can finish.']} actions={[{target:'assignment-restore-time',label:'Restore saved time',instruction:'Use Restore saved time to synchronize the existing timer, then retry submission yourself.',enabled:!recoveringTiming}]} />}
+        {expiredTiming && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-4">
+          <p>Your time needs to sync before you finish. Your previous time and answers are kept.</p>
+          <button data-studio-guide="assignment-restore-time" type="button" disabled={recoveringTiming} onClick={restartTiming} className="mt-2 font-semibold underline">{recoveringTiming ? 'Restoring...' : 'Restore saved time'}</button>
+        </div>}
+        {timingSyncError && <p role="status" className="rounded-xl border border-amber-300 p-3">{timingSyncError}</p>}
+        {timingNotice && <p role="status" className="rounded-xl border p-3">{timingNotice}</p>}
+        {loading ? (
+          <div className="bg-background-50 rounded-2xl border border-foreground-200/60 p-5"><RowsSkeleton rows={4} avatar={false} /></div>
+        ) : loadError ? (
+          <LearnerLoadError title="Could not load this learning activity" error={loadError} onRetry={() => setLoadRevision(value => value + 1)} />
+        ) : !component ? (
+          <div className="bg-background-50 rounded-2xl border border-foreground-200/60 p-6"><EmptyState text="Component not found in this learner's plan." /></div>
+        ) : !canProgress ? (
+          <ReadOnlyLearnerNotice what="complete their own training-plan activities" onBack={() => navigate(studio?.backHref ?? backHref)} />
+        ) : !componentAccess.open ? (
+          <ComponentAccessNotice onBack={() => navigate(studio?.backHref ?? backHref)} />
+        ) : !openable && savedAssignment.status === 'checking' ? (
+          <div className="bg-background-50 rounded-2xl border border-foreground-200/60 p-5"><RowsSkeleton rows={4} avatar={false} /></div>
+        ) : !openable && savedAssignment.status === 'error' ? (
+          <div className="bg-background-50 rounded-2xl border border-foreground-200/60 p-6">
+            <p role="alert" className="text-sm text-red-700">Could not load your saved assignment.</p>
+            <button type="button" onClick={savedAssignment.retry} className="mt-3 text-sm underline">Retry saved assignment</button>
           </div>
+        ) : !openable ? (
+          <div className="bg-background-50 rounded-2xl border border-foreground-200/60 p-6"><EmptyState text="This component can't be completed here yet." /></div>
+        ) : isVideo && !parsed && !recordedEvent ? (
+          <div className="bg-background-50 rounded-2xl border border-foreground-200/60 p-6"><EmptyState text="This video has no playable URL yet." /></div>
+        ) : phase === 'reflect' || phase === 'lecture-reflect' ? (
+          <ActivityReflection activity={activity} />
         ) : (
           /* ── consume phase: content + details + sidebar ── */
-          <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6 items-start">
+          <div className={studio ? 'min-w-0' : 'grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6 items-start'}>
             <div className="min-w-0">
               {liveSessionTimeLocked && <div role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
                 <p className="font-semibold">Time entry is locked</p>
@@ -962,6 +284,7 @@ export default function ComponentViewPage() {
                   onProgress={() => undefined}
                   onPlayingChange={setPlayerPlaying}
                   onContentReady={onContentReady}
+                  singleSlideDownload={Boolean(studio)}
                   onEnded={() => setPlayerPlaying(false)}
                   onUnsupported={() => setUnsupported(true)}
                 />
@@ -1161,8 +484,8 @@ export default function ComponentViewPage() {
                   {refreshError && <p role="alert" className="mt-2 text-xs text-amber-900">{refreshError}</p>}
                   {rewardNotice && <p role="status" className="mt-2 text-xs text-amber-900">{rewardNotice}</p>}
                   <div className="mt-3 flex flex-wrap items-center gap-3">
-                    {nextActivity && <button type="button" onClick={() => navigate(nextActivity.href)} className="rounded-lg bg-emerald-700 px-3 py-2 text-left text-xs font-semibold text-white hover:bg-emerald-800">
-                      Next activity: {nextActivity.label}
+                    {!studio && presentedNext && <button type="button" onClick={() => navigate(presentedNext.href)} className="rounded-lg bg-emerald-700 px-3 py-2 text-left text-xs font-semibold text-white hover:bg-emerald-800">
+                      Next activity: {presentedNext.label}
                     </button>}
                     {!repeating && !liveSessionRetakeLocked && <button type="button" onClick={() => setRetakeOpen(true)} className="text-xs font-semibold text-emerald-800 underline">Record another attempt</button>}
                   </div>
@@ -1297,7 +620,8 @@ export default function ComponentViewPage() {
 
             {/* The list beside the activity — shared with the quiz page, which
                 is another way into the same week. */}
-            <ActivitySidebar
+            {!studio && <ActivitySidebar
+              presentation={navigationRead}
               weekComponents={ctx?.weekComponents ?? []}
               weekTitle={weekTitle}
               moduleTitle={moduleTitle}
@@ -1309,83 +633,16 @@ export default function ComponentViewPage() {
               completionTimeFor={(c) => completionTimeFor(c, detail)}
               routeFor={(c, week) => componentRoute(kind, id, c, moduleTitle, week)}
               accessOpen={componentAccess.open}
-            />
+            />}
           </div>
         )}
-        {timeConfirmation}
-        {retakeOpen && canRecordTime && <ActivityRetakeTimeDialog previousSeconds={activityTimeSeconds({ timeTaken: completedTime })} onClose={() => setRetakeOpen(false)} onChoose={(choice, reason) => {
-          const previousSeconds = activityTimeSeconds({ timeTaken: completedTime });
-          setTimeDecision({ choice, reason, previousSeconds }); setRetakeOpen(false); setRepeating(true);
-          setManualTimeSeconds(current => current ?? (choice === 'correct' ? previousSeconds : null));
-          setTimeSource(choice === 'correct' || usesManualTimeOnly ? 'input' : 'timer');
-        }} />}
-        {timeLimitIssue && <ActivityTimeLimitNotice message={timeLimitIssue} onEdit={() => {
-          setTimeLimitIssue(''); if (phase === 'reflection-choice') setPhase('consume');
-          requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[aria-label="Hours spent"]')?.focus());
-        }} />}
-        {canRecordTime && (phase === 'confirm' || phase === 'time-entry') && (
-          <CompletionConfirmPopup
-            title={pageTitle}
-            noun={noun}
-            previousTimeLabel={completed ? completedTime : null}
-            decision={timeDecision?.choice}
-            countedTimeLabel={timeDecision ? formatClock(applyActivityTime(timeDecision.previousSeconds, submittedTimeSeconds, timeDecision.choice)) : undefined}
-            timeIssue={activityTimeIssue(timeDecision?.previousSeconds ?? 0, submittedTimeSeconds, timeDecision?.choice)}
-            timerLabel={formatClock(elapsedSeconds)}
-            inputLabel={manualTimeSeconds == null ? null : formatClock(manualTimeSeconds)}
-            inputSeconds={manualTimeSeconds}
-            onInputChange={(seconds) => {
-              setManualTimeSeconds(seconds);
-              setTimeSource('input');
-            }}
-            selectedSource={timeSource}
-            manualTimeOnly={usesManualTimeOnly}
-            continueToReflection={phase === 'time-entry' && component?.reflectionRequired !== false}
-            timeEntryHint={isLiveSession ? 'Enter the time you spent on this session to continue.'
-              : optionalVideoTimePrompt(component, submittedTimeSeconds)}
-            evidenceFileName={evidenceFileLabel}
-            submitting={submitting}
-            error={submitError}
-            onSelectSource={setTimeSource}
-            onCancel={() => setPhase('consume')}
-            onConfirm={confirmCompletion}
-            onRecoverTiming={expiredTiming ? restartTiming : undefined}
-            recoveringTiming={recoveringTiming}
-          />
-        )}
-        {phase === 'reflection-choice' && (
-          <ReflectionChoicePopup
-            noun={noun}
-            submitting={submitting}
-            error={submitError}
-            onCancel={() => setPhase('consume')}
-            onAddReflection={() => setPhase('reflect')}
-            onRecoverTiming={expiredTiming ? restartTiming : undefined}
-            recoveringTiming={recoveringTiming}
-            onFinishWithoutReflection={() => void finalizeSubmit({
-              ksbs: (component?.ksbMappings || []).map(mapping => mapping.code),
-              feedback: '',
-              reportedTime: `${submittedTimeSeconds / 60} minutes`,
-            }, { skipReflection: true })}
-          />
-        )}
-        {evidencePreview && (
-          <EvidencePreviewModal preview={evidencePreview} onClose={() => setEvidencePreview(null)} />
-        )}
-        {correction && (
-          <CompletionTimeDialog
-            reason={correction.reason}
-            holidayName={correction.holidayName}
-            holidays={componentAccess.holidays ?? []}
-            submitting={submitting}
-            serverError={correctionError}
-            onSubmit={submitDeclared}
-            onClose={() => { setCorrection(null); setCorrectionError(''); }}
-          />
-        )}
+        <ActivityCompletionDialogs activity={activity} />
       </div>
-    </WorkspaceShell>
   );
+  return studio ? content : <WorkspaceShell
+    role="learner" roleLabel={learnerNav.label} navItems={learnerNav.items} workspaceLabel={learnerNav.workspaceLabel}
+    pageTitle={pageTitle} pageSubtitle={[moduleTitle, weekLabel].filter(Boolean).join(' · ')}
+    userName="Learner" userRole="Learner" hideBreadcrumbs>{content}</WorkspaceShell>;
 }
 
 function CompletionConfirmPopup({
@@ -1418,7 +675,9 @@ function CompletionConfirmPopup({
   onSelectSource: (source: TimeSource) => void; onCancel: () => void; onConfirm: () => void;
   onRecoverTiming?: () => void; recoveringTiming?: boolean;
 }) {
+  const guidanceWorkflow = useActivityGuidanceWorkflow(noun);
   const titleId = useId();
+  const explicitDismissal = useExplicitDialogDismissal();
   const timeReviewId = useId();
   const [reviewingManualTime, setReviewingManualTime] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -1445,10 +704,15 @@ function CompletionConfirmPopup({
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-foreground-950/35 px-4 py-6 backdrop-blur-[2px]">
+      {guidanceWorkflow && <GuidanceScreenRegistration workflow={guidanceWorkflow} page="Reading Room" dialog="Completion confirmation" priority={100} leave="activity-confirm-close"
+        step={reviewingManualTime ? 'Review entered time' : 'Confirm activity completion'} state={submitting ? 'loading' : error || timeIssue ? 'blocked' : 'available'} next="activity-confirm"
+        errors={error || timeIssue ? ['Review the completion or time validation message before continuing.'] : []}
+        actions={[{target:'activity-confirm',label:reviewingManualTime ? 'Confirm time' : continueToReflection ? 'Continue' : 'Confirm',instruction:'Review the recorded time and completion details. Confirm yourself only when ready.',enabled:!submitting && !((manualTimeOnly || selectedSource === 'input') && (inputSeconds == null || inputSeconds <= 0))},
+          {target:'activity-confirm-close',label:'Close confirmation',instruction:'Close this confirmation to return to the activity.',enabled:!submitting}]} />}
       <div ref={panelRef} role={reviewingManualTime ? 'alertdialog' : 'dialog'} aria-modal="true" aria-labelledby={titleId}
         aria-describedby={reviewingManualTime ? timeReviewId : undefined}
         onKeyDownCapture={(event) => {
-          if (event.key === 'Escape' && !submitting) {
+          if (event.key === 'Escape' && !submitting && !explicitDismissal) {
             event.preventDefault();
             event.stopPropagation();
             if (reviewingManualTime) setReviewingManualTime(false);
@@ -1547,15 +811,16 @@ function CompletionConfirmPopup({
         <div className="mt-5 grid grid-cols-2 gap-3">
           <button
             type="button"
-            onClick={() => reviewingManualTime ? setReviewingManualTime(false) : onCancel()}
+            aria-label={explicitDismissal && !reviewingManualTime ? "Close completion confirmation" : undefined}
+            data-studio-guide="activity-confirm-close" onClick={() => reviewingManualTime ? setReviewingManualTime(false) : onCancel()}
             disabled={submitting}
             className="inline-flex items-center justify-center rounded-xl border border-background-300 bg-white px-4 py-3 text-sm font-semibold text-foreground-700 shadow-sm transition-colors hover:bg-background-50 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {reviewingManualTime ? 'Edit time' : 'Cancel'}
+            {reviewingManualTime ? 'Edit time' : explicitDismissal ? <AppIcon className="ri-close-line text-lg" /> : 'Cancel'}
           </button>
           <button
             type="button"
-            onClick={confirmSelectedTime}
+            data-studio-guide="activity-confirm" onClick={confirmSelectedTime}
             disabled={submitting || ((manualTimeOnly || selectedSource === 'input') && (inputSeconds == null || inputSeconds <= 0))}
             className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
           >
@@ -1766,16 +1031,47 @@ function ReadingAccessibilityToolbar({
   );
 }
 
-function AccessibleReadingMaterial({
+/**
+ * The canonical reading renderer. Studio's Reading Room reuses it with its own
+ * settings panel: `preferences` then comes from that panel (same device key)
+ * and `showToolbar={false}` hides the Tab View toolbar. Tab View passes neither.
+ */
+export function AccessibleReadingMaterial(props: Parameters<typeof AccountReadingMaterial>[0]) {
+  const storage = useReadingStorage();
+  return <AccountReadingMaterial key={`${storage.accountId ?? 'preview'}:${props.component.componentId}`} {...props} />;
+}
+
+export interface ReadingListenControls {
+  speaking: boolean; paused: boolean; onRead: (options?: NarrationOptions) => void;
+  stop: () => void; pause: () => void; resume: () => void;
+  error?: string | null;
+  navigation?: NarrationNavigation;
+}
+
+function AccountReadingMaterial({
   component,
   title,
   onReady,
+  preferences: controlledPreferences,
+  showToolbar = true,
+  supplementaryText = false,
+  compactDocument = false,
+  renderListening,
 }: {
   component: JourneyComponent;
   title: string;
   onReady?: () => void;
+  preferences?: ReadingPreferences;
+  showToolbar?: boolean;
+  /** Studio-only layout: retain authored guidance below its primary document. */
+  supplementaryText?: boolean;
+  /** Studio presentation only; canonical PDF state and handlers are unchanged. */
+  compactDocument?: boolean;
+  /** Optional Studio presentation of the existing narration engine. */
+  renderListening?: (controls: ReadingListenControls) => ReactNode;
 }) {
   const componentId = component.componentId || title;
+  const { key: readingStorageKey } = useReadingStorage();
   const sourceHtml = normalizeAuthoredHtml(component.contentHtml || '');
   const files = useMemo(() => readingFiles(component.resourceUrl, component.fileName, sourceHtml, component.files), [component.resourceUrl, component.fileName, sourceHtml, component.files]);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -1784,22 +1080,27 @@ function AccessibleReadingMaterial({
   // The authored HTML and a saved copy with the learner's <mark>s go through
   // the same curriculum sanitiser: scripts, event handlers and unsafe links
   // never reach the page, while embeds, tables and file links stay.
-  const [html] = useState(() => sanitizeCurriculumHtml(
+  const [storedHtml] = useState(() => sanitizeCurriculumHtml(
     savedDocument.sourceHtml === sourceHtml && savedDocument.html ? savedDocument.html : sourceHtml,
     { openLinksInNewTab: true },
   ));
+  const embedded = useMemo(() => embeddedReadingPdfs(sourceHtml), [sourceHtml]);
+  const html = useMemo(() => embeddedReadingPdfs(storedHtml).html, [storedHtml]);
   // Highlight helpers edit text nodes in place. Keep their saved snapshot apart
   // from the rendered markup so highlighting cannot replace an active player.
+  const paragraphFocus = useContext(ReadingParagraphContext);
   const documentHtmlRef = useRef(html);
   const readingPages = useMemo(() => paginateReadingHtml(html), [html]);
   // A new innerHTML prop makes React replace embedded players, even when the
   // markup is unchanged. Keep each page stable across timer and tool updates.
-  const readingPageMarkup = useMemo(() => readingPages.map(page => ({ __html: page })), [readingPages]);
+  const readingPageMarkup = useMemo(() => readingPages.map(page => ({ __html: paragraphFocus ? paragraphReadingHtml(page) : page })), [readingPages, paragraphFocus]);
   const [readingPage, setReadingPage] = useState(0);
   useEffect(() => {
     setReadingPage(current => Math.min(current, Math.max(0, readingPages.length - 1)));
   }, [readingPages.length]);
-  const [preferences, setPreferences] = useState<ReadingPreferences>(() => readStoredJson(readingStorageKey(componentId, 'preferences'), DEFAULT_READING_PREFERENCES));
+  const ownPreferences = useReadingPreferences(componentId);
+  const setPreferences = ownPreferences.update;
+  const preferences = controlledPreferences ?? ownPreferences.preferences;
   const [saved, setSaved] = useState(true);
   const [saveError, setSaveError] = useState('');
   const [highlightNotice, setHighlightNotice] = useState('');
@@ -1823,8 +1124,8 @@ function AccessibleReadingMaterial({
   const readingBodyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!component.resourceUrl && sourceHtml) onReady?.();
-  }, [component.resourceUrl, sourceHtml, onReady]);
+    if (!component.resourceUrl && !embedded.documents.length && sourceHtml) onReady?.();
+  }, [component.resourceUrl, embedded.documents.length, sourceHtml, onReady]);
 
 
   const highlightSelection = () => {
@@ -1861,14 +1162,15 @@ function AccessibleReadingMaterial({
     // the learner's display preferences -- and the learner is told which part
     // was not kept instead of the button silently staying on "Save highlights".
     try {
-      window.localStorage.setItem(readingStorageKey(componentId, 'preferences'), JSON.stringify(preferences));
+      ownPreferences.save(preferences);
     } catch {
       setSaved(false);
       setSaveError('Your browser would not let this page save on this device (storage may be full or blocked in private browsing).');
       return;
     }
     try {
-      window.localStorage.setItem(readingStorageKey(componentId, 'document'), JSON.stringify({ sourceHtml, html: documentHtmlRef.current }));
+      const key = readingStorageKey(componentId, 'document');
+      if (key) window.localStorage.setItem(key, JSON.stringify({ sourceHtml, html: documentHtmlRef.current }));
       annotations.current.forEach(actions => actions.save());
       setSaved(true);
       setSaveError('');
@@ -1878,7 +1180,7 @@ function AccessibleReadingMaterial({
     }
   };
 
-  const readAloud = () => {
+  const readAloud = (options?: NarrationOptions) => {
     if (speaking) {
       narration.stop();
       return;
@@ -1903,7 +1205,7 @@ function AccessibleReadingMaterial({
       const blocks = [...text, ...pages.flat()];
       if (!blocks.length && firstPdfError) throw firstPdfError;
       return blocks;
-    });
+    }, options);
   };
 
   const downloadText = async () => {
@@ -1930,34 +1232,8 @@ function AccessibleReadingMaterial({
     URL.revokeObjectURL(href);
   };
 
-  return (
-    <>
-      <ReadingAccessibilityToolbar
-        preferences={preferences}
-        onChange={(next) => { setPreferences(next); setSaved(false); }}
-        onHighlight={highlightSelection}
-        onClearHighlights={clearHighlights}
-        onSave={save}
-        onRead={readAloud}
-        speaking={speaking}
-        saved={saved}
-      />
-      {(files.length > 0 || component.contentHtml) && (
-        <div className="mb-3 flex flex-wrap justify-end gap-2" aria-label="Reading downloads">
-          {files.map(file => <DownloadFileButton key={file.url} url={file.url} fileName={file.fileName} label={files.length === 1 ? 'Download original file' : `Download: ${file.label}`} />)}
-          {component.contentHtml && <>
-            <button type="button" onClick={downloadText} disabled={downloadingPdf} className="inline-flex items-center gap-1.5 rounded-lg border border-background-300 bg-white px-3 py-1.5 text-xs font-bold text-foreground-700 hover:bg-background-50 disabled:cursor-wait disabled:opacity-60"><AppIcon className="ri-file-pdf-2-line" />{downloadingPdf ? 'Preparing PDF…' : 'Download reading as PDF'}</button>
-            <button type="button" onClick={downloadNotes} className="inline-flex items-center gap-1.5 rounded-lg border border-background-300 bg-white px-3 py-1.5 text-xs font-bold text-foreground-700 hover:bg-background-50"><AppIcon className="ri-download-2-line" />Download highlighted reading</button>
-          </>}
-        </div>
-      )}
-      {downloadError && <p role="alert" className="mb-3 text-sm text-red-700">{downloadError}</p>}
-      {saveError && <p role="alert" className="mb-3 text-sm text-red-700">{saveError}</p>}
-      {highlightNotice && <p role="status" className="mb-3 text-sm text-amber-800">{highlightNotice}</p>}
-      {narration.speechError && <p role="alert" className="mb-3 text-sm text-red-700">{narration.speechError}</p>}
-      <ReadingPdfNarrationContext.Provider value={registerPdfReader}>
-      <ReadingToolsContext.Provider value={readingTools}>
-      <div ref={readingBodyRef}>
+  const readingAfterDocument = supplementaryText && !!component.resourceUrl;
+  const authoredReading = <>
       {component.contentHtml && (
         <ReadingSurface
           preferences={preferences}
@@ -1982,8 +1258,40 @@ function AccessibleReadingMaterial({
           <button type="button" disabled={readingPage === readingPages.length - 1} onClick={() => setReadingPage(current => Math.min(readingPages.length - 1, current + 1))} className="rounded-lg border border-background-300 bg-white px-3 py-1.5 text-xs font-bold text-foreground-700 disabled:cursor-not-allowed disabled:opacity-40">Next page</button>
         </nav>
       )}
+  </>;
+
+  return (
+    <>
+      {renderListening?.({ speaking, paused: narration.paused, onRead: readAloud, stop: stopNarration, pause: narration.pause, resume: narration.resume, error: narration.speechError, navigation: narration.navigation })}
+      {showToolbar && <ReadingAccessibilityToolbar
+        preferences={preferences}
+        onChange={(next) => { setPreferences(next); setSaved(false); }}
+        onHighlight={highlightSelection}
+        onClearHighlights={clearHighlights}
+        onSave={save}
+        onRead={() => readAloud()}
+        speaking={speaking}
+        saved={saved}
+      />}
+      {showToolbar && (files.length > 0 || component.contentHtml) && (
+        <div className="mb-3 flex flex-wrap justify-end gap-2" aria-label="Reading downloads">
+          {files.map(file => <DownloadFileButton key={file.url} url={file.url} fileName={file.fileName} label={files.length === 1 ? 'Download original file' : `Download: ${file.label}`} />)}
+          {component.contentHtml && <>
+            <button type="button" onClick={downloadText} disabled={downloadingPdf} className="inline-flex items-center gap-1.5 rounded-lg border border-background-300 bg-white px-3 py-1.5 text-xs font-bold text-foreground-700 hover:bg-background-50 disabled:cursor-wait disabled:opacity-60"><AppIcon className="ri-file-pdf-2-line" />{downloadingPdf ? 'Preparing PDF…' : 'Download reading as PDF'}</button>
+            <button type="button" onClick={downloadNotes} className="inline-flex items-center gap-1.5 rounded-lg border border-background-300 bg-white px-3 py-1.5 text-xs font-bold text-foreground-700 hover:bg-background-50"><AppIcon className="ri-download-2-line" />Download highlighted reading</button>
+          </>}
+        </div>
+      )}
+      {downloadError && <p role="alert" className="mb-3 text-sm text-red-700">{downloadError}</p>}
+      {saveError && <p role="alert" className="mb-3 text-sm text-red-700">{saveError}</p>}
+      {highlightNotice && <p role="status" className="mb-3 text-sm text-amber-800">{highlightNotice}</p>}
+      {!renderListening && narration.speechError && <p role="alert" className="mb-3 text-sm text-red-700">{narration.speechError}</p>}
+      <ReadingPdfNarrationContext.Provider value={registerPdfReader}>
+      <ReadingToolsContext.Provider value={readingTools}>
+      <div ref={readingBodyRef}>
+      {!readingAfterDocument && authoredReading}
       {component.resourceUrl ? (
-        <div className={component.contentHtml ? 'mt-4 border-t border-background-200 pt-4' : ''}>
+        <div data-reading-document={component.resourceUrl} className={component.contentHtml && !readingAfterDocument ? 'mt-4 border-t border-background-200 pt-4' : ''}>
           <InlineAttachmentPreview
             key={component.resourceUrl}
             onReady={onReady}
@@ -1991,13 +1299,27 @@ function AccessibleReadingMaterial({
             title={title}
             fileName={component.fileName}
             readingPreferences={preferences}
-            annotationKey={componentId}
+            annotationKey={embedded.documents.length > 1 ? `${componentId}:embedded:${component.resourceUrl}` : componentId}
+            versionedAnnotations={embedded.documents.length > 1}
+            compactDocument={compactDocument}
             allowAnnotatedDownload
           />
         </div>
       ) : !component.contentHtml ? (
         <p className="text-sm text-foreground-500">No reading content was set. You can still record your reflection below.</p>
       ) : null}
+      {embedded.documents.filter(file => file.url !== component.resourceUrl).map((file) => (
+        <div key={file.url} data-reading-document={file.url} className="mt-4">
+          <InlineAttachmentPreview url={file.url} title={file.title}
+            readingPreferences={preferences} compactDocument={compactDocument}
+            annotationKey={embedded.documents.length === 1 && !component.resourceUrl ? componentId : `${componentId}:embedded:${file.url}`}
+            versionedAnnotations={embedded.documents.length > 1} allowAnnotatedDownload onReady={onReady} />
+        </div>
+      ))}
+      {readingAfterDocument && component.contentHtml && <details className="mt-4 rounded-xl border border-background-200 bg-white p-4">
+        <summary className="cursor-pointer text-sm font-semibold">Reading guide and original links</summary>
+        <div className="mt-3">{authoredReading}</div>
+      </details>}
       <ExtraComponentFiles component={component} title={title} primaryUrl={component.resourceUrl} />
       {/* `files` also carries the documents linked from inside the reading text,
           which no author ever attached and so `ExtraComponentFiles` never sees.
@@ -2095,15 +1417,6 @@ function InlineMediaPreview({ url, title, fileName, onReady }: { url: string; ti
   );
 }
 
-function decodeInlineText(value: string): string {
-  return value
-    .replace(/&gt;/g, '>')
-    .replace(/&lt;/g, '<')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
-}
-
 /**
  * Download the file itself.
  *
@@ -2183,17 +1496,27 @@ function AttachedFileCard({ url, fileName, previewed = false }: {
   );
 }
 
-export function InlineAttachmentPreview({ url, title, fileName, readingPreferences, annotationKey, allowAnnotatedDownload = false, pdfTools = true, onReady }: {
+export function InlineAttachmentPreview(props: Parameters<typeof AccountAttachmentPreview>[0]) {
+  const storage = useReadingStorage();
+  return <AccountAttachmentPreview key={`${storage.accountId ?? 'preview'}:${props.url}`} {...props} />;
+}
+
+function AccountAttachmentPreview({ url, title, fileName, readingPreferences, annotationKey, versionedAnnotations = false, allowAnnotatedDownload = false, pdfTools = true, compactDocument = false, showFileCard = true, onReady }: {
   onReady?: () => void;
   url: string;
   title: string;
   fileName?: string | null;
   readingPreferences?: ReadingPreferences;
   annotationKey?: string;
+  versionedAnnotations?: boolean;
   allowAnnotatedDownload?: boolean;
   /** Fit PDF pages to the available width and show the zoom percentage. */
   pdfTools?: boolean;
+  compactDocument?: boolean;
+  /** A surrounding slide header may already offer this same file. */
+  showFileCard?: boolean;
 }) {
+  const { key: readingStorageKey } = useReadingStorage();
   const readingTools = useContext(ReadingToolsContext);
   readingPreferences = readingPreferences || readingTools?.preferences;
   const media = displayableMediaSource(url, fileName);
@@ -2274,7 +1597,7 @@ export function InlineAttachmentPreview({ url, title, fileName, readingPreferenc
   if (media) return <InlineMediaPreview url={url} title={title} fileName={fileName} onReady={onReady} />;
 
   if (isPdf) {
-    return <PdfCanvasPreview key={previewUrl} url={previewUrl} title={title} fileName={fileName} readingPreferences={readingPreferences} annotationKey={annotationKey} allowAnnotatedDownload={allowAnnotatedDownload} fitWidth={pdfTools} onReady={onReady} />;
+    return <PdfCanvasPreview key={previewUrl} url={previewUrl} title={title} fileName={fileName} readingPreferences={readingPreferences} annotationKey={annotationKey} versionedAnnotations={versionedAnnotations} allowAnnotatedDownload={allowAnnotatedDownload} fitWidth={pdfTools} compactDocument={compactDocument} onReady={onReady} />;
   }
 
   if (preview?.status === 'loading') {
@@ -2324,29 +1647,32 @@ export function InlineAttachmentPreview({ url, title, fileName, readingPreferenc
   return (
     <>
       <DocumentEmbed url={url} title={title} fileName={fileName} onReady={onReady} />
-      <div className="mt-3">
+      {showFileCard && <div className="mt-3">
         {/* DocumentEmbed above draws the deck itself where it can, so the card
             below offers the file rather than apologising for a missing
             preview. */}
         <AttachedFileCard url={url} fileName={fileName} previewed />
-      </div>
+      </div>}
     </>
   );
 }
 
 type PdfHighlight = { x: number; y: number; width: number; height: number; colour?: ReadingHighlightColour };
 
-function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotationKey, allowAnnotatedDownload, fitWidth = false, onReady }: {
+function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotationKey, versionedAnnotations = false, allowAnnotatedDownload, fitWidth = false, compactDocument = false, onReady }: {
   onReady?: () => void;
   url: string;
   title: string;
   fileName?: string | null;
   readingPreferences?: ReadingPreferences;
   annotationKey?: string;
+  versionedAnnotations?: boolean;
   allowAnnotatedDownload: boolean;
   fitWidth?: boolean;
+  compactDocument?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pdfSurfaceRef = useRef<HTMLDivElement | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [pageNumber, setPageNumber] = useState(1);
@@ -2356,7 +1682,10 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
   const [error, setError] = useState<string | null>(null);
   const [markerActive, setMarkerActive] = useState(false);
   const [draftHighlight, setDraftHighlight] = useState<PdfHighlight | null>(null);
-  const highlightStorageKey = readingStorageKey(annotationKey || url, 'pdf-highlights');
+  const { key: readingStorageKey } = useReadingStorage();
+  const [contentHash, setContentHash] = useState<string | null>(null);
+  const annotationIdentity = versionedAnnotations ? (contentHash ? `${annotationKey || url}:${contentHash}` : null) : annotationKey || url;
+  const highlightStorageKey = annotationIdentity ? readingStorageKey(annotationIdentity, 'pdf-highlights') : null;
   const [highlights, setHighlights] = useState<Record<number, PdfHighlight[]>>(() => readStoredJson(highlightStorageKey, {}));
   const [annotationsSaved, setAnnotationsSaved] = useState(true);
   const [exporting, setExporting] = useState(false);
@@ -2369,13 +1698,14 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
   const onAnnotationsDirty = readingTools?.onDirty;
   const pdfReaderId = useId();
   const [textView, setTextView] = useState(false);
+  const sideNavigation = Boolean(readingTools) && !textView;
   const ocrDocument = useMemo(() => ({ pdf, pages: new Map<number, string>() }), [pdf]);
   const ocrText = ocrDocument.pages;
   const ocrRequest = useRef<AbortController | null>(null);
   const preferences = readingPreferences || DEFAULT_READING_PREFERENCES;
 
   const persistHighlights = useCallback(() => {
-    window.localStorage.setItem(highlightStorageKey, JSON.stringify(highlights));
+    if (highlightStorageKey) window.localStorage.setItem(highlightStorageKey, JSON.stringify(highlights));
     setAnnotationsSaved(true);
     setExportError(null);
   }, [highlightStorageKey, highlights]);
@@ -2451,6 +1781,13 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
         const buffer = await response.arrayBuffer();
         if (!buffer.byteLength) throw new Error('The PDF response contains no file data. Please try opening the original file.');
         if (cancelled) return;
+        if (versionedAnnotations) {
+          const digest = await crypto.subtle.digest('SHA-256', buffer);
+          const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+          if (cancelled) return;
+          setContentHash(hash);
+          setHighlights(readStoredJson(readingStorageKey(`${annotationKey || url}:${hash}`, 'pdf-highlights'), {}));
+        }
         const { GlobalWorkerOptions, getDocument } = await import('pdfjs-dist');
         GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
         const document = await getDocument({ data: new Uint8Array(buffer) }).promise;
@@ -2482,7 +1819,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
       cancelled = true;
       void loadedPdf?.cleanup();
     };
-  }, [url]);
+  }, [url, versionedAnnotations, annotationKey, readingStorageKey]);
 
   useEffect(() => {
     if (!pdf || !canvasRef.current) return;
@@ -2622,9 +1959,40 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
     );
   }
 
+  const clearPageMarksButton = readingTools && !textView && (
+    <button type="button" aria-label="Clear marks on this page"
+      disabled={!(highlights[pageNumber] || []).length}
+      onClick={() => { setHighlights(current => ({ ...current, [pageNumber]: [] })); setAnnotationsSaved(false); }}
+      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-bold text-red-700 hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-40">
+      <Eraser aria-hidden="true" className="h-4 w-4" /> Clear page marks
+    </button>
+  );
+
   return (
-    <div className="overflow-hidden rounded-xl border border-background-300 bg-background-100 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-background-300 bg-white px-4 py-3">
+    <div data-studio-document={compactDocument || undefined} className="overflow-hidden rounded-xl border border-background-300 bg-background-100 shadow-sm">
+      {compactDocument ? <div className="studio-document-toolbar" role="group" aria-label={`${title} document controls`}>
+        <span className="sr-only">{title}</span>
+        {readingPreferences && <label><span className="sr-only">Reading view</span><select aria-label="Reading view" value={textView ? 'text' : 'pdf'} onChange={event => setTextView(event.target.value === 'text')}><option value="pdf">Original PDF</option><option value="text">Text reading view</option></select></label>}
+        <div className="studio-document-pages">
+          {!sideNavigation && <button aria-label="Previous page" disabled={pageNumber <= 1} onClick={() => setPageNumber(value => Math.max(1, value - 1))}><AppIcon className="ri-arrow-left-s-line" /></button>}
+          <span>Page {pageNumber} of {pageCount || 1}</span>
+          {!sideNavigation && <button aria-label="Next page" disabled={pageNumber >= (pageCount || 1)} onClick={() => setPageNumber(value => Math.min(pageCount || 1, value + 1))}><AppIcon className="ri-arrow-right-s-line" /></button>}
+        </div>
+        <div className="studio-document-zoom">
+          <button aria-label="Zoom out" disabled={textView || (fitWidth && scale <= .75)} onClick={() => setScale(value => Math.max(.75, value - .25))}><AppIcon className="ri-subtract-line" /></button>
+          <output aria-label="PDF zoom level">{Math.round(scale / 1.25 * 100)}%</output>
+          <button aria-label="Zoom in" disabled={textView || (fitWidth && scale >= 2.5)} onClick={() => setScale(value => Math.min(2.5, value + .25))}><AppIcon className="ri-add-line" /></button>
+          {fitWidth && <button disabled={textView} onClick={() => setScale(1.25)}>Fit width</button>}
+        </div>
+        <details className="studio-document-options"><summary>Document tools</summary><div>
+          <button aria-pressed={markerActive} disabled={textView} onClick={() => setMarkerActive(value => !value)}><AppIcon className="ri-mark-pen-line" />Marker</button>
+          {clearPageMarksButton}
+          <button aria-label={speaking ? 'Stop reading page' : 'Read page aloud'} aria-pressed={speaking} onClick={() => void readCurrentPage()}><Mic size={16} />{speaking ? 'Stop narration' : 'Read page aloud'}</button>
+          {!textView && <button onClick={saveHighlights}><AppIcon className="ri-save-line" />{annotationsSaved ? 'Saved' : 'Save marks'}</button>}
+          {allowAnnotatedDownload && !textView && <button disabled={exporting} onClick={() => void downloadAnnotatedPdf()}><AppIcon className="ri-download-2-line" />{exporting ? 'Preparing…' : 'Download highlighted PDF'}</button>}
+        </div></details>
+        {!annotationsSaved && !textView && <span role="status">Unsaved marks</span>}
+      </div> : <div className="flex flex-wrap items-center justify-between gap-3 border-b border-background-300 bg-white px-4 py-3">
         <div className="min-w-0">
           <p className="truncate text-sm font-bold text-foreground-900">{fileLabelFrom(url, fileName) || title}</p>
           <p className="text-xs text-foreground-500">Page {pageNumber} of {pageCount || 1}</p>
@@ -2643,6 +2011,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
           >
             <AppIcon className="ri-mark-pen-line" /> Marker
           </button>
+          {clearPageMarksButton}
           <button type="button" onClick={() => void readCurrentPage()} className={`group relative grid h-9 w-9 place-items-center rounded-lg border ${speaking ? 'border-violet-500 bg-violet-600 text-white' : 'border-background-300 bg-white text-foreground-700 hover:bg-background-50'}`} aria-label={speaking ? 'Stop reading page' : 'Read page aloud'} aria-pressed={speaking}>
             <Mic size={18} aria-hidden="true" />
             <span role="tooltip" className="pointer-events-none absolute top-full left-1/2 z-30 mt-2 -translate-x-1/2 whitespace-nowrap rounded-md bg-slate-900 px-3 py-2 text-xs font-medium text-white opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
@@ -2671,7 +2040,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
             <output aria-label="PDF zoom level" className="text-xs font-semibold tabular-nums">{Math.round(scale / 1.25 * 100)}%</output>
             <button type="button" disabled={textView} onClick={() => setScale(1.25)} className="h-9 rounded-lg border border-background-300 bg-white px-3 text-xs font-bold text-foreground-700 disabled:cursor-not-allowed disabled:opacity-40">Fit width</button>
           </>}
-          <button
+          {!sideNavigation && <><button
             type="button"
             onClick={() => setPageNumber((value) => Math.max(1, value - 1))}
             disabled={pageNumber <= 1}
@@ -2688,7 +2057,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
             aria-label="Next page"
           >
             <AppIcon className="ri-arrow-right-s-line" />
-          </button>
+          </button></>}
           {!textView && <button type="button" onClick={saveHighlights} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700">
             <AppIcon className="ri-save-line" /> {annotationsSaved ? 'Saved' : 'Save marks'}
           </button>}
@@ -2699,15 +2068,18 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
           )}
         </div>
       </div>
+      }
       {textView && <p className="border-b border-background-200 bg-white px-4 py-2 text-xs text-foreground-600">Use the reading tools above to adjust and highlight this page. Save highlights keeps text highlights on this device. Original PDF preserves the page layout, images and marker annotations.</p>}
       {exportError && <p role="alert" className="p-3 text-sm text-red-700">{exportError}</p>}
       {narration.speechError && <p role="alert" className="p-3 text-sm text-red-700">{narration.speechError}</p>}
       {readingPreferences && pdf && <PdfReadingText pdf={pdf} pageNumber={pageNumber} active={textView} ocrText={ocrText}
-        storageKey={readingStorageKey(`${annotationKey || url}:${url}`, 'pdf-text-highlights')} preferences={preferences} />}
-      <div hidden={textView}>
+        storageKey={annotationIdentity ? readingStorageKey(`${annotationIdentity}:${url}`, 'pdf-text-highlights') : null} preferences={preferences} />}
+      <div ref={pdfSurfaceRef} hidden={textView} className={sideNavigation ? 'relative px-12' : undefined}>
+      {sideNavigation && <PdfSideNavigation containerRef={pdfSurfaceRef} pageNumber={pageNumber} pageCount={pageCount || 1} onChange={setPageNumber} />}
       <ReadingSurface
         preferences={preferences}
         label="Original PDF page"
+        paragraphFocus={false}
         className="relative max-h-[72vh] overflow-auto p-4"
       >
         <div className={fitWidth ? 'relative mx-auto' : 'relative mx-auto w-fit max-w-full'} style={fitWidth ? { width: `${scale / 1.25 * 100}%` } : undefined}>
@@ -2749,7 +2121,7 @@ function PdfCanvasPreview({ url, title, fileName, readingPreferences, annotation
             {draftHighlight && <rect x={draftHighlight.x * 1000} y={draftHighlight.y * 1000} width={draftHighlight.width * 1000} height={draftHighlight.height * 1000} fill={readingHighlightColourHex(preferences.highlightColour)} fillOpacity="0.4" stroke="#4b5563" strokeWidth="2" />}
           </svg>
         </div>
-        {(highlights[pageNumber] || []).length > 0 && (
+        {!readingTools && (highlights[pageNumber] || []).length > 0 && (
           <button type="button" onClick={() => { setHighlights((current) => ({ ...current, [pageNumber]: [] })); setAnnotationsSaved(false); }} className="mx-auto mt-3 block text-xs font-bold text-red-600 hover:underline">Clear marks on this page</button>
         )}
       </ReadingSurface>
@@ -2792,21 +2164,6 @@ function DocumentEmbed({ url, title, fileName, onReady }: { url: string; title: 
   );
 }
 
-/* ═══════════════════════════════════════════════════════
-   CONTENT RENDERER — one presentation per content kind.
-   ═══════════════════════════════════════════════════════ */
-interface EvidenceContext {
-  kind: LearnerKind;
-  learnerId: string;
-  componentId: string;
-  onUploaded: (files: EvidenceRecord[]) => void;
-  trainingPlanDetails: {
-    moduleId: string | null; moduleTitle: string | null;
-    weekId: string | null; weekTitle: string | null;
-    componentId: string; componentTitle: string; componentType: string | null;
-  };
-}
-
 /** Content for the component, plus the evidence uploader when one is required.
  * The uploader is appended outside the per-kind renderers so a gated video or
  * reading gets it too — not just the activity/assignment fallback. */
@@ -2814,9 +2171,13 @@ function ComponentContent(props: Parameters<typeof ComponentBody>[0]) {
   return <ComponentBody {...props} />;
 }
 
-export function ComponentBody({ component, contentKind, parsed, title, onDuration, onProgress, onPlayingChange, onEnded, onUnsupported, onContentReady, preview = false }: {
+export function ComponentBody({ component, contentKind, parsed, title, onDuration, onProgress, onPlayingChange, onEnded, onUnsupported, onContentReady, preview = false, readingCompanion = false, singleSlideDownload = false, renderAudio }: {
   onContentReady?: () => void;
   preview?: boolean;
+  readingCompanion?: boolean;
+  /** Studio keeps the primary deck download in its header; Tab View is unchanged. */
+  singleSlideDownload?: boolean;
+  renderAudio?: (player: ReactNode, ref: RefObject<HTMLAudioElement | null>) => ReactNode;
   component: JourneyComponent;
   contentKind: ReturnType<typeof componentContentKind>;
   parsed: ReturnType<typeof parseVideoUrl> | null;
@@ -2864,27 +2225,29 @@ export function ComponentBody({ component, contentKind, parsed, title, onDuratio
 
   if (contentKind === 'audio') {
     const audioSource = component.audioUrl ? directAudioSource(component.audioUrl, component.fileName) : null;
+    const audioPlayer = audioSource ? <audio
+      controls={!renderAudio}
+      hidden={Boolean(renderAudio)}
+      preload="metadata"
+      className="w-full"
+      ref={primaryAudioRef}
+      src={audioSource}
+      onPlaying={() => onPlayingChange(true)}
+      onWaiting={() => onPlayingChange(false)}
+      onSeeking={() => onPlayingChange(false)}
+      onEmptied={() => onPlayingChange(false)}
+      onError={() => onPlayingChange(false)}
+      onPause={() => onPlayingChange(false)}
+      onEnded={() => { onPlayingChange(false); onEnded(); }}
+    >Your browser does not support audio playback.</audio> : null;
     return (
-      <div className="rounded-2xl border border-background-300 bg-gradient-to-br from-violet-50 to-background-50 p-6">
-        <div className="flex items-center gap-3 mb-4">
+      <div className={readingCompanion ? 'min-w-0' : 'rounded-2xl border border-background-300 bg-gradient-to-br from-violet-50 to-background-50 p-6'}>
+        {!readingCompanion && <div className="flex items-center gap-3 mb-4">
           <span className="w-11 h-11 rounded-xl bg-violet-100 text-violet-600 flex items-center justify-center"><AppIcon className="ri-headphone-line text-xl" /></span>
           <div><p className="text-sm font-semibold text-foreground-900">{title}</p><p className="text-xs text-foreground-400">Listen, then finish and reflect below.</p></div>
-        </div>
+        </div>}
         {audioSource ? (
-          <audio
-            controls
-            preload="metadata"
-            className="w-full"
-            ref={primaryAudioRef}
-            src={audioSource}
-            onPlaying={() => onPlayingChange(true)}
-            onWaiting={() => onPlayingChange(false)}
-            onSeeking={() => onPlayingChange(false)}
-            onEmptied={() => onPlayingChange(false)}
-            onError={() => onPlayingChange(false)}
-            onPause={() => onPlayingChange(false)}
-            onEnded={() => { onPlayingChange(false); onEnded(); }}
-          >Your browser does not support audio playback.</audio>
+          renderAudio ? renderAudio(audioPlayer, primaryAudioRef) : audioPlayer
         ) : component.audioUrl ? (
           <>
             {/* Not a direct media file (e.g. a podcast listening page) — fetch
@@ -2902,6 +2265,11 @@ export function ComponentBody({ component, contentKind, parsed, title, onDuratio
         ) : (
           <p className="text-sm text-foreground-500">No audio was set for this podcast. You can still record your reflection below.</p>
         )}
+        {readingCompanion && audioSource && !renderAudio && <label className="mt-3 flex items-center gap-3 text-sm font-semibold">Conversation speed
+          <select aria-label="Conversation speed" defaultValue="1" className="min-h-10 !rounded-lg border border-[var(--studio-border-strong)] bg-white px-3 text-sm" onChange={event => { if (primaryAudioRef.current) primaryAudioRef.current.playbackRate = Number(event.target.value); }}>
+            {[0.75, 1, 1.25, 1.5, 2].map(rate => <option key={rate} value={rate}>{rate}×</option>)}
+          </select>
+        </label>}
         {component.audioUrl && (
           <a href={proxiedMaterialUrl(component.audioUrl)} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-violet-600 hover:text-violet-700"><AppIcon className="ri-external-link-line" />Open in a new tab</a>
         )}
@@ -2955,7 +2323,8 @@ export function ComponentBody({ component, contentKind, parsed, title, onDuratio
           )}
         </div>
         {component.resourceUrl ? (
-          <InlineAttachmentPreview url={component.resourceUrl} title={title} fileName={component.fileName} onReady={onContentReady} />
+          <InlineAttachmentPreview url={component.resourceUrl} title={title} fileName={component.fileName} onReady={onContentReady}
+            showFileCard={!(singleSlideDownload && component.downloadAllowed)} />
         ) : (
           <p className="text-sm text-foreground-500">{component.fileName ? <>Slide deck: <span className="font-semibold text-foreground-700">{component.fileName}</span>. </> : ''}Review your slide deck for this week, then record your reflection below.</p>
         )}
@@ -2967,16 +2336,20 @@ export function ComponentBody({ component, contentKind, parsed, title, onDuratio
   if ((component.type || '').trim().toLowerCase().replace(/-/g, '_') === 'live_session') {
     const parsedStart = component.sessionDateTimeUtc ? new Date(component.sessionDateTimeUtc) : null;
     const validStart = parsedStart && !Number.isNaN(parsedStart.getTime()) ? parsedStart : null;
+    const scheduled = Boolean(validStart || component.sessionDate);
     const ended = Boolean(validStart && component.durationMinutes && clock >= validStart.getTime() + component.durationMinutes * 60000);
-    const dateLabel = component.sessionDate
+    const dateLabel = !scheduled
+      ? 'Not scheduled yet'
+      : component.sessionDate
       ? new Date(`${component.sessionDate}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
       : (validStart
         ? formatSystemTimestamp(validStart, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
-        : 'Date to be confirmed');
-    const timeLabel = component.sessionTime
+        : 'Not scheduled yet');
+    const timeLabel = !scheduled ? null : component.sessionTime
       || (validStart
         ? `${formatSystemTimestamp(validStart, { hour: '2-digit', minute: '2-digit', hour12: false })} ${systemTimeZoneName(validStart)}`
         : 'Time to be confirmed');
+    const statusLabel = !scheduled ? 'Not scheduled yet' : ended ? 'Session ended' : 'Scheduled';
 
     return (
       <div className="overflow-hidden rounded-2xl border border-primary-200 bg-white shadow-sm">
@@ -2990,8 +2363,9 @@ export function ComponentBody({ component, contentKind, parsed, title, onDuratio
                 <p className="text-[10px] font-black uppercase tracking-[0.16em] text-white/70">Microsoft Teams live session</p>
                 <p className="mt-1 truncate text-base font-heading font-black">{title}</p>
                 <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-semibold text-white/80">
+                  <span><AppIcon className="ri-information-line mr-1" />{statusLabel}</span>
                   <span><AppIcon className="ri-calendar-line mr-1" />{dateLabel}</span>
-                  <span><AppIcon className="ri-time-line mr-1" />{timeLabel}</span>
+                  {timeLabel ? <span><AppIcon className="ri-time-line mr-1" />{timeLabel}</span> : null}
                   {component.durationMinutes ? <span><AppIcon className="ri-timer-line mr-1" />{component.durationMinutes} min</span> : null}
                 </div>
               </div>
@@ -3006,7 +2380,7 @@ export function ComponentBody({ component, contentKind, parsed, title, onDuratio
             ) : (
               <button type="button" disabled className="inline-flex min-h-11 shrink-0 cursor-not-allowed items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 text-[11px] font-bold text-white/80">
                 <AppIcon className="ri-calendar-todo-line text-base" />
-                {preview ? 'Join is disabled in preview' : ended ? 'Session ended' : 'Meeting link not scheduled'}
+                {preview ? 'Join is disabled in preview' : ended ? 'Session ended' : !scheduled ? 'Not scheduled yet' : 'Meeting link not available'}
               </button>
             )}
           </div>

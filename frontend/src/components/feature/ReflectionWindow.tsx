@@ -1,3 +1,6 @@
+import { FeedbackUpdatedLabel } from './FeedbackUpdatedLabel';
+import { useActivityGuidanceWorkflow } from '@/features/studio/ai/guidance';
+import { GuidanceScreenRegistration } from '@/features/studio/ai/GuidanceProvider';
 import { LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { formatClock, parseClockSeconds, formatRecordedClock } from './ReflectionWindow.helpers';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -176,6 +179,7 @@ function ReflectionWindowForm({
   reflectionQuestion?: string | null;
   onClose?: () => void;
 }) {
+  const guidanceWorkflow = useActivityGuidanceWorkflow(noun);
   const applyQuestion = reflectionQuestion?.trim()
     || 'How can this learning be applied in your workplace?';
   // Two decimals, and no trailing ".00" — the field takes a plain hours number,
@@ -247,6 +251,7 @@ function ReflectionWindowForm({
     return inMinutes && value ? String(Number((Number(value) / 60).toFixed(4))) : value;
   };
   const [coachFeedback, setCoachFeedback] = useState<string | null>(null);
+  const [feedbackUpdatedAt, setFeedbackUpdatedAt] = useState<string | null>(null);
   const [loadingExisting, setLoadingExisting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -454,6 +459,7 @@ function ReflectionWindowForm({
       setSubmissionStatus(saved.status || '');
       setSubmittedSnapshot(null);
       setCoachFeedback(saved.coachFeedback || null);
+      setFeedbackUpdatedAt(saved.feedbackUpdatedAt || null);
       setReflection(saved.learningReflection || '');
       setSelectedKsbs(Array.isArray(saved.ksbCodes) ? saved.ksbCodes : []);
       setSavedKsbWeights(saved.ksbWeights || {});
@@ -886,6 +892,11 @@ function ReflectionWindowForm({
   return (
     <div className="w-full bg-[#f7fbff] rounded-2xl border border-[#bcc6d1] shadow-xl overflow-hidden">
       {timeConfirmation}
+      {guidanceWorkflow && <GuidanceScreenRegistration workflow={guidanceWorkflow} page={noun === 'quiz' ? 'Quiz' : 'Reading Room'} dialog="Activity reflection" step={tab} priority={90}
+        state={submissionLocked || unchangedSubmission ? 'complete' : submitting || reflectionSaving || loadingExisting ? 'loading' : 'available'}
+        next={submissionLocked || unchangedSubmission ? undefined : tab === 'review' ? 'reflection-submit' : 'reflection-next'}
+        actions={[{ target: 'reflection-next', label: 'Next', instruction: 'Complete the fields and declarations shown in this section yourself, then select Next.' },
+          { target: 'reflection-submit', label: 'Submit', instruction: 'Review the reflection and time claims. Select Submit yourself when ready.', enabled: !submitting && !reflectionSaving && !loadingExisting && serverLoaded && canSubmit && !unchangedSubmission }]} />}
       {timeChoicesOpen && <ActivityRetakeTimeDialog previousSeconds={timeReceipt?.seconds || 0}
         timeLabel="Previously recorded reflection time" notice="These choices affect reflection writing time only. Lecture time and attendance are kept."
         onClose={() => setTimeChoicesOpen(false)} onChoose={(choice, reason) => {
@@ -974,6 +985,7 @@ function ReflectionWindowForm({
               <p className="mt-1 text-xs leading-relaxed text-emerald-800">
                 You can review the submitted information, but you cannot edit it, upload more evidence or submit it again.
               </p>
+              {coachFeedback && <FeedbackUpdatedLabel at={feedbackUpdatedAt} />}
               {coachFeedback && (
                 <p className="mt-2 rounded-lg border border-emerald-200 bg-white/70 px-3 py-2 text-sm text-emerald-900">
                   <strong>Coach feedback:</strong> {coachFeedback}
@@ -1539,7 +1551,7 @@ function ReflectionWindowForm({
               </button>
               {tab === 'review' ? (
                 <button
-                  onClick={() => void handleSubmit()}
+                  data-studio-guide="reflection-submit" onClick={() => void handleSubmit()}
                   disabled={submitting || reflectionSaving || loadingExisting || !serverLoaded || !canSubmit || unchangedSubmission}
                   className="inline-flex items-center gap-2 rounded-xl bg-[#102d52] px-5 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-[#91a0b3]"
                 >
@@ -1549,7 +1561,7 @@ function ReflectionWindowForm({
                 </button>
               ) : (
                 <button
-                  onClick={handleNext}
+                  data-studio-guide="reflection-next" onClick={handleNext}
                   disabled={loadingExisting}
                   className="rounded-xl bg-[#102d52] px-6 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
                 >

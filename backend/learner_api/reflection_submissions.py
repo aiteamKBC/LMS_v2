@@ -12,6 +12,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from login.permissions import learner_self_or_admin, learner_self_or_staff
 from .assignment_attempts import HISTORY_KEY, preserve_attempts, submission_attempts
+from .feedback_amendments import FEEDBACK_AMENDMENTS_KEY, feedback_updated_at
 from .submission_audit import SUBMISSION_AUDIT_SQL, record_submission_row
 
 logger = logging.getLogger(__name__)
@@ -293,9 +294,10 @@ def _submit_reflection(request):
     full_submission = dict(payload)
     full_submission.pop('assignmentAmendments', None)
     full_submission.pop('assignmentEdit', None)
-    # KSB review requests and corrections are staff-owned audit metadata.
+    # KSB review requests, corrections and feedback edits are staff-owned audit metadata.
     full_submission.pop('ksbReview', None)
     full_submission.pop('coachCreation', None)
+    full_submission.pop(FEEDBACK_AMENDMENTS_KEY, None)
     # The receipt for credited lecture time is server-owned, including on drafts.
     full_submission.pop('lectureReflectionTime', None)
     full_submission.pop("selectAssignmentTopic", None)
@@ -446,6 +448,9 @@ def _submit_reflection(request):
                     status=existing[0] if existing else None, submitted_at=existing[5] if existing else None,
                     feedback=existing[2] if existing else None, reviewer=existing[3] if existing else None,
                     reviewed_at=existing[4] if existing else None)
+                if not is_assignment_form and stored.get(FEEDBACK_AMENDMENTS_KEY):
+                    # A reflection keeps its feedback when resubmitted, so it keeps the edit record too.
+                    full_submission[FEEDBACK_AMENDMENTS_KEY] = stored[FEEDBACK_AMENDMENTS_KEY]
                 if payload.get('reflectionTimeOperation') and stored.get('ksbReview') and payload.get('ksbCodes') == stored.get('ksbCodes'):
                     full_submission['ksbReview'] = stored['ksbReview']
                 if time_receipt:
@@ -694,14 +699,16 @@ def get_reflection_submission(request):
         return JsonResponse({"submission": {**attempt, "id": str(row[0])}})
 
     from .assignment_amendments import assignment_edit_state
+    updated_at = feedback_updated_at(full_submission, row[1], row[6])
     return JsonResponse(
         {
             "submission": {
-                **{key: value for key, value in full_submission.items() if key != HISTORY_KEY},
+                **{key: value for key, value in full_submission.items() if key not in (HISTORY_KEY, FEEDBACK_AMENDMENTS_KEY)},
                 "submissionAttempts": submission_attempts(full_submission, row[1], row[6], row[3], row[4], row[5]) if activity_type in ("assignment", "extra_activity") else [],
                 "id": str(row[0]),
                 "status": row[1],
                 "coachFeedback": row[3],
+                "feedbackUpdatedAt": updated_at.isoformat() if updated_at else None,
                 "reviewedBy": row[4],
                 "reviewedAt": row[5].isoformat() if row[5] else None,
                 "submittedAt": row[6].isoformat() if row[6] else None,

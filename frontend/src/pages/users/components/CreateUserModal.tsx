@@ -23,6 +23,7 @@ import type { UserListRow } from '../types';
 import { Modal } from './Modal';
 import { formatError } from "../wizard/steps/fields.helpers";
 import { inputClass, btnPrimary, btnSecondary } from './ui';
+import { LearnerPresentationSettings } from './LearnerPresentationSettings';
 
 // ============================================================================
 // Create *and edit* a learner — the Aptem-shaped form opened from the Users list.
@@ -743,6 +744,7 @@ export function CreateUserModal({ onClose, onCreated, editing, onSaved }: {
         <p className="mb-4 text-[12px] text-foreground-500"><LoadingSkeleton label={`Loading ${editing?.name || 'this learner'}'s details…`} variant="rows" /></p>
       )}
       <form onSubmit={handleSubmit} className="space-y-5">
+        {editing && <LearnerPresentationSettings learnerId={editing.id} />}
         {SECTIONS.map((section) => {
           const fields = section.fields.filter((f) => shows(f, kind, phase));
           if (fields.length === 0) return null;

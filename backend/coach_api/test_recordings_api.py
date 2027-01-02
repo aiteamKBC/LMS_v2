@@ -704,6 +704,39 @@ class CoachingRecordingsApiTests(SimpleTestCase):
         deliver.assert_not_called()
         self.azure_sign.assert_not_called()
 
+    def test_recovered_recording_requires_the_signed_slot_and_an_unchanged_provider_identity(self):
+        from . import recordings_recovery as recovery
+        from .recordings_jobs import job_key
+        event = {**meeting(), 'isCancelled': False, 'isAllDay': False, 'sensitivity': 'normal',
+                 'iCalUId': 'original', 'seriesMasterId': None, 'organizer': {'emailAddress': {'address': OWNER}},
+                 'onlineMeeting': {'joinUrl': 'https://teams.microsoft.com/l/meetup-join/meeting'}}
+        context = api.event_context(OWNER, event)
+        base = 'users/organizer/onlineMeetings/target'
+        file = {'id': 'one', 'meetingId': 'target', 'callId': 'call', 'contentCorrelationId': 'part',
+                'meetingOrganizer': {'user': {'id': 'organizer', 'tenantId': 'tenant'}},
+                'createdDateTime': '2026-10-20T14:00:00Z', 'endDateTime': '2026-10-20T14:50:00Z'}
+        self.enterContext(patch.object(recovery, '_unique_booking', return_value=True))
+        proof = recovery.off_schedule_call(context, event, base, OWNER, [file], 'tenant')
+        artifact = {**views.serialize_coach_meeting_artifact('recording', file), 'lmsOffSchedule': proof}
+        job = SimpleNamespace(context=context, owner_email=OWNER, pk=job_key('evidence', context),
+                              result={'base': base, 'event': event, 'organizer': OWNER, 'artifacts': [artifact]})
+        self.source_details.return_value = job
+        def request(slot):
+            return api.coaching_recording_content(self.factory.get('/recording', {
+                'reference': api.calendar_reference(slot), 'recordingId': 'one'}))
+        with patch.object(views, 'get_graph_settings', return_value={'tenant_id': 'tenant'}), \
+                patch.object(views, 'microsoft_graph_request', return_value={**file, 'callId': 'another'}) as read, \
+                patch('coach_api.recordings_transport.recording_response', return_value=HttpResponse(status=206)) as deliver:
+            self.assertEqual(request({**context, 'event': 'other'}).status_code, 409)
+            read.assert_not_called()
+            self.assertEqual(request(context).status_code, 409)
+            deliver.assert_not_called()
+            read.return_value = file
+            self.assertEqual(request(context).status_code, 206)
+            deliver.assert_called_once()
+            artifact['metadata'] = {**file, 'contentCorrelationId': 'changed'}
+            self.assertEqual(request(context).status_code, 409)
+
     def test_coach_cannot_probe_out_of_caseload_learner(self):
         for learner_id in ('2', '999'):
             response, data = self.get(learnerId=learner_id)

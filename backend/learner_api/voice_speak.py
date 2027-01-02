@@ -76,7 +76,7 @@ INSTRUCTIONS = (
     "Do not greet, answer, explain or add anything:\n"
 )
 
-LETTERS = "ABCDEF"
+LETTERS = "ABCDEFGHIJ"
 NUMBER_NAMES = (
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
     "sixteen seventeen eighteen nineteen twenty"
@@ -101,7 +101,7 @@ PHRASES = {
         "and I'll ask which working day and time to record it for."
     ),
     "quiz_resume": "Let's finish {title}. You've answered {done} of {total}.",
-    "quiz_intro": "{title}. {count} After each, say the option you choose.",
+    "quiz_intro": "{title}. {count} After each, say the option you choose, or skip to come back to it later.",
     "speak_after_tone": "Speak after the tone.",
     "question_of": "Question {at} of {total}.",
     "choose_one": "Choose one.",
@@ -140,6 +140,11 @@ PHRASES = {
     "not_sent": "Your answers couldn't be sent now. They are saved: finish the quiz on the quiz page later.",
     "kept": "Your answers are saved. Finish the quiz whenever you like.",
     "paused": "I'll pause the quiz here. Your answers so far are saved.",
+    "quiz_waiting": "I'll wait here with the quiz. Say skip to keep listening, or press play when you're ready.",
+    "connection_weak": (
+        "The connection is weak, so I'll wait here with the quiz. "
+        "Press play to try again, or say skip to keep listening."
+    ),
     "quiz_on_page": "This quiz is taken on the quiz page. Carry on there when you stop.",
     "once_more": "Sorry, please say that once more.",
     "retake_how": (
@@ -192,9 +197,12 @@ def _int(args, key, low, high):
 
 
 def _letters(value):
-    letters = [c for c in str(value or "").upper() if c in LETTERS]
-    if not 1 <= len(letters) <= len(LETTERS) or len(set(letters)) != len(letters):
-        raise ClipRefused("letter must be A to F.")
+    # Keep separators valid, but never silently drop an out-of-range choice.
+    letters = re.findall(r"[A-Z]", str(value or "").upper())
+    if (not 1 <= len(letters) <= len(LETTERS)
+            or len(set(letters)) != len(letters)
+            or any(c not in LETTERS for c in letters)):
+        raise ClipRefused(f"letter must be {LETTERS[0]} to {LETTERS[-1]}.")
     return letters
 
 

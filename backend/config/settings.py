@@ -441,6 +441,7 @@ INSTALLED_APPS = [
     'knowledge_base',
     'chat',
     'mobile_comms',
+    'studio_knowledge_index',
     'messaging',
     'integrations',
     # One shared projection table, one transactional outbox and one short-lived

@@ -5,6 +5,8 @@ export interface SubmissionAttempt {
   reviewedAt: string | null;
   reviewedBy: string;
   coachFeedback: string;
+  /** Set when the coach changed the feedback after first sending it. */
+  feedbackUpdatedAt?: string | null;
   answer: string;
   actualTimeHours?: string | number | null;
 }

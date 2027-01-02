@@ -23,6 +23,10 @@ class _Identity:
 
 @contextmanager
 def weekly_read_scope():
+    from .studio_read_context import current_studio_read
+    if current_studio_read() is not None and _reads.get() is not None:
+        yield
+        return
     # Every invocation owns its cache, including nested reads and failures.
     token = _reads.set({})
     try:

@@ -19,6 +19,7 @@ import { WorkspaceShell } from '@/components/feature/WorkspaceShell';
 import { WorkspaceHeroBanner } from '@/components/feature/WorkspaceHeroBanner';
 import { AppIcon } from '@/components/feature/AppIcon';
 import { roleNavMap } from '@/mocks/navigation';
+import { exceptionalDate, exceptionBooked } from '../module-builder/readingWeek';
 import { showCurriculumAlert, showCurriculumConfirm } from '@/components/feature/CurriculumSweetAlert';
 import { formatHoursMinutes, hoursMinutesToHours, splitHoursMinutes } from '@/lib/format';
 import { useLiveRefresh } from '@/hooks/useRefreshOnReturn';
@@ -1259,6 +1260,16 @@ function RailNodeCard({ component, displayWeek, index, selected, focused = false
                 <span className="truncate">{linkLabel}</span>
               </span>
             )}
+            {exceptionalDate(component, true) && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-purple-50 px-2 py-0.5 text-[10px] font-semibold text-purple-800">
+                <AppIcon className="ri-calendar-check-line" /> {component.settings.readingWeekRequest ? 'Exception pending save' : 'Exceptional session'}
+                {onDelete && !exceptionBooked(component) && (
+                  <button type="button" className="underline underline-offset-2" onClick={event => { event.stopPropagation(); onDelete(); }}>
+                    Withdraw
+                  </button>
+                )}
+              </span>
+            )}
             {onHoliday && (
               <span
                 title="This live session falls on a holiday. It is unchanged: same date, same week, still scheduled."
@@ -1547,6 +1558,7 @@ const pointCollisionDetection: CollisionDetection = args => {
 };
 
 export interface WeekComponentRailProps {
+  prepareLive?: (component: ModuleComponent) => Promise<boolean>;
   /** Optional presentation of the same editable rows, without slicing mutation state. */
   renderComponentList?: (items: { component: ModuleComponent; members: ModuleComponent[]; node: ReactNode }[], searchTerm: string, actions: { addComponent: (pointId: string) => void }) => ReactNode;
   pointStructure?: { points: WebPoint[]; onChange: (points: WebPoint[]) => void };
@@ -1600,7 +1612,7 @@ export interface WeekComponentRailProps {
   recordingLinks?: RecordingLinkContext;
 }
 
-export function WeekComponentRail({ renderComponentList, componentSectionKey, pointStructure, weekId, displayWeek, components, selectedId, focusedId = '', onSelectId, onChange, pointsByType, variant = 'standalone', weekSessionDate, holidayDates, dateDriftByComponentId, onReuseComponents, otherWeeks, onCopyComponentToWeek, onMoveComponentToWeek, recordingLinks, selfStudyOnly = false }: WeekComponentRailProps) {
+export function WeekComponentRail({ prepareLive, renderComponentList, componentSectionKey, pointStructure, weekId, displayWeek, components, selectedId, focusedId = '', onSelectId, onChange, pointsByType, variant = 'standalone', weekSessionDate, holidayDates, dateDriftByComponentId, onReuseComponents, otherWeeks, onCopyComponentToWeek, onMoveComponentToWeek, recordingLinks, selfStudyOnly = false }: WeekComponentRailProps) {
   const [pickerIndex, setPickerIndex] = useState<number | null>(null);
   const [pickerPointId, setPickerPointId] = useState<string | null>(null);
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
@@ -1619,11 +1631,12 @@ export function WeekComponentRail({ renderComponentList, componentSectionKey, po
     openPicker(last < 0 ? components.length : last + 1, pointId);
   } };
 
-  const addComponentAt = (type: ModuleComponentType, index: number) => {
+  const addComponentAt = async (type: ModuleComponentType, index: number) => {
     const component = createEmptyComponent(weekId, type, components.length + 1);
     component.title = `${weekTypeLabel(type)} ${components.length + 1}`;
     const rulePoints = pointsByType[type];
     if (typeof rulePoints === 'number') component.points = rulePoints;
+    if (type === 'live-session' && prepareLive && !await prepareLive(component)) return;
     // A live session arrives with its session recording right after it, linked.
     const added = withLinkedRecordings([component], () => {
       const recording = createEmptyComponent(weekId, 'recording-placeholder', components.length + 2);
@@ -1640,6 +1653,10 @@ export function WeekComponentRail({ renderComponentList, componentSectionKey, po
   };
 
   const duplicateComponent = (component: ModuleComponent) => {
+    if (component.type === 'live-session' && prepareLive && (exceptionalDate(component, true) || holidayDates?.length)) {
+      void addComponentAt('live-session', components.indexOf(component) + 1);
+      return;
+    }
     const clone: ModuleComponent = { ...component, id: makeAuthoringId('component'), ksbMappings: component.ksbMappings.map(k => ({ ...k, id: makeAuthoringId('ksb') })) };
     const index = components.findIndex(c => c.id === component.id);
     const next = [...components];
@@ -1670,6 +1687,11 @@ export function WeekComponentRail({ renderComponentList, componentSectionKey, po
   // surface without one (a template) only ever holds this week.
   const removeComponent = (id: string) => {
     const component = components.find(c => c.id === id);
+    if (component && exceptionalDate(component, true) && exceptionBooked(component)) {
+      void showCurriculumAlert({ title: 'Review this Teams booking first', icon: 'warning',
+        text: 'This exception has a meeting. Review the booking in Teams Meetings before removing the session. No invitations have changed.' });
+      return;
+    }
     const { sameWeek, otherWeeks: elsewhere } = component
       ? linkedRecordingsByPlace(linkContext, component, weekId)
       : { sameWeek: [], otherWeeks: [] };
@@ -1689,11 +1711,18 @@ export function WeekComponentRail({ renderComponentList, componentSectionKey, po
       }
       if (selectedId === id || (withRecordings && recordings.some(item => item.id === selectedId))) onSelectId(null);
     };
-    if (!recordings.length) { remove(false); return; }
+    if (!recordings.length) {
+      if (component && exceptionalDate(component, true)) {
+        void showCurriculumConfirm({ title: 'Withdraw this exception?', text: 'This removes the live session when you save the module.',
+          confirmButtonText: 'Withdraw exception', onConfirm: () => remove(false) });
+      } else remove(false);
+      return;
+    }
     const where = elsewhere.length ? ` (${Array.from(new Set(elsewhere.map(item => item.week.label))).join(', ')}${sameWeek.length ? ' and this week' : ''})` : '';
     const one = recordings.length === 1;
     void showCurriculumConfirm({
-      title: one ? 'Delete the session recording too?' : 'Delete the session recordings too?',
+      title: component && exceptionalDate(component, true) ? 'Withdraw this exception and remove the session?'
+        : one ? 'Delete the session recording too?' : 'Delete the session recordings too?',
       text: `“${component?.title || 'This live session'}” is linked to ${one ? 'a session recording' : `${recordings.length} session recordings`}${where}. ${one ? 'Delete both, or keep the recording as a separate component' : 'Delete them all, or keep the recordings as separate components'} that ${one ? 'is' : 'are'} no longer linked. Neither choice touches the Teams meeting, its recording files or attendance.`,
       confirmButtonText: one ? 'Delete both' : 'Delete all',
       denyButtonText: one ? 'Keep the recording' : 'Keep the recordings',

@@ -423,6 +423,12 @@ def plan_planned_hours(source, owner, *, ids=None):
     return round(total, 2) if total is not None and (total or apprenticeship) else None
 
 
+def learner_programme_planned_hours(source, owner):
+    """Programme hours displayed in Learner Home and My Learning."""
+    planned = canonical_learning.programme_planned_hours(source.pk, owner=owner)
+    return planned if planned is not None else plan_planned_hours(source, owner)
+
+
 def _plan_session_rows(cur, email, ids, since=None, until=None, *, rail_only=False, navigation_only=False):
     """Session rows on the plan's modules, earliest first, starting in ``[since, until)`` when given."""
     bounds = [(since, '>='), (until, '<')]

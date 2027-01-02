@@ -1,13 +1,13 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WeeklyLearningDetail } from '@/api/weeklyLearning';
-import { useWeeklyLearning, useWeeklyLearningWeek } from '@/hooks/useWeeklyLearning';
+import { useWeeklyLearningPresentation } from '@/hooks/useWeeklyLearningPresentation';
 import { useCaseFileWeeklyLearning } from '@/features/coach/case-file/hooks/useCaseFileWeeklyLearning';
 import { CaseFileWeeklyLearningTab } from '@/pages/coach/learner-case-file/tabs/CaseFileWeeklyLearningTab';
 import { WeeklyLearningPlan } from './WeeklyLearningPlan';
 
-vi.mock('@/hooks/useWeeklyLearning', () => ({ useWeeklyLearning: vi.fn(), useWeeklyLearningWeek: vi.fn() }));
+vi.mock('@/hooks/useWeeklyLearningPresentation', () => ({ useWeeklyLearningPresentation: vi.fn() }));
 vi.mock('@/features/coach/case-file/hooks/useCaseFileWeeklyLearning', () => ({ useCaseFileWeeklyLearning: vi.fn() }));
 vi.mock('@/hooks/useWebPointPlan', () => ({ useWebPointPlan: () => ({ data: null, error: null }) }));
 
@@ -44,9 +44,7 @@ describe.each(['learner', 'coach'] as const)('%s weekly OTJ hours', role => {
     { actual: null, planned: 0, value: '—', caption: 'Recorded hours unavailable', percent: null },
   ])('shows $actual recorded hours with a $planned hour target', ({ actual, planned, value, caption, percent }) => {
     const real = fixture(actual, planned);
-    vi.mocked(useWeeklyLearning).mockReturnValue({ real, loading: false, loadError: null, refresh: vi.fn() });
-    vi.mocked(useWeeklyLearningWeek).mockReturnValue({ data: { ...real, weekId: 'W1', moduleId: 'M1' },
-      loading: false, error: null, refresh: vi.fn() });
+    vi.mocked(useWeeklyLearningPresentation).mockReturnValue({ real, loading: false, loadError: null, refresh: vi.fn() });
     vi.mocked(useCaseFileWeeklyLearning).mockReturnValue({ data: real, error: null, refresh: vi.fn() });
     render(<MemoryRouter>{role === 'learner'
       ? <WeeklyLearningPlan kind="commercial" learnerId="101" />
@@ -64,4 +62,22 @@ describe.each(['learner', 'coach'] as const)('%s weekly OTJ hours', role => {
       expect(within(screen.getByRole('row', { name: /Example reading/ })).getByTitle('Actual recorded time')).toHaveTextContent('6m');
     }
   });
+});
+
+it.each(['commercial', 'apprenticeship'] as const)('uses the filtered presentation for selected weeks without changing accounting (%s)', kind => {
+  const real = fixture(8.1, 16);
+  real.weeks.push({ ...real.weeks[0], id: 'W2', weekId: 'W2', slotNumber: 2, weekNumber: 2, title: 'Second week' });
+  vi.mocked(useWeeklyLearningPresentation).mockImplementation((_kind, _id, _module, _active, _prefer, weekId) => {
+    const selected = weekId?.endsWith(':2') ? 'W2' : 'W1';
+    return { real: { ...real, showRequiredActivitiesOnly: true, requiredActivityIds: ['A2'],
+      selectedWeek: { ...real.selectedWeek!, weekId: selected } }, loading: false, loadError: null, refresh: vi.fn() };
+  });
+  render(<MemoryRouter><WeeklyLearningPlan kind={kind} learnerId="101" /></MemoryRouter>);
+  expect(screen.queryByRole('row', { name: /Example recording/ })).toBeNull();
+  expect(screen.getByRole('row', { name: /Example reading/ })).toBeVisible();
+  expect(screen.getByText('2 of 2 activities')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /Second week/ }));
+  expect(useWeeklyLearningPresentation).toHaveBeenCalledWith(kind, '101', 'M1', true, false, 'slot:M1:2', true);
+  expect(screen.queryByRole('row', { name: /Example recording/ })).toBeNull();
+  expect(screen.getByRole('row', { name: /Example reading/ })).toBeVisible();
 });
