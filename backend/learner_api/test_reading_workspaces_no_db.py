@@ -45,9 +45,9 @@ class ReadingWorkspaceGateTests(SimpleTestCase):
         self.reading = self.enterContext(patch.object(
             workspaces, '_authorised_reading', return_value={'componentId': COMPONENT, 'contentHtml': CONTENT}))
 
-    def call(self, method='get', learner_id=42, body=None, xhr=True, document=None):
+    def call(self, method='get', learner_id=42, body=None, xhr=True, document=None, kind='apprenticeship'):
         factory = RequestFactory()
-        path = f'/learner_api/reading-workspaces/apprenticeship/{learner_id}/{COMPONENT}/'
+        path = f'/learner_api/reading-workspaces/{kind}/{learner_id}/{COMPONENT}/'
         if document:
             from urllib.parse import urlencode
             path += '?' + urlencode({'document': document})
@@ -56,7 +56,7 @@ class ReadingWorkspaceGateTests(SimpleTestCase):
             request = factory.put(path, data=json.dumps(body or {}), content_type='application/json', **headers)
         else:
             request = factory.get(path, **headers)
-        return workspaces.reading_workspace(request, kind='apprenticeship', pk=learner_id, component_id=COMPONENT)
+        return workspaces.reading_workspace(request, kind=kind, pk=learner_id, component_id=COMPONENT)
 
     def test_unauthenticated_caller_is_refused(self):
         self.account = None
@@ -91,6 +91,43 @@ class ReadingWorkspaceGateTests(SimpleTestCase):
     def test_another_learner_cannot_confirm_or_read_a_notebook(self):
         self.assertEqual(self.call(learner_id=43).status_code, 404)
         self.reading.assert_not_called()
+
+    def test_direct_pdf_without_import_metadata_loads_and_saves_only_its_current_version(self):
+        url = '/curriculum_api/curriculum/uploads/_wordpress_files/location/book.pdf'
+        self.reading.return_value = {'componentId': COMPONENT, 'contentHtml': f'<a href="{url}">Read PDF</a>',
+                                    'resourceUrl': url, 'files': [{'url': url}], 'notebookSourceFiles': None}
+        notes = [{'id': 'n1', 'text': 'Retained note', 'colour': 'pink'}]
+        cursor, connection = MagicMock(), MagicMock()
+        cursor.fetchone.return_value = (notes, 3, None)
+        connection.cursor.return_value.__enter__.return_value = cursor
+        original = b'%PDF-synthetic direct reading'
+        version = hashlib.sha256(original).hexdigest()
+        with patch.object(workspaces, 'connections', {'enrolment': connection}), \
+                patch.object(identity.upload_storage, 'open_stream') as opened, \
+                patch.object(workspaces, '_save', return_value=((notes, 4, None), None)) as save:
+            for kind in ('commercial', 'apprenticeship'):
+                with self.subTest(kind=kind):
+                    data = original
+                    opened.side_effect = lambda _path: (iter([data]), len(data), 'application/pdf')
+                    response = self.call(kind=kind)
+                    self.assertEqual(response.status_code, 200)
+                    payload = json.loads(response.content)
+                    self.assertEqual(payload['documentVersion'], version)
+                    self.assertEqual(payload['notes'], notes)
+                    self.assertEqual(payload['revision'], 3)
+                    self.assertEqual(cursor.execute.call_args.args[1], [501, COMPONENT, version])
+                    response = self.call('put', kind=kind, body={'documentVersion': version, 'revision': 3, 'notes': notes})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(save.call_args.args[1:], (501, COMPONENT, version, 3, notes))
+                    save.reset_mock()
+                    data = b'%PDF-replaced direct reading'
+                    response = self.call('put', kind=kind, body={'documentVersion': version, 'revision': 3, 'notes': notes})
+                    self.assertEqual(response.status_code, 409)
+                    payload = json.loads(response.content)
+                    self.assertEqual(payload['code'], 'document_version_changed')
+                    self.assertEqual(payload['documentVersion'], hashlib.sha256(data).hexdigest())
+                    save.assert_not_called()
+                    self.assertEqual(self.call(learner_id=43, kind=kind).status_code, 404)
 
     def test_staff_and_admin_previews_cannot_read_or_write_private_notes(self):
         for role, subject_type in (('staff', 'staff'), ('admin', 'staff')):

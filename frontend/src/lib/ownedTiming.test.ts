@@ -24,6 +24,22 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+it('sends a final visit closure even when an inactive checkpoint is already in flight', async () => {
+  const first = deferred<Response>();
+  const fetcher = vi.fn().mockReturnValueOnce(first.promise).mockImplementation(() => Promise.resolve(receipt('closing')));
+  vi.stubGlobal('fetch', fetcher);
+  const { flushOwnedTiming, finishOwnedTimingVisit } = await import('./ownedTiming');
+  const current = session('closing');
+  const pending = flushOwnedTiming(current, false);
+  const closing = finishOwnedTimingVisit(current);
+  first.resolve(receipt('closing'));
+  await Promise.all([pending, closing]);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({ active: false, endVisit: true });
+  await finishOwnedTimingVisit(current);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
 it('serializes Studio and Tab activity observations for the same learner', async () => {
   const first = deferred<Response>();
   const fetcher = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValueOnce(receipt('activity'));

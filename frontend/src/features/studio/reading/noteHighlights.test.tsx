@@ -3,6 +3,9 @@ import { useRef } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { captureNoteSelection, noteHighlightRange, useNoteHighlights } from './noteHighlights';
 import type { ReadingNote } from '@/api/readingWorkspaces';
+import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { PdfReadingText } from '@/pages/learner/video-watch/PdfReadingText';
+import { DEFAULT_READING_PREFERENCES } from '@/pages/learner/video-watch/readingAccessibility';
 
 afterEach(() => { cleanup(); document.body.innerHTML = ''; window.getSelection()?.removeAllRanges(); vi.unstubAllGlobals(); });
 function selected(html = '<p>same phrase and same phrase.</p>', start = 16, end = 27) {
@@ -14,6 +17,32 @@ function selected(html = '<p>same phrase and same phrase.</p>', start = 16, end 
   window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range);
   return { root, selection: captureNoteSelection(root)! };
 }
+it('captures a valid notebook anchor from the actual PDF text view and restores it only on its page', async () => {
+  const pdf = { getPage: vi.fn(async () => ({ getTextContent: async () => ({ items: [
+    { str: 'same phrase and same phrase.', transform: [1, 0, 0, 1, 0, 100], height: 12, hasEOL: true },
+  ] }) })) } as unknown as PDFDocumentProxy;
+  const ocrText = new Map<number, string>();
+  const page = (pageNumber: number) => <PdfReadingText pdf={pdf} pageNumber={pageNumber} active
+    storageKey="synthetic-notebook-pdf-text" ocrText={ocrText} preferences={DEFAULT_READING_PREFERENCES} />;
+  const view = render(page(1));
+  const paragraph = await view.findByText('same phrase and same phrase.');
+  const range = document.createRange();
+  range.setStart(paragraph.firstChild!, 16);
+  range.setEnd(paragraph.firstChild!, 27);
+  window.getSelection()!.addRange(range);
+  const selection = captureNoteSelection(view.container)!;
+  expect(selection).toEqual({ passage: 'same phrase', anchor: {
+    surface: 'pdf:0:1', start: 16, end: 27, prefix: 'same phrase and ', suffix: '.',
+  } });
+  const saved: ReadingNote = { id: 'n1', text: 'Test note', colour: 'green', ...selection };
+  expect(noteHighlightRange(view.container, saved)?.toString()).toBe('same phrase');
+  view.rerender(page(2));
+  await view.findByText('same phrase and same phrase.');
+  expect(noteHighlightRange(view.container, saved)).toBeNull();
+  view.rerender(page(1));
+  await view.findByText('same phrase and same phrase.');
+  expect(noteHighlightRange(view.container, saved)?.startOffset).toBe(16);
+});
 it('anchors only the chosen occurrence, across inline text without replacing the reading markup', () => {
   const { root, selection } = selected();
   expect(selection.passage).toBe('same phrase');

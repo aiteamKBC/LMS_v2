@@ -40,6 +40,7 @@ describe('Learner PDF side navigation', () => {
   it.each([false, true])('moves PDF controls out of the toolbar and preserves page limits (compact=%s)', async compactDocument => {
     render(<AccessibleReadingMaterial component={component} title="Reading" showToolbar={false} compactDocument={compactDocument} />);
     const nav = await screen.findByRole('navigation', { name: 'PDF pages' });
+    expect(screen.queryByRole('button', { name: /Read page aloud|Stop reading page/, hidden: true })).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Next page' })).toHaveLength(1);
     expect(within(nav).getByRole('button', { name: 'Previous page' })).toBeDisabled();
     await waitFor(() => expect(nav.style.top).toBe('220px'));
@@ -61,6 +62,7 @@ describe('Learner PDF side navigation', () => {
     render(<AccessibleReadingMaterial component={component} title="Reading" showToolbar={false} />);
     await screen.findByRole('navigation', { name: 'PDF pages' });
     fireEvent.click(screen.getByRole('button', { name: 'Text reading view' }));
+    expect(screen.queryByRole('button', { name: /Read page aloud|Stop reading page/, hidden: true })).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'PDF pages' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await screen.findByText('Synthetic reading text.');
@@ -74,6 +76,7 @@ describe('Learner PDF side navigation', () => {
   it('preserves toolbar navigation in attachment previews outside reading', async () => {
     render(<InlineAttachmentPreview url="/synthetic-attachment.pdf" title="Attachment" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Next page' }));
+    expect(screen.getByRole('button', { name: 'Read page aloud' })).toBeVisible();
     expect(screen.getByText('Page 2 of 2')).toBeVisible();
     expect(screen.queryByRole('navigation', { name: 'PDF pages' })).not.toBeInTheDocument();
     await act(async () => {});
@@ -91,18 +94,35 @@ describe('Learner PDF side navigation', () => {
     await screen.findByRole('navigation', { name: 'PDF pages' });
     if (compactDocument) fireEvent.click(screen.getByText('Document tools'));
     const clear = screen.getByRole('button', { name: 'Clear marks on this page' });
+    const save = screen.getByRole('button', { name: 'Save marks' });
+    expect(clear.nextElementSibling).toBe(save);
+    expect(save).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Marker' }).nextElementSibling).toBe(clear);
     expect(within(screen.getByRole('region', { name: 'Original PDF page' })).queryByRole('button', { name: 'Clear marks on this page' })).toBeNull();
     expect(view.container.querySelectorAll('svg[aria-label="PDF highlight layer"] rect')).toHaveLength(1);
     fireEvent.click(clear);
     expect(view.container.querySelectorAll('svg[aria-label="PDF highlight layer"] rect')).toHaveLength(0);
     expect(clear).toBeDisabled();
+    expect(save).toBeEnabled();
     expect(JSON.parse(localStorage.getItem(key)!)).toEqual(storedMarks);
-    fireEvent.click(screen.getByRole('button', { name: 'Save marks' }));
+    fireEvent.click(save);
+    expect(save).toBeDisabled();
     expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ 1: [], 2: storedMarks[2] });
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     expect(view.container.querySelectorAll('svg[aria-label="PDF highlight layer"] rect')).toHaveLength(1);
     expect(clear).toBeEnabled();
+    fireEvent.click(clear);
+    expect(save).toBeEnabled();
+    const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('Storage full'); });
+    fireEvent.click(save);
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not save PDF marks on this device.');
+    expect(save).toBeEnabled();
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ 1: [], 2: storedMarks[2] });
+    fireEvent.click(save);
+    expect(save).toBeDisabled();
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ 1: [], 2: [] });
     expect(fetch).not.toHaveBeenCalled();
     await act(async () => {});
   });

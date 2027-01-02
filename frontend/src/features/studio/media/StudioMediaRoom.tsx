@@ -101,7 +101,12 @@ function MediaActivity({ kind, learnerId, componentId, title, navigation, presen
                 <strong className="font-mono text-lg tabular-nums" aria-label="Activity time">{completed && !recordingAttempt ? formatRecordedClock(activity.completedTime) ?? 'Not recorded' : formatClock(activity.elapsedSeconds)}</strong>
               </div></div>
               {activity.plannedTimeLabel && <p className="text-sm text-[var(--studio-text-muted)]">Planned time: {activity.plannedTimeLabel}</p>}
-              {recordingAttempt ? <button data-studio-guide={presentation === "reading" ? "conversation-finish" : undefined} className={action} disabled={activity.finishDisabled || activity.loading || activity.submitting || activity.phase !== 'consume'} onClick={activity.finishConsuming}>Finish {contentKind === 'video' ? 'video' : 'listening'}<Check size={16} aria-hidden="true" /></button>
+              {recordingAttempt ? <>
+                {contentKind === 'video' && <button type="button" className={action}
+                  disabled={activity.finishDisabled || activity.loading || activity.submitting || activity.phase !== 'consume'}
+                  onClick={() => { activity.setTimeSource('input'); activity.setPhase('time-entry'); }}>Add manual time</button>}
+                <button data-studio-guide={presentation === "reading" ? "conversation-finish" : undefined} className={action} disabled={activity.finishDisabled || activity.loading || activity.submitting || activity.phase !== 'consume'} onClick={activity.finishConsuming}>Finish {contentKind === 'video' ? 'video' : 'listening'}<Check size={16} aria-hidden="true" /></button>
+              </>
                 : <button className={action} onClick={() => activity.setRetakeOpen(true)}>Record another attempt</button>}
             </div>}
           <ActivityKsbMappings mappings={component?.ksbMappings} learnerKsbs={activity.learnerKsbs} />

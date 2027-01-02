@@ -127,6 +127,8 @@
 .calendar[data-studio-calendar][data-workspace-role] :global(.workspace-main .calendar-page-header) {
   background: var(--studio-blue-surface) !important;
   border-color: var(--studio-border) !important;
+  /* Override Studio's overflow-hidden utility; artwork clips in its own layer. */
+  overflow: visible !important;
 }
 
 /* The shared colour picker and filter controls still contain literal brand

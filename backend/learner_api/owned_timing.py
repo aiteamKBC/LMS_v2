@@ -45,23 +45,26 @@ def evidence(token, claims, started_at, now):
     return {'ownedSeconds': sum(b-a for a,b in spans)//1000, 'ownedIntervals': spans}
 
 
-def record(token, claims, started_at, *, intervals, active, now=None, producer=None):
+def record(token, claims, started_at, *, intervals, active, now=None, producer=None, end_visit=False):
     require_owned(claims)
     if type(active) is not bool:
         raise ValueError('Supply an active timing state.')
+    if type(end_visit) is not bool or (end_visit and claims['activityKind'] != 'weekly_reading'):
+        raise ValueError('Invalid visit state.')
+    now = now or timezone.now()
     owner = None
     if claims['activityKind'] == 'weekly_reading':
         from .weekly_reading import prepare_checkpoint
         # Authorization is fresh for every request, never a session cache.
         # The expensive authoritative plan read must not hold timing/row locks.
-        owner = prepare_checkpoint(claims)
-    now = now or timezone.now()
+        owner = prepare_checkpoint(claims, now)
+        owner['_bridgeEndVisit'] = end_visit
     with transaction.atomic(using='enrolment'), connections['enrolment'].cursor() as cursor, \
             ownership.checkpoint(cursor):
         scope = identity(token, claims)
         playback = is_playback_video(claims)
         ownership.observe(cursor, **scope, started_at=started_at, now=now, intervals=intervals, playback=playback)
-        ownership.reserve(cursor, **scope, now=now, active=active, producer=producer, playback=playback)
+        ownership.reserve(cursor, **scope, now=now, active=active and not end_visit, producer=producer, playback=playback)
         spans = ownership.verified_intervals(cursor, **scope, started_at=started_at, now=now)
         result = {'sessionId': claims['sessionId'], 'verifiedSeconds': sum(b-a for a,b in spans)//1000,
                   'elapsedMilliseconds': max(0, int((now-started_at).total_seconds()*1000)),
@@ -70,7 +73,7 @@ def record(token, claims, started_at, *, intervals, active, now=None, producer=N
             from .weekly_reading import persist
             result.update(persist(cursor, claims, spans, now, owner=owner))
             result['pausedByActivity'] = ownership.other_activity_active(cursor, kind=scope['kind'], learner_id=scope['learner_id'], now=now)
-            result['leaseExpiresElapsedMilliseconds'] = result['elapsedMilliseconds'] + (ownership.LEASE_MS if active else 0)
+            result['leaseExpiresElapsedMilliseconds'] = result['elapsedMilliseconds'] + (ownership.LEASE_MS if active and not end_visit else 0)
     return result
 
 
@@ -105,7 +108,8 @@ def observations(request):
         producer = payload.get('producer')
         if not isinstance(producer, str) or not 1 <= len(producer) <= 64:
             raise ValueError('A timing client identity is required.')
-        result = record(token, claims, started, intervals=payload.get('intervals', []), active=payload.get('active'), producer=producer)
+        result = record(token, claims, started, intervals=payload.get('intervals', []), active=payload.get('active'), producer=producer,
+                        end_visit=payload.get('endVisit', False))
         if claims['activityKind'] == 'weekly_reading':
             # A slow transaction consumes part of its lease. Report the actual
             # remaining window, not a fresh 90 seconds at response arrival.

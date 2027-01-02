@@ -34,7 +34,7 @@ vi.mock('@/api/components', () => ({ submitComponentProgress: mocks.submitCompon
 vi.mock('@/api/learnerDetail', () => ({ fetchLearnerDetail: vi.fn(async () => ({ synthetic: true })) }));
 vi.mock('@/pages/learner/video-watch/weekPreview', async importOriginal => ({
   ...await importOriginal<typeof import('@/pages/learner/video-watch/weekPreview')>(),
-  placeActivity: () => ({ weekComponents: [{
+  placeActivity: () => ({ weekTitle: 'Stakeholder foundations', weekLabel: 'Week 01: Stakeholder foundations', weekComponents: [{
     componentId: 'READ-1', title: 'Synthetic reading', type: 'reading', contentHtml: '<p>Canonical synthetic text.</p>',
     expectedOtjh: 1, reflectionRequired: mocks.reflectionRequired,
   }] }),
@@ -110,7 +110,25 @@ beforeEach(() => {
   });
   vi.stubGlobal('fetch', fetchMock);
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it('includes the activity week and written note in the downloaded notebook', async () => {
+  fetchMock.mockResolvedValue(json({ componentId: 'READ-1', documentVersion: version, revision: 1,
+    updatedAt: null, notes: [{ id: 'n1', text: 'Saved takeaway', updatedAt: '2026-12-31T10:00:00Z' }] }));
+  const create = vi.fn<(blob: Blob) => string>(() => 'blob:synthetic-notes');
+  vi.stubGlobal('URL', class extends URL { static createObjectURL = create; static revokeObjectURL = vi.fn(); });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  view();
+  await screen.findByTestId('canonical-reading');
+  fireEvent.click(await screen.findByRole('button', { name: 'Download my notes' }));
+  const contents = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result)); reader.onerror = () => reject(reader.error);
+    reader.readAsText(create.mock.calls[0][0]);
+  });
+  expect(contents).toBe('Week Name: Week 01: Stakeholder foundations\nNote Name: Saved takeaway\nDate: 31/12/2026\n');
+  expect(fetchMock.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true);
+});
 
 it('pauses only the reading clock while a separately tracked listening activity is open and resumes the same draft', async () => {
   const room = (open: boolean) => <MemoryRouter><StudioReadingRoom kind="apprenticeship" learnerId="42" componentId="READ-1" title="Synthetic reading" navigation={navigation} listeningActivityOpen={open} /></MemoryRouter>;
