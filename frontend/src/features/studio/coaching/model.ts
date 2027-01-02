@@ -14,6 +14,8 @@ export interface StudioMeeting extends CoachingSessionState {
   kind: StudioMeetingKind;
   key: string;
   bookingAction: 'schedule' | 'reschedule' | null;
+  /** Changing an upcoming booking is separate from recovering a missed meeting. */
+  canReschedule?: boolean;
   primaryLabel: string;
   unavailableReason: string;
 }
@@ -39,7 +41,12 @@ export function studioMeetings(calendar: LearnerCalendarResponse | null | undefi
       // Never rebook an occurrence before its known end, even if stale attendance says missed.
       const bookingAction = candidate && canBook && hasCoach && (candidate !== 'reschedule' || !Number.isFinite(end) || ended) ? candidate : null;
       const joinUrl = state.action === 'join' && !ended ? state.joinUrl : null;
-      return { ...state, kind, key: meetingKey(event), bookingAction, joinUrl,
+      // Tab View exposes this as a secondary action, preserving View/Join.
+      // The existing booking identifies its coach; current assignment may be absent.
+      const canReschedule = state.booked && event.status === 'scheduled' && canBook
+        && !event.organizerManaged && (state.action === 'prepare' || state.action === 'join')
+        && Number.isFinite(start) && now < start;
+      return { ...state, kind, key: meetingKey(event), bookingAction, canReschedule, joinUrl,
         primaryLabel: state.statusLabel === 'Completed' ? 'Completed' : bookingAction === 'schedule' ? 'Schedule' : bookingAction === 'reschedule' ? 'Reschedule' : joinUrl ? 'Join Meeting' : 'View Booking',
         unavailableReason: candidate && !hasCoach ? 'No coach is assigned. Contact your learning team.' : candidate && !canBook ? 'Booking is not available for this occurrence. Contact your coach.' : '',
       };
