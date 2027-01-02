@@ -59,6 +59,40 @@ class PersonalSupportBookingStateTests(SimpleTestCase):
         self.assertFalse(state["canReschedule"])
         self.assertEqual(state["status"], "in-progress")
 
+    def test_gateway_booking_is_form_independent_but_requires_an_active_owned_review(self):
+        gateway = self.review(status="Not Scheduled", type=" Gateway Review ", modernVisibility="current")
+        self.assertTrue(self.state(gateway)["canBook"])
+        self.assertFalse(self.state({**gateway, "status": "In Progress"})["canBook"])
+        self.assertFalse(self.state({**gateway, "modernVisibility": "absent"})["canBook"])
+        self.assertFalse(self.state(gateway, preview_only=True)["canBook"])
+        self.assertTrue(self.state(gateway, record=self.record(owner_email="other@example.invalid"))["conflict"])
+
+    def test_gateway_graph_payload_keeps_the_gateway_title_and_existing_participant_policy(self):
+        record = self.record(learner_email="learner@example.invalid", learner_name="Example Learner",
+                             event_type="progress-review", target_date=date(2027, 1, 15))
+        event = {"source": "progress-review", "importedReviewType": "Gateway Review", "title": "Gateway Review",
+                 "employerEmail": "employer@example.invalid"}
+        with patch.object(views, "get_graph_settings", return_value={"timezone": "GMT Standard Time"}):
+            payload = views.build_graph_event_payload(record, event)
+        self.assertEqual(payload["subject"], "Gateway Review - Example Learner")
+        self.assertEqual(payload["onlineMeetingProvider"], "teamsForBusiness")
+        self.assertEqual([item["emailAddress"]["address"] for item in payload["attendees"]],
+                         ["learner@example.invalid", self.owner])
+
+    def test_coach_gateway_booking_refuses_a_learner_outside_their_caseload(self):
+        definition = {
+            "instance": {"id": "imported-review:gateway", "learnerId": self.learner.id},
+            "historicalReview": self.review(status="Not Scheduled", type="Gateway Review"),
+            "booking": {"canBook": True},
+        }
+        request = RequestFactory().post("/coach_api/review-instances/imported-review:gateway/book/")
+        with patch.object(views, "authenticated_coach_email", return_value=self.owner), \
+                patch.object(views, "fetch_caseload_dashboard_profiles", return_value=[]), \
+                patch.object(views, "synchronize_reserved_calendar_event") as graph:
+            response = book(request, definition["instance"]["id"], definition)
+        self.assertEqual(response.status_code, 404)
+        graph.assert_not_called()
+
     def test_pending_first_booking_can_retry_without_creating_another_meeting(self):
         record = self.record(graph_event_id=None, meeting_link="", sync_state="failed")
         state = self.state(record=record)

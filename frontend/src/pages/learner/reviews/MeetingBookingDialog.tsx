@@ -10,7 +10,7 @@ import {
   type CalendarBusySlot, type LearnerCalendarEvent, type PersonalCalendarConnection,
 } from '@/api/learnerCalendar';
 import { bookingDateRestrictionMessage, bookingInstant, bookingToday, firstAvailableBookingDate, isoDate, parseBookingDay } from './bookingDates';
-import { aptemBookingSnapshot, editableBookingNotes, isAptemReview, occupiesBookingSlot } from './meetingBooking';
+import { aptemBookingSnapshot, editableBookingNotes, isAptemReview, isImportedGatewayReview, occupiesBookingSlot } from './meetingBooking';
 import ProgrammeReviewTimeline, { type TimelineReview } from './ProgrammeReviewTimeline';
 import styles from './meetingBooking.module.css';
 
@@ -159,7 +159,8 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, journe
   const monthly = session.source === 'mcr';
   const curriculumReview = session.source === 'review';
   const reviewBooking = monthly || curriculumReview || session.source === 'progress-review';
-  const meetingType = monthly ? 'monthly coaching' : curriculumReview ? 'review' : 'progress review';
+  const gateway = isImportedGatewayReview(session);
+  const meetingType = monthly ? 'monthly coaching' : gateway ? 'Gateway Review' : curriculumReview ? 'review' : 'progress review';
   const rescheduling = Boolean(target && hasExistingBooking(target, attendance));
   const isExisting = target ? rescheduling : hasExistingBooking(session, attendance);
   const dateRestriction = (!date && !loading ? 'No permitted date is available in the supported booking calendar. Choose a supported date or contact your programme team.' : '') || bookingDateRestrictionMessage(date, calendarRules);
@@ -193,8 +194,9 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, journe
       if (cancelled) return;
       const reviewId = session.importedReview?.id || session.reviewId;
       const allowedTypes = session.source === 'mcr' ? ['monthly coaching meeting', 'monthly coaching', 'mcm'] : ['progress review', 'progress review (+ skills radar)'];
-      if (session.importedReview && !allowedTypes.includes(session.importedReview.type.trim().toLowerCase())) {
-        throw new Error('Choose a Monthly Coaching Meeting or Progress Review to schedule.');
+      if (session.importedReview && !allowedTypes.includes(session.importedReview.type.trim().toLowerCase())
+        && !(session.source === 'progress-review' && isImportedGatewayReview(session))) {
+        throw new Error('Choose an eligible Monthly Coaching Meeting, Progress Review or Gateway Review to schedule.');
       }
       const durableKey = session.calendarEventKey || attendance?.calendarEventKey || session.eventKey;
       // Resolve only this learner's exact booking. Dates are not identities.
@@ -202,6 +204,10 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, journe
       const saved = candidates.find(event => event.eventKey === durableKey || event.calendarEventKey === durableKey)
         || candidates.find(event => Boolean(reviewId && event.reviewId === reviewId));
       if (!saved) throw new Error('This meeting is no longer available. Close this window and refresh the page.');
+      if (isImportedGatewayReview(session) && (!isImportedGatewayReview(saved)
+          || saved.importedReview?.modernVisibility === 'absent' || saved.organizerManaged)) {
+        throw new Error('This Gateway Review is no longer available for self-service scheduling.');
+      }
       if (saved && !['scheduled', 'not-scheduled'].includes(saved.status)) {
         throw new Error('This meeting can no longer be scheduled. Close this window and refresh the page.');
       }
@@ -421,7 +427,7 @@ function MeetingBookingForm({ session, title, learner, rules, attendance, journe
     if (Object.values(edited.current).some(Boolean)) setPendingSwitchId(id);
     else onSwitchJourneySession(id);
   };
-  const sessionLabel = `${monthly ? `Monthly Coaching Meeting${bookingJourney ? ` (MCM ${targetNumber})` : ''}` : curriculumReview ? (session.reviewTypeName || session.title || 'Review') : 'Progress Review'}${plannedDate ? ` · ${new Date(`${plannedDate}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}`;
+  const sessionLabel = `${monthly ? `Monthly Coaching Meeting${bookingJourney ? ` (MCM ${targetNumber})` : ''}` : curriculumReview || gateway ? (session.reviewTypeName || session.title || 'Review') : 'Progress Review'}${plannedDate ? ` · ${new Date(`${plannedDate}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}`;
   const calendarHref = hostCalendarHref || `/learner/calendar?kind=${encodeURIComponent(learner.kind)}&learner=${encodeURIComponent(learner.id)}&connect=calendar`;
   const canSubmit = !loading && !saving && !availabilityLoading && !coachAvailabilityLoading && !loadError
     && (!reviewBooking || (!coachAvailabilityError && reviewAvailabilityTimes.includes(time)

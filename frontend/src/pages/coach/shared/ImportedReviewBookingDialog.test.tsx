@@ -61,16 +61,19 @@ it('starts one imported booking load when StrictMode replays the opening effect'
   await waitFor(() => expect(loadImportedReviewForBooking).toHaveBeenCalledTimes(1));
 });
 
-it('offers the first appointment for an in-progress Personal Support Plan when the server allows it', async () => {
+it.each([
+  ['Personal Support Plan', 'in-progress'],
+  ['Gateway Review', 'not-scheduled'],
+] as const)('offers the first appointment for a %s when the server allows it', async (title, status) => {
   const event: CoachCalendarEvent = {
     id: 'imported-review:synthetic', eventKey: 'imported-review:synthetic', learnerId: 'learner-1',
-    learner: 'Example Learner', source: 'progress-review', type: 'review', title: 'Personal Support Plan',
-    status: 'in-progress', reviewSource: 'aptem', importedReviewType: 'Personal Support Plan',
+    learner: 'Example Learner', source: 'progress-review', type: 'review', title,
+    status, reviewSource: 'aptem', importedReviewType: title,
   };
   const definition = {
     source: 'aptem', readOnly: true,
-    instance: { id: event.id, learnerId: 42, status: 'in-progress', targetDate: '2027-01-15' },
-    booking: { formRequired: false, status: 'in-progress', booked: false, conflict: false,
+    instance: { id: event.id, learnerId: 42, status, targetDate: '2027-01-15' },
+    booking: { formRequired: false, status, booked: false, conflict: false,
       canBook: true, canReschedule: false, eventKey: null, scheduledDate: null,
       scheduledTime: null, durationMinutes: null, meetingLink: null, syncState: null },
   } as ReviewInstanceFormDefinition;

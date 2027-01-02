@@ -65,6 +65,27 @@ describe('submitted migrated review signatures', () => {
 });
 
 describe('Aptem schedule presentation preserves LMS booking behavior', () => {
+  it('offers Gateway booking to the learner and keeps absent or completed records read-only', () => {
+    const gateway = review({ status: 'not-scheduled', scheduledDate: null, scheduledTime: null,
+      importedReview: { ...review().importedReview!, type: 'Gateway Review', status: 'not-scheduled' } });
+    const date = '2026-12-08';
+    expect(presentReview(gateway, undefined, date)).toMatchObject({ action: 'schedule', booked: false });
+    expect(presentReview(gateway, undefined, date, undefined, 'employer').action).toBe('view');
+    expect(presentReview({ ...gateway, importedReview: { ...gateway.importedReview!, modernVisibility: 'absent' } },
+      undefined, date).action).toBe('view');
+    expect(presentReview({ ...gateway, status: 'completed', importedReview: { ...gateway.importedReview!, completedDate: date } },
+      undefined, date).action).toBe('view');
+  });
+
+  it('shows an invitation only after the Gateway booking has synced', () => {
+    const gateway = review({ status: 'scheduled', calendarEventKey: 'calendar:42', bookingReserved: true,
+      importedReview: { ...review().importedReview!, type: 'Gateway Review' } });
+    expect(presentReview({ ...gateway, syncState: 'failed' }, undefined, '2026-12-16'))
+      .toMatchObject({ action: 'schedule', booked: false, joinUrl: null });
+    expect(presentReview({ ...gateway, syncState: 'synced' }, undefined, '2026-12-16'))
+      .toMatchObject({ action: 'join', booked: true, canReschedule: true });
+  });
+
   it.each(['participant', 'employer'] as const)('shows the source appointment without creating a booking for %s', viewer => {
     const row = review();
     const before = structuredClone(row);

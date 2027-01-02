@@ -396,26 +396,26 @@ describe('coach review timeline dialog', () => {
     }));
   });
 
-  it('offers booking for supported imported reviews only and respects read-only view-as', async () => {
-    const supported = { ...event('not-scheduled'), id: 'support-plan', eventKey: undefined,
-      source: 'review', type: 'review', reviewSource: 'aptem', aptemReviewId: 'source-support',
-      title: 'Personal Support Plan', importedReviewType: 'Personal Support Plan',
+  it.each(['Personal Support Plan', 'Gateway Review'])('offers booking for %s and respects read-only view-as', async reviewType => {
+    const supported = { ...event('not-scheduled'), id: 'supported-review', eventKey: undefined,
+      source: 'progress-review', type: 'review', reviewSource: 'aptem', aptemReviewId: 'source-supported',
+      title: reviewType, importedReviewType: reviewType,
       scheduledDate: '2027-01-29', scheduledTime: '09:00' };
     const unsupported = { ...supported, id: 'other-plan', aptemReviewId: 'source-other',
       title: 'Internal Review', importedReviewType: 'Internal Review' };
     fetchCoachCalendarEvents.mockResolvedValue({ events: [supported, unsupported] });
     const { rerender } = render(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
-      initialCategory="review" initialEventId="support-plan" viewingAsCoach={false}
+      initialCategory="review" initialEventId="supported-review" viewingAsCoach={false}
       onEventUpdated={() => undefined} onClose={() => undefined} />);
 
     await screen.findByText('No LMS booking recorded');
     await userEvent.click(screen.getByRole('button', { name: 'Book review' }));
-    expect(screen.getByRole('dialog', { name: 'Imported review booking' })).toHaveTextContent('support-plan');
+    expect(screen.getByRole('dialog', { name: 'Imported review booking' })).toHaveTextContent('supported-review');
     await userEvent.click(screen.getByRole('button', { name: /Internal Review/ }));
     expect(screen.queryByRole('button', { name: 'Book review' })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /Personal Support Plan/ }));
+    await userEvent.click(screen.getByRole('button', { name: new RegExp(reviewType) }));
     rerender(<LearnerReviewTimelineDialog learnerId="learner-1" learnerName="Example Learner"
-      initialCategory="review" initialEventId="support-plan" viewingAsCoach={true}
+      initialCategory="review" initialEventId="supported-review" viewingAsCoach={true}
       onEventUpdated={() => undefined} onClose={() => undefined} />);
     expect(screen.getByRole('button', { name: 'Book review' })).toBeDisabled();
   });

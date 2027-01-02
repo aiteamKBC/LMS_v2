@@ -1,7 +1,7 @@
 import { reviewDisplayTitle, reviewDisplayLabel } from '@/lib/reviewDisplay';
 import { LoadingControl, LoadingSkeleton } from '@/components/feature/LoadingSkeleton';
 import { ukOffsetForDate } from '@/lib/timeZones';
-import { canRescheduleReconciledReview, isImportedPersonalSupportPlan, reviewActionMatrix } from '../shared/resolvedReviewRows';
+import { canRescheduleReconciledReview, hasFormIndependentBooking, reviewActionMatrix } from '../shared/resolvedReviewRows';
 import ImportedReviewBookingDialog from '../shared/ImportedReviewBookingDialog';
 import { LinkOutlookMeetingDialog } from './components/LinkOutlookMeetingDialog';
 import { ReviewBookingControls } from './components/ReviewBookingControls';
@@ -836,7 +836,7 @@ function isSelectableScheduleEvent(event: TimetableEvent) {
 
 function canEditScheduleEvent(event: TimetableEvent | null | undefined): event is TimetableEvent {
   if (event?.bookingOnly || event?.organizerManaged || event?.outlook?.organizerManaged) return false;
-  if (event && isImportedPersonalSupportPlan(event)) return Boolean(reviewActionMatrix(event).schedule);
+  if (event && hasFormIndependentBooking(event)) return Boolean(reviewActionMatrix(event).schedule);
   if (event?.reviewSource === 'aptem') return canRescheduleReconciledReview(event);
   if (!event || !isSchedulableSource(event.source)) return false;
   return !['completed', 'confirmed', 'in-progress', 'awaiting-signature'].includes(event.status);
@@ -1768,7 +1768,7 @@ export default function CoachTimetablePage() {
   }, [createSessionBusy]);
 
   const openScheduleModal = useCallback((presetEvent?: TimetableEvent | null) => {
-    if (presetEvent && isImportedPersonalSupportPlan(presetEvent)) {
+    if (presetEvent && hasFormIndependentBooking(presetEvent)) {
       setSupportBookingEvent(presetEvent);
       setSelectedEvent(null);
       return;
@@ -3168,7 +3168,7 @@ export default function CoachTimetablePage() {
                       </button>
                     </div>
                   )}
-                  {!isLiveSessionEvent(selectedEvent) && canEditScheduleEvent(selectedEvent) && !isImportedPersonalSupportPlan(selectedEvent) && (
+                  {!isLiveSessionEvent(selectedEvent) && canEditScheduleEvent(selectedEvent) && !hasFormIndependentBooking(selectedEvent) && (
                     <div className="mt-4 rounded-2xl border border-background-200 bg-white p-4 shadow-sm">
                       <div className="mb-3 flex items-center justify-between gap-3">
                         <h4 className="flex items-center gap-2 text-[12px] font-bold uppercase tracking-wide text-foreground-700">

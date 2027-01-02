@@ -13,6 +13,7 @@ import { invalidateLearnerReads } from '@/api/learnerRead';
 import { useLiveRefresh } from '@/hooks/useRefreshOnReturn';
 import { buildSourceFilters, countBySource, filterBySource, learnerEventSource, learnerSourceMeta, type LearnerSourceFilter } from './reviewTypeFilters';
 import { buildReviewTypeLookup } from '@/lib/reviewTypeFilters';
+import { reviewCategory } from '@/lib/reviewCategory';
 import { moveCalendarDate } from './navigation';
 import { RowsSkeleton } from '@/components/feature/Skeletons';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -42,17 +43,24 @@ import {
   type CalendarStatusKey,
   type MeetingTypeKey,
 } from '@/pages/coach/timetable/calendarColors';
-import { aptemBookingSnapshot, isAptemReview, meetingBookingWarning, organizerBookingNotice } from '../reviews/meetingBooking';
+import { aptemBookingSnapshot, isAptemReview, isImportedGatewayReview, meetingBookingWarning, organizerBookingNotice } from '../reviews/meetingBooking';
 import { useImportedMeetingBooking } from '../reviews/useImportedMeetingBooking';
 import { LearnerReviewInstanceForm } from '../reviews/LearnerReviewInstanceForm';
 import { useLearnerReviewInstance } from "../reviews/LearnerReviewInstanceForm.helpers";
 import { bookingInstant, firstAvailableBookingDate, parseBookingDay } from '../reviews/bookingDates';
+import { reviewTargetDate } from '../progress-reviews/reviewPresentation';
 import CoachSessionTypePicker from './CoachSessionTypePicker';
 import { BUSINESS_TIME_ZONE } from '@/lib/timeZones';
 import { coachSessionTimeError } from '@/pages/coach/shared/bookingHours';
 import styles from './calendarHeader.module.css';
 
-type CalendarEvent = SharedCalendarEvent & Pick<ICSEvent, 'timeZone' | 'startsAt' | 'endsAt'> & { needsInitialReviewBooking?: boolean; isTimeEstimated?: boolean; bookingOnly?: boolean; organizerManaged?: boolean };
+type CalendarEvent = SharedCalendarEvent & Pick<ICSEvent, 'timeZone' | 'startsAt' | 'endsAt'> & {
+  needsInitialReviewBooking?: boolean;
+  isTimeEstimated?: boolean;
+  bookingOnly?: boolean;
+  organizerManaged?: boolean;
+  programmeOrder?: { targetDate: string | null; sequence: number };
+};
 
 function hasCalendarExportTime(event: CalendarEvent): boolean {
   return !event.timeToBeConfirmed && (!event.isTimeEstimated || Boolean(event.startsAt && event.endsAt));
@@ -241,6 +249,10 @@ function mapCoachEvent(ev: LearnerCalendarEvent): CalendarEvent | null {
       ? `${ev.module || ev.title} live session${ev.group ? ` for ${ev.group}` : ''}.`
       : `${ev.title} session with your coach.`),
     isoDate: iso,
+    programmeOrder: ev.source === 'progress-review' || ev.source === 'mcr' ? {
+      targetDate: ev.source === 'progress-review' ? reviewTargetDate(ev) || ev.date : ev.targetDate,
+      sequence: ev.occurrenceNumber ?? ev.sequence,
+    } : undefined,
     timeZone: ev.timeZone || (isLiveSession ? undefined : BUSINESS_TIME_ZONE),
     startsAt: ev.startsAt,
     endsAt: ev.endsAt,
@@ -652,7 +664,8 @@ function LearnerCalendarBody({ renderMeetingActions, meetingRecordsReadOnly }: L
   const [reviewCoachAvailabilityRevision, setReviewCoachAvailabilityRevision] = useState(0);
   const aptemBooking = Boolean(rescheduleEvent?.bookingReviewId || rescheduleEvent?.importedReview
     || bookingSourceEvent?.bookingReviewId || bookingSourceEvent?.importedReview);
-  const choosingProgrammeSession = !rescheduleEvent && !bookingSourceEvent && isProgrammeCycleSessionType(bookType);
+  const choosingGateway = bookType === 'gateway' && (calendarLoading || Boolean(calendarError) || myEvents.some(isImportedGatewayReview));
+  const choosingProgrammeSession = !rescheduleEvent && !bookingSourceEvent && (isProgrammeCycleSessionType(bookType) || choosingGateway);
   const reviewSlotBooking = !choosingProgrammeSession && ['mcr', 'progress-review', 'review'].includes(bookType);
   const coachSlotBooking = !choosingProgrammeSession && (reviewSlotBooking || ['catch-up', 'student-support', 'gateway', 'other'].includes(bookType));
   const handledFocusEventRef = useRef<string | null>(null);
@@ -868,15 +881,26 @@ function LearnerCalendarBody({ renderMeetingActions, meetingRecordsReadOnly }: L
   }, [bankHolidayByDate, bookingCalendar, bookingToday]);
   const selectedDateRestriction = bookingDateRestriction(selectedIso);
   const bookDateRestriction = bookingDateRestriction(bookDate);
-  const programmeSessions = useMemo(() => myEvents.filter(event => event.source === bookType).sort((a, b) => {
-    const aUpcoming = Boolean(a.isoDate && a.isoDate >= bookingToday);
-    const bUpcoming = Boolean(b.isoDate && b.isoDate >= bookingToday);
-    return Number(bUpcoming) - Number(aUpcoming) || (aUpcoming
-      ? (a.isoDate || '').localeCompare(b.isoDate || '')
-      : (b.isoDate || '').localeCompare(a.isoDate || ''));
-  }), [myEvents, bookType, bookingToday]);
+  const programmeSessions = useMemo(() => myEvents
+    .filter(event => bookType === 'gateway' ? isImportedGatewayReview(event) : event.source === bookType
+      // Other imported Aptem reviews share the Progress Review booking source.
+      && (bookType !== 'progress-review' || reviewCategory({
+        source: event.source,
+        importedReviewType: event.importedReview?.type,
+      }) === bookType))
+    .sort((a, b) => {
+      const first = a.programmeOrder?.targetDate || '9999-12-31';
+      const second = b.programmeOrder?.targetDate || '9999-12-31';
+      return first.localeCompare(second)
+        || (a.programmeOrder?.sequence ?? 0) - (b.programmeOrder?.sequence ?? 0)
+        || (bookType === 'mcr' ? a.id.localeCompare(b.id) : 0);
+    }), [myEvents, bookType]);
+  const canChangeGateway = useCallback((event: CalendarEvent) => !meetingRecordsReadOnly && !event.organizerManaged
+    && event.importedReview?.modernVisibility !== 'absent' && !event.importedReview?.completedDate
+    && ['scheduled', 'not-scheduled'].includes(event.bookingStatus || ''), [meetingRecordsReadOnly]);
   const openBookSession = useCallback((date?: string, sourceEvent?: CalendarEvent | null) => {
-    if (renderMeetingActions && sourceEvent && ['mcr', 'progress-review'].includes(sourceEvent.source || '')) {
+    if (sourceEvent && isImportedGatewayReview(sourceEvent) && !canChangeGateway(sourceEvent)) return;
+    if (renderMeetingActions && sourceEvent && !isImportedGatewayReview(sourceEvent) && ['mcr', 'progress-review'].includes(sourceEvent.source || '')) {
       setShowBookModal(false); setShowEventDetails(sourceEvent); return;
     }
     setRescheduleEvent(null);
@@ -891,10 +915,11 @@ function LearnerCalendarBody({ renderMeetingActions, meetingRecordsReadOnly }: L
     setShowDayDrawer(false);
     setShowEventDetails(null);
     setShowBookModal(true);
-  }, [bookingToday, bookingCalendar, renderMeetingActions]);
+  }, [bookingToday, bookingCalendar, canChangeGateway, renderMeetingActions]);
   const openRescheduleSession = useCallback((event: CalendarEvent) => {
     if (event.organizerManaged) { setSchedulingError(organizerBookingNotice); return; }
-    if (renderMeetingActions && ['mcr', 'progress-review'].includes(event.source || '')) {
+    if (isImportedGatewayReview(event) && !canChangeGateway(event)) return;
+    if (renderMeetingActions && !isImportedGatewayReview(event) && ['mcr', 'progress-review'].includes(event.source || '')) {
       setShowBookModal(false); setShowEventDetails(event); return;
     }
     if (event.needsInitialReviewBooking) {
@@ -918,7 +943,7 @@ function LearnerCalendarBody({ renderMeetingActions, meetingRecordsReadOnly }: L
     setShowDayDrawer(false);
     setShowEventDetails(null);
     setShowBookModal(true);
-  }, [openBookSession, renderMeetingActions]);
+  }, [canChangeGateway, openBookSession, renderMeetingActions]);
   const handledScheduleRef = useRef('');
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -1288,13 +1313,16 @@ function LearnerCalendarBody({ renderMeetingActions, meetingRecordsReadOnly }: L
       calendarWriteVersionRef.current += 1;
       const mapped = mapCoachEvent(res.event);
       if (mapped) {
-        const updatedEvent = importedReview
-          ? { ...mapped, id: sourceEvent?.id || mapped.id, importedReview, bookingReviewId: importedReview.id }
-          : {
-              ...mapped,
+        const updatedEvent = {
+          ...mapped,
+          programmeOrder: sourceEvent?.programmeOrder ?? mapped.programmeOrder,
+          ...(importedReview
+            ? { id: sourceEvent?.id || mapped.id, importedReview, bookingReviewId: importedReview.id }
+            : {
               bookingReviewId: sourceEvent?.bookingReviewId,
               assignmentMonth: sourceEvent?.assignmentMonth,
-            };
+            }),
+        };
         setMyEvents((prev) => [...prev.filter((ev) => ev.id !== mapped.id && ev.id !== sourceEvent?.id), updatedEvent]);
         const date = parseEventDate(updatedEvent);
         if (date) {
@@ -1464,14 +1492,14 @@ function LearnerCalendarBody({ renderMeetingActions, meetingRecordsReadOnly }: L
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={() => setShowBookModal(false)}>
           <div role="dialog" aria-modal="true" aria-labelledby="calendar-booking-title" className="bg-background-50 rounded-2xl p-6 max-w-lg w-full mx-4 shadow-xl animate-in zoom-in-95 duration-200 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-2">
-              <h3 id="calendar-booking-title" className="text-lg font-heading font-bold text-foreground-900 flex items-center gap-2"><AppIcon className={`${rescheduleEvent || bookingSourceEvent || choosingProgrammeSession ? 'ri-calendar-schedule-line' : 'ri-user-star-line'} text-primary-500`}></AppIcon>{rescheduleEvent ? 'Reschedule Session' : bookingSourceEvent ? `Schedule ${sessionTypeLabel(bookingSourceEvent.bookingSessionType)}` : choosingProgrammeSession ? `Your ${sessionTypeLabel(bookType)} sessions` : 'Book a Coach Session'}</h3>
+              <h3 id="calendar-booking-title" className="text-lg font-heading font-bold text-foreground-900 flex items-center gap-2"><AppIcon className={`${rescheduleEvent || bookingSourceEvent || choosingProgrammeSession ? 'ri-calendar-schedule-line' : 'ri-user-star-line'} text-primary-500`}></AppIcon>{rescheduleEvent ? 'Reschedule Session' : bookingSourceEvent ? `Schedule ${isImportedGatewayReview(bookingSourceEvent) ? 'Gateway Review' : sessionTypeLabel(bookingSourceEvent.bookingSessionType)}` : choosingProgrammeSession ? `Your ${sessionTypeLabel(bookType)} sessions` : 'Book a Coach Session'}</h3>
               <button aria-label="Close booking dialog" onClick={() => setShowBookModal(false)} className="w-8 h-8 rounded-lg flex items-center justify-center text-foreground-400 hover:bg-background-100 transition-smooth cursor-pointer"><AppIcon className="ri-close-line"></AppIcon></button>
             </div>
             <p className="text-sm text-foreground-500 mb-5">
               {rescheduleEvent
                 ? <>Choose a new date and time for <strong className="text-foreground-700">{rescheduleEvent.title}</strong>. The existing Teams meeting will be updated.</>
                 : bookingSourceEvent
-                  ? <>Choose a date and time for <strong className="text-foreground-700">{bookingSourceEvent.title}</strong>. This will book the official {sessionTypeLabel(bookingSourceEvent.bookingSessionType)} session for you and your coach.</>
+                  ? <>Choose a date and time for <strong className="text-foreground-700">{bookingSourceEvent.title}</strong>. This will book the session for you and your coach.</>
                 : choosingProgrammeSession
                   ? 'Choose an existing session below to view its details, schedule it, or change its time.'
                 : coach
@@ -1510,13 +1538,14 @@ function LearnerCalendarBody({ renderMeetingActions, meetingRecordsReadOnly }: L
                     : calendarError ? <p role="alert" className="text-sm text-red-700">{calendarError}</p>
                     : programmeSessions.length ? programmeSessions.map(event => {
                       const status = LEARNER_STATUS_META[learnerEventStatus(event)];
+                      const title = bookType === 'progress-review' || bookType === 'gateway' ? event.importedReview?.name || event.title : event.title;
                       return <button key={event.id} type="button" onClick={() => {
                         setShowBookModal(false);
                         setShowEventDetails(event);
                         setCancelError('');
                       }} className="flex w-full items-center gap-3 rounded-xl border border-background-300 bg-white p-4 text-left transition-smooth hover:border-primary-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-500">
                         <span className="min-w-0 flex-1">
-                          <span className="block text-sm font-semibold text-foreground-900">{event.title}</span>
+                          <span className="block text-sm font-semibold text-foreground-900">{title}</span>
                           <span className="mt-1 block text-xs text-foreground-500">{event.date} {event.isoDate?.slice(0, 4)} · {event.timeToBeConfirmed ? 'Time to be confirmed' : `${event.time} UK time`}</span>
                           <span className={`mt-2 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${status.badge}`}>{status.label}</span>
                         </span>
@@ -1663,10 +1692,13 @@ function LearnerCalendarBody({ renderMeetingActions, meetingRecordsReadOnly }: L
             {showEventDetails.watchedRecording && <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-800 ring-1 ring-inset ring-emerald-200">
               <AppIcon className="ri-play-circle-line" />Watched the full recording</span>}
           </>}
-          actions={renderMeetingActions?.(showEventDetails, () => setShowEventDetails(null)) ?? <>
+          actions={(isImportedGatewayReview(showEventDetails)
+            ? undefined
+            : renderMeetingActions?.(showEventDetails, () => setShowEventDetails(null))) ?? <>
 
               {(showEventDetails.timeToBeConfirmed || showEventDetails.needsInitialReviewBooking
                 || (showEventDetails.bookingStatus === 'not-scheduled' && ['student-support', 'gateway', 'other'].includes(showEventDetails.source || '')))
+                && (!isImportedGatewayReview(showEventDetails) || canChangeGateway(showEventDetails))
                 && (!isProgrammeCycleSessionType(showEventDetails.bookingSessionType)
                   || ['not-scheduled', 'scheduled'].includes(showEventDetails.bookingStatus || ''))
                 && showEventDetails.bookingSessionType && (
@@ -1682,7 +1714,7 @@ function LearnerCalendarBody({ renderMeetingActions, meetingRecordsReadOnly }: L
                   className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-primary-500 px-4 py-2.5 text-center text-sm font-semibold text-white transition-smooth hover:bg-primary-600 cursor-pointer whitespace-nowrap"
                 >
                   <AppIcon className="ri-calendar-check-line h-4 w-4 shrink-0" />
-                  <span>Schedule {sessionTypeLabel(showEventDetails.bookingSessionType)}</span>
+                  <span>Schedule {isImportedGatewayReview(showEventDetails) ? 'Gateway Review' : sessionTypeLabel(showEventDetails.bookingSessionType)}</span>
                 </button>
               )}
               {showEventDetails.meetingLink && showEventDetails.meetingOutcome && (
@@ -1692,7 +1724,8 @@ function LearnerCalendarBody({ renderMeetingActions, meetingRecordsReadOnly }: L
                 <a href={showEventDetails.meetingLink} target="_blank" rel="noreferrer" className="meeting-join-action inline-flex flex-1 items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-smooth cursor-pointer whitespace-nowrap text-center"><AppIcon className="ri-video-chat-line h-4 w-4 shrink-0"></AppIcon><span>Join Meeting</span></a>
               )}
               {showEventDetails.organizerManaged && <p className="text-sm text-foreground-600">{organizerBookingNotice}</p>}
-              {!showEventDetails.organizerManaged && showEventDetails.bookingStatus === 'scheduled' && !showEventDetails.needsInitialReviewBooking && showEventDetails.bookingSessionType && (
+              {!showEventDetails.organizerManaged && showEventDetails.bookingStatus === 'scheduled' && !showEventDetails.needsInitialReviewBooking && showEventDetails.bookingSessionType
+                && (!isImportedGatewayReview(showEventDetails) || canChangeGateway(showEventDetails)) && (
                 <button type="button" disabled={showEventDetails.changeClosed} title={showEventDetails.changeClosed ? 'Catch-ups can be changed up to 12 hours before they start.' : undefined} onClick={() => openRescheduleSession(showEventDetails)} className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-primary-200 bg-primary-50 px-4 py-2.5 text-sm font-semibold text-primary-700 transition-smooth hover:bg-primary-100 cursor-pointer whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-60"><AppIcon className="ri-calendar-schedule-line h-4 w-4 shrink-0" /><span>Reschedule</span></button>
               )}
               {showEventDetails.bookingStatus === 'scheduled' && showEventDetails.source === 'catch-up' && (
@@ -1719,7 +1752,7 @@ function LearnerCalendarBody({ renderMeetingActions, meetingRecordsReadOnly }: L
             {showEventDetails.timeToBeConfirmed && showEventDetails.bookingSessionType && (
               <div className="mb-4 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-amber-800">
                 <AppIcon className="ri-information-line mt-0.5 shrink-0" />
-                <p className="text-xs font-semibold">This is your official {sessionTypeLabel(showEventDetails.bookingSessionType)} session. Choose a date and time here, and the Microsoft Teams meeting link will be created when it is confirmed.</p>
+                <p className="text-xs font-semibold">This is your official {isImportedGatewayReview(showEventDetails) ? 'Gateway Review' : sessionTypeLabel(showEventDetails.bookingSessionType)} session. Choose a date and time here, and the Microsoft Teams meeting link will be created when it is confirmed.</p>
               </div>
             )}
             {!showEventDetails.timeToBeConfirmed && !showEventDetails.meetingLink && !showEventDetails.syncWarning && showEventDetails.club !== 'Personal' && (

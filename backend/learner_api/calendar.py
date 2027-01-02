@@ -585,7 +585,7 @@ def _mark_imported_review_scheduled(review_id, learner_profile_id, scheduled_dat
             ''',
             [review_pk, learner_profile_id,
              "monthly coaching meeting", "monthly coaching", "mcm",
-             "progress review", "progress review (+ skills radar)"],
+               "progress review", "progress review (+ skills radar)", "gateway review"],
         )
         if cursor.fetchone() is None:
             raise DatabaseError(
@@ -2039,6 +2039,12 @@ def book_calendar_session(request, kind, pk, *, payload=None):
         if len(candidates) != 1:
             return _error("Choose an existing imported Review for this learner. If none are available, refresh the Aptem source data.", 409, code="APTEM_REVIEW_SOURCE_ONLY")
         aptem_target = candidates[0]
+        from coach_api.migrated_reviews import is_gateway_review
+        if is_gateway_review(aptem_target.get("importedReviewType")):
+            from .aptem_review_visibility import ABSENT
+            if (aptem_target.get("organizerManaged")
+                    or (aptem_target.get("importedReview") or {}).get("modernVisibility") == ABSENT):
+                return _error("This Gateway Review is no longer available for self-service scheduling.", 409)
         if getattr(mirror, "lifecycle_status", "") != "active":
             return _error("Only Active learners can schedule programme-cycle sessions.", 400)
         if aptem_target["status"] not in {"not-scheduled", "scheduled"}:

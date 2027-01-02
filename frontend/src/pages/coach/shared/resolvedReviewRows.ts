@@ -1,6 +1,6 @@
 import type { CoachCalendarEvent, CoachCalendarStatus } from './calendarEvents';
 import { canJoinMeeting, eventIdentity, hasScheduledSlot } from './calendarEvents';
-import { reviewCategory } from '@/lib/reviewCategory';
+import { isGatewayReviewType, reviewCategory } from '@/lib/reviewCategory';
 
 export type NormalizedReviewStatus =
   | 'not-scheduled'
@@ -23,6 +23,11 @@ export function isImportedPersonalSupportPlan(event: {
 }) {
   return Boolean((event.reviewSource === 'aptem' || event.aptemReviewId)
     && event.importedReviewType?.trim().toLowerCase() === 'personal support plan');
+}
+
+export function hasFormIndependentBooking(event: CoachCalendarEvent): boolean {
+  return isImportedPersonalSupportPlan(event) || Boolean((event.reviewSource === 'aptem' || event.aptemReviewId)
+    && isGatewayReviewType(event.importedReviewType));
 }
 
 export function canRescheduleReconciledReview(event: Pick<CoachCalendarEvent, 'reviewSource' | 'reconciledReview' | 'calendarEventKey' | 'status'> | null | undefined) {
@@ -72,6 +77,7 @@ export function reviewActionMatrix(event: CoachCalendarEvent): ReviewActionMatri
     (!supportPlan && ['progress-review', 'mcr'].includes(reviewCategory(event))
       && ['not-scheduled', 'scheduled', 'in-progress'].includes(status))
     || (supportPlan && (status === 'not-scheduled' || status === 'scheduled' || supportPlanWithoutTeams))
+    || (isGatewayReviewType(event.importedReviewType) && ['not-scheduled', 'scheduled'].includes(status))
   );
   // The server rechecks attendance and ownership before changing any booking.
   const startedBooking = status === 'in-progress' && ['mcr', 'progress-review'].includes(reviewCategory(event))

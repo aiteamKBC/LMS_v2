@@ -70,6 +70,10 @@ def review_family(source_type):
     return FAMILY_BY_SOURCE_TYPE.get(str(source_type or "").strip().casefold())
 
 
+def is_gateway_review(source_type):
+    return str(source_type or "").strip().casefold() == "gateway review"
+
+
 def booking_event_type(family):
     """Keep template families distinct while sharing existing calendar types."""
     # PSP retains its separate coach-only booking policy.

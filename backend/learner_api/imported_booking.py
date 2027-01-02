@@ -75,10 +75,11 @@ def reserve_imported_booking(candidate, event, expected_slot, *, notes=None, exp
     rather than duplicated.
     """
     from coach_api import views
-    from coach_api.migrated_reviews import initial_local_status, review_family, booking_event_type
+    from coach_api.migrated_reviews import initial_local_status, is_gateway_review, review_family, booking_event_type
     from coach_api.review_reconciliation import read_source, ReconciliationConflict
     from coach_api.review_sources import linked_booking, linked_overlay, ReviewIdentityConflict
     from coach_api import imported_meeting_ownership as meeting_ownership
+    from .aptem_review_visibility import ABSENT, modern_review_state
 
     desired = booking_slot(candidate)
     conflict = views.LearnerCalendarConflict
@@ -110,10 +111,15 @@ def reserve_imported_booking(candidate, event, expected_slot, *, notes=None, exp
                 raise conflict("The imported review booking changed. Refresh before trying again.")
         except (ReviewIdentityConflict, ReconciliationConflict) as exc:
             raise conflict(str(exc)) from exc
+        gateway = is_gateway_review(event.get("importedReviewType"))
+        source_type = source.get("review_type")
+        expected_event_type = booking_event_type(review_family(source_type))
+        if gateway:
+            expected_event_type = "progress-review" if is_gateway_review(source_type) and modern_review_state(source) != ABSENT else None
         if (
             str(source.get("learner_id")) != str(event["learnerId"])
             or f"imported-review:{source.get('aptem_review_id')}" != event["eventKey"]
-            or booking_event_type(review_family(source.get("review_type"))) != record.event_type
+            or expected_event_type != record.event_type
             or source.get("completed_date")
             or not initial_local_status(source.get("status"))
             or record.owner_email.casefold() != candidate.owner_email.casefold()

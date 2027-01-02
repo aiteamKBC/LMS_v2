@@ -1,10 +1,15 @@
 import type { ExpectedReviewBooking, LearnerCalendarEvent } from '@/api/learnerCalendar';
 import type { MeetingAttendance } from '@/api/meetingAttendance';
+import { isGatewayReviewType } from '@/lib/reviewCategory';
 
 export const organizerBookingNotice = 'Contact the Outlook meeting organizer to change this appointment.';
 
 export function isAptemReview(session: Partial<LearnerCalendarEvent>) {
   return session.reviewSource === 'aptem' || Boolean(session.importedReview || session.reviewId);
+}
+
+export function isImportedGatewayReview(session: Pick<LearnerCalendarEvent, 'importedReview'>) {
+  return isGatewayReviewType(session.importedReview?.type);
 }
 
 /** Prefer the server's canonical booking state; retain compatibility with old payloads. */
