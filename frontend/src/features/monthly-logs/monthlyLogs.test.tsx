@@ -51,6 +51,8 @@ function page(path = '/learner/monthly-logs') {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  // The fixtures and coach year selector must share the same calendar year.
+  vi.setSystemTime(new Date('2026-10-15T12:00:00Z'));
   localStorage.clear();
   Object.assign(account, { role: 'learner', subjectId: 7, access: 'learner' });
   vi.mocked(getLogSummary).mockResolvedValue(summary);
@@ -76,7 +78,19 @@ beforeEach(() => {
   vi.mocked(getLogContent).mockResolvedValue({ id: 44, parts: [{ id: 44, title: 'Original material', category: 'Reading',
     url: 'https://example.org/reading', html: null, quiz: null }] });
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+it('labels later approval separately and exposes the original signed pending activity', async () => {
+  const signature = {url:'/original.png',signer_name:'Synthetic signer',signed_at:'2026-10-01'};
+  const snapshot: LogDetail = {...current,signature_id:17,report_revision:'original_signed_capture',
+    student_signature:signature,actual_hours:0,rows:[{...current.rows[0],title:'Original pending activity',accepted:false}]};
+  vi.mocked(getLogMonth).mockResolvedValue({...current,student_signature:signature,
+    report_revision:'current_after_approval',signed_snapshots:[snapshot]});
+  page('/learner/monthly-logs/2026-09');
+  expect(await screen.findByText(/Saved signatures apply only to the original captures/)).toBeInTheDocument();
+  expect(screen.getByText('Original capture signed')).toBeInTheDocument();
+  expect(screen.getByText('Original pending activity')).toBeInTheDocument();
+});
 
 it('does not start overlapping background reads while a monthly log remains open', async () => {
   vi.useFakeTimers();

@@ -63,6 +63,10 @@ export type Activity = {
     quiz_maximum_score: string | null; quiz_passed: boolean | null; quiz_attempt_number: number | null }[];
 };
 export type MonthDetail = MonthState & { rows: Activity[]; snapshot_digest: string;
+  report_revision?: 'current_after_approval' | 'original_signed_capture';
+  signed_snapshots?: MonthDetail[];
+  post_signature_approval_seconds?: number;
+  signature_id?: number;
   profile?: { start_date: string | null; planned_end_date: string | null; first_evidence_date: string | null };
   demo_only?: boolean; provisional?: boolean };
 /** Presentation data shared by retained and current monthly journals. */

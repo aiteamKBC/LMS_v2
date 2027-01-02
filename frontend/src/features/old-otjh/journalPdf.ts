@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type { MonthDetail, Signature, JournalSummary } from './api';
 import { monthLabel } from './report';
+import { exportReportRevisions } from './reportRevisions';
 
 type Color = [number, number, number];
 export type PdfImage = { data: Uint8Array; format: 'PNG' | 'JPEG' };
@@ -59,7 +60,11 @@ function header(doc: jsPDF, report: MonthDetail, assets: JournalPdfAssets, subti
   font(doc, 16, true);
   doc.text('Learner Journal', 63, 13.5);
   font(doc, 8.5, false, colors.muted);
-  doc.text(subtitle, 63, 20);
+  doc.text(report.report_revision === 'original_signed_capture'
+    ? 'Original signed activity capture - unchanged'
+    : report.report_revision === 'current_after_approval'
+      ? 'Current record - subsequent approval; historical signatures do not apply'
+      : subtitle, 63, 20);
   // The legacy feed has no report-level learning topic. Do not substitute an
   // unrelated activity or programme name for that field from the reference.
   doc.setFillColor(...colors.soft);
@@ -194,16 +199,21 @@ function signoff(doc: jsPDF, report: MonthDetail, learner: NonNullable<JournalSu
  * screenshot of the UI or an unsaved signature draft. */
 export function buildJournalPdf(summary: JournalSummary, reports: MonthDetail[], assets: JournalPdfAssets) {
   if (!summary.learner || !reports.length) throw new Error('No learner reports are available to download.');
-  for (const report of reports) {
+  const revisions = exportReportRevisions(reports);
+  for (const report of revisions) {
     for (const signature of [report.student_signature, report.coach_signature]) {
       if (signature && !assets.signatures.has(signature.url)) throw new Error('A saved signature is missing from the PDF. Please try again.');
     }
   }
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
   doc.setProperties({ title: `Learner Journal - ${summary.learner.name}`, author: 'Kent Business College', subject: 'Monthly off-the-job learning record' });
-  for (const [index, report] of [...reports].sort((a, b) => a.month.localeCompare(b.month)).entries()) {
+  for (const [index, report] of [...revisions].sort((a, b) => a.month.localeCompare(b.month)).entries()) {
     if (index) doc.addPage();
-    header(doc, report, assets);
+    header(doc, report, assets, report.report_revision === 'original_signed_capture'
+      ? 'Original signed activity capture - unchanged'
+      : report.report_revision === 'current_after_approval'
+        ? 'Current record - includes changes after signing; historical signatures do not apply'
+        : undefined);
     const profileEnd = profile(doc, summary.learner, report);
     metrics(doc, report, profileEnd + 5);
     activityLog(doc, report, summary.learner, assets, profileEnd + 33);

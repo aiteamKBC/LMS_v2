@@ -165,6 +165,20 @@ export function MonthlyLog({ id, month, summary, base, perspective, workflow, em
     <LearnerInformation summary={summary} data={displayData} actions={!embedded ? <JournalDownloads summary={summary} month={month} disabled={signing.isPending || (data.source === 'lms' && !(data.student_signature && data.coach_signature))} loadMonth={loadMonth} /> : undefined} />
     {displayData.target_warning && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Target hours: Unavailable. {displayData.target_warning}</p>}
     <MonthlyHours data={displayData} />
+    {data.report_revision === 'current_after_approval' && <section className={journal.card} aria-label="Signed report history">
+      <h2>Current record and original signed captures</h2>
+      <p>The current record includes a later approval. Saved signatures apply only to the original captures below, not to the subsequently approved hours.</p>
+      {data.signed_snapshots?.map(snapshot => <details key={snapshot.signature_id}>
+        <summary>Original signed activity capture — {displayDate(snapshot.student_signature?.signed_at || snapshot.coach_signature?.signed_at)}</summary>
+        <MonthlyHours data={snapshot} />
+        <JournalDownloads summary={{ ...summary, months: summary.months.filter(item => item.month === month) }} month={month} disabled={false} loadMonth={async selected => {
+          if (selected !== snapshot.month) throw new Error('Choose this captured month only.');
+          return snapshot;
+        }} />
+        <ActivityLog data={snapshot} contentScope={`signed-capture:${snapshot.signature_id}`}
+          loadContent={rowId => reader ? reader.content(month, rowId) : getLogContent(id, month, rowId, perspective)} />
+      </details>)}
+    </section>}
     <ActivityLog key={sourceRef ?? 'all'} data={displayData} initialSourceRef={sourceRef} onCorrectTime={canCorrectTime ? setCorrectionRow : undefined}
       contentScope={reader?.cacheScope ?? `monthly-logs:${perspective}:${id}`} loadContent={rowId => reader ? reader.content(month, rowId) : mcmWorkflow ? getLogContent(id, month, rowId, perspective, workflowKey) : getLogContent(id, month, rowId, perspective)} />
     {correctionRow && <ManualTimeCorrectionDialog key={`${id}:${month}:${correctionRow.id}`} row={correctionRow} canSave={canCorrectTime} onClose={() => setCorrectionRow(null)}
@@ -183,7 +197,7 @@ export function MonthlyLog({ id, month, summary, base, perspective, workflow, em
               onDraftStart={() => { draftDigest.current ??= data.snapshot_digest; }} onDraftReset={() => { draftDigest.current = null; signing.reset(); }}
               onSave={(blob, capture) => signing.mutate({ blob, capture })} /> : <span>{data.is_open && !mcmWorkflow ? 'Available after month-end' : 'Awaiting signature'}</span>}</td>
           <td data-label="Print name">{item.signature?.signer_name || '—'}</td><td data-label="Date">{displayDate(item.signature?.signed_at)}</td>
-          <td data-label="Status"><RecordBadge tone={item.signature ? 'positive' : 'pending'}>{item.signature ? 'Signed' : data.is_open && !mcmWorkflow ? 'Month in progress' : 'Awaiting signature'}</RecordBadge></td>
+          <td data-label="Status"><RecordBadge tone={item.signature ? 'positive' : 'pending'}>{item.signature ? data.report_revision === 'current_after_approval' ? 'Original capture signed' : 'Signed' : data.is_open && !mcmWorkflow ? 'Month in progress' : 'Awaiting signature'}</RecordBadge></td>
         </tr>)}</tbody>
       </table></div></div>
       <div className={`${journal.signoffFooter} space-y-3`}>

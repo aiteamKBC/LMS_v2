@@ -49,6 +49,11 @@ def selected_targets(owner):
 
 def snapshot(owner, *, now=None):
     """Return a complete, current snapshot or None; zero remains a valid total."""
+    from .late_approval_reports import active
+    if active(owner, repository.query):
+        # Protected historical caches cannot be rewritten to include a later
+        # approval. Use the existing live fallback for this exact receipt only.
+        return None
     using = repository._query_alias.get() or repository.DB
     if not storage_available(using):
         return None

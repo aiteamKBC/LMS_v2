@@ -1,0 +1,12 @@
+{
+  "compact_entry_sha256": {
+    "16d5b5251a670d8ca4c0ac3e73c98930039487cb052e74242d43c3df67debc03": "bd46c0016b3ee368ce651c20821da03631cfe14280b48909747b01c10766405a"
+  },
+  "dev_endpoint": "ep-odd-grass-ab4t9q2o",
+  "entry_sha256": [
+    "bd46c0016b3ee368ce651c20821da03631cfe14280b48909747b01c10766405a"
+  ],
+  "format": 1,
+  "seconds": 5400,
+  "source_proof_sha256": "49668f2f01ef11ffadb80877b7d391798c5c4ae1bd616ba1833e007795f2dc90"
+}

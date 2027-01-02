@@ -66,6 +66,26 @@ class ManualTimeCorrectionTests(SimpleTestCase):
         self.statements = []
         query = patch.object(edits.repository, 'query', side_effect=self.query)
         query.start(); self.addCleanup(query.stop)
+        # PostgreSQL DISTINCT ON/unnest are tested by the real-PG status suites.
+        # Keep this SQLite mutation/rollback suite's status reads on its own ledger.
+        self.enterContext(patch.object(logs, '_canonical_status_rows', side_effect=self.status_rows))
+
+    def status_rows(self, owner, months, *, query=None):
+        result = []
+        columns = {row[1] for row in self.db.execute('PRAGMA Learner.table_info(learner_monthly_signatures)')}
+        for month in months:
+            targets = self.db.execute('''SELECT month_status FROM Learner.learner_monthly_targets
+                WHERE learner_id=? AND report_month=? AND coalesce(programme_profile_id,'')=''
+                AND (programme_id IS NULL OR programme_id IS ?)
+                ORDER BY (programme_id IS ?) DESC,updated_at DESC,id DESC LIMIT 1''',
+                [owner['id'], month, owner.get('programme_id'), owner.get('programme_id')]).fetchone()
+            role = 'signer_role' if 'signer_role' in columns else "'learner'"
+            roles = {row[0] for row in self.db.execute(f'''SELECT {role}
+                FROM Learner.learner_monthly_signatures WHERE learner_id=? AND report_month=?
+                AND review_confirmed=1''', [owner['id'], month])}
+            result.append({'report_month': month, 'month_status': targets[0] if targets else None,
+                           'learner_signed': 'learner' in roles, 'coach_signed': 'coach' in roles})
+        return result
 
     def query(self, sql, params=()):
         self.statements.append(sql)

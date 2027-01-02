@@ -130,7 +130,8 @@ class HomeMonthlyActualsTests(SimpleTestCase):
         credit = dict(componentId='C1', moduleId='M1', occurrenceId='O1', hours=2.5, verifiedSeconds=9000)
         with patch('learner_api.live_session_progress.read_live_credits', return_value=[credit]):
             for saved, expected in [(row, 2.5), (dict(row, attendance_occurrence_id='O2'), 5),
-                                    (dict(row, attendance_module_id='M2'), 5)]:
+                                    (dict(row, attendance_occurrence_id='O2', attendance_module_id='M2'), 5),
+                                    (dict(row, attendance_module_id='M2'), 2.5)]:
                 result = home_progress._assigned_home_hours(home, None, self.owner, ['M1'], [], [saved])
                 self.assertEqual(result['otjh']['actual'], expected)
                 self.assertEqual(result['otjh']['freeCourseActual'], 1.5)

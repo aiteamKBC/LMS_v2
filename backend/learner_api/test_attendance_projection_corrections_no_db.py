@@ -74,7 +74,7 @@ class AttendanceProjectionCorrectionTests(SimpleTestCase):
     def test_catalogue_presence_uses_policy_credit_instead_of_scheduled_duration(self):
         cursor = MagicMock()
         cursor.fetchall.return_value = [('LIVE', 'M', 'Synthetic session', 'O',
-                                        datetime(2026, 1, 1, tzinfo=timezone.utc), 8000)]
+                                        datetime(2026, 1, 1, tzinfo=timezone.utc), 8000, True)]
         connection = MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
         source = SimpleNamespace(id=11, _case_file_profile=SimpleNamespace(pk=1, enrolment_id=11),

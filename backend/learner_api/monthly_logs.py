@@ -508,6 +508,8 @@ def detail_data(learner, month, *, include_open=False, include_future=False, dem
     if consolidated:
         from .manual_time_corrections import annotate
         report = annotate(learner, report)
+        from .late_approval_reports import separate_captures
+        report = separate_captures(learner, report, query=old_repo.query, month_state=month_state)
     return report
 
 

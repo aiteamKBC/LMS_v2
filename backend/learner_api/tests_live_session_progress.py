@@ -40,6 +40,37 @@ class LiveSessionProgressTests(SimpleTestCase):
         return project_live_credits([component()] if components is None else components,
                                     [lecture()] if register is None else register, now=NOW)
 
+    def test_saved_parallel_completes_once_without_hours_or_ksb_evidence(self):
+        row = lecture(attendance_status='absent',raw_attendance_status='absent',attended_seconds=0,
+            resolved_attendance_status='present',effective_attendance=1,effective_attendance_status='made_up',
+            attendance_basis='parallel_delivery',recovery_occurrence_id='ALTERNATIVE')
+        before = deepcopy(row)
+        credits = self.credits(register=[row])
+        self.assertEqual(len(credits),1)
+        self.assertEqual(credits[0]['hours'],0)
+        self.assertTrue(credits[0]['_catalogueCompletionOnly'])
+        progress = supplement_component_progress([],credits)
+        self.assertEqual(progress[0]['reportedTime'],'0 minutes')
+        self.assertEqual(progress[0]['ksbs'],[])
+        self.assertEqual(supplement_component_progress(progress,credits),progress)
+        metrics = {'M1':{'hours':{'actual':2.5}}}
+        self.assertEqual(supplement_module_hours(metrics,[{'component_ref':'C1','actual_seconds':9000,'accepted':True}],credits),metrics)
+        self.assertEqual(row,before)
+
+    def test_unverified_or_other_recovery_does_not_gain_parallel_completion(self):
+        row = lecture(attendance_status='absent',raw_attendance_status='absent',attended_seconds=0,
+            resolved_attendance_status='present',effective_attendance=1,effective_attendance_status='made_up',
+            attendance_basis='parallel_delivery',recovery_occurrence_id='ALTERNATIVE')
+        for changes in ({'resolved_attendance_status':'absent'},{'recovery_occurrence_id':None},
+                        {'attendance_basis':'covered_missed'},{'occurrence_status':'cancelled'},
+                        {'effective_attendance':0}):
+            with self.subTest(changes=changes):self.assertEqual(self.credits(register=[row|changes]),[])
+
+    def test_parallel_label_does_not_reduce_independent_original_presence_credit(self):
+        row=lecture(resolved_attendance_status='present',attendance_basis='parallel_delivery',
+                    recovery_occurrence_id='ALTERNATIVE')
+        self.assertEqual(self.credits(register=[row])[0]['hours'],LIVE_SESSION_CREDIT_MINUTES/60)
+
     def test_threshold_grants_full_lecture_hours_not_participant_duration(self):
         for seconds in (0, 180, 181, 7200, 8000):
             with self.subTest(seconds=seconds):
@@ -250,7 +281,7 @@ class LiveSessionProgressTests(SimpleTestCase):
 
     def test_catalogue_reader_batches_saved_shared_register_without_full_lecture_register(self):
         cursor = MagicMock()
-        cursor.fetchall.return_value = [('C1', 'M1', 'Synthetic live session', 'O1', NOW, 7200)]
+        cursor.fetchall.return_value = [('C1', 'M1', 'Synthetic live session', 'O1', NOW, 7200, True)]
         connection = MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
         source = SimpleNamespace(
@@ -333,7 +364,7 @@ class LiveSessionProgressTests(SimpleTestCase):
         manual = {'componentId': 'C1', 'moduleId': 'M1', 'hours': 2.5, 'title': 'Live',
                   'submittedAt': NOW.isoformat(), 'timeTrackingSource': 'manual_attendance'}
         cursor = MagicMock()
-        cursor.fetchall.return_value = [('C1', 'M1', 'Synthetic live session', 'O1', NOW, 7200)]
+        cursor.fetchall.return_value = [('C1', 'M1', 'Synthetic live session', 'O1', NOW, 7200, True)]
         connection = MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
         source = SimpleNamespace(id=7, _case_file_profile=SimpleNamespace(pk=70, enrolment_id=7),

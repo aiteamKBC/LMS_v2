@@ -166,7 +166,9 @@ def apply_ksb_metrics(payload, records, read, table, connection):
     payload['learnerKsbConsumption'] = consumed
     payload['ksbAchievement'] = scope_ksb_achievement(
         coverage, consumed, learners, {'scopeKsbWeights': dict(scope_weights)},
-        {learner['id']: {'ksbWeights': dict(expected[learner['id']])} for learner in learners},
+        {learner['id']: {'ksbWeights': dict(expected[learner['id']]),
+                        'state': 'ready' if current_components[str(learner['id'])] else 'missing'}
+         for learner in learners},
     )
     payload['ksbAchievement']['historicalAchievedWeightTotal'] = sum(row['historicalConsumedWeightTotal'] for row in consumed)
     payload['ksbAchievement']['unallocatedPlannedWeightTotal'] = sum(row['unallocatedPlannedWeight'] for row in consumed)

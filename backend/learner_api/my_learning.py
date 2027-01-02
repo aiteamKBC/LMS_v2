@@ -676,6 +676,12 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
     retained_transfer = approved_retained_components(metadata.get('progress_transfers', []), current_module_ids)
     native['retiredQuizComponents'] = [*components[native_component_count:], *retained_transfer]
     components = [*components, *retained_transfer]
+    ksb_completion = {}
+    if native.get('_ksb_completion_only'):
+        ksb_native = {**native, 'componentProgress': native['_ksb_component_progress']}
+        ksb_native.pop('_completion', None)
+        ksb_completion = {c['componentId']: native_done(c, ksb_native) for c in components
+                          if c.get('componentId') in native['_ksb_completion_only']}
     by_id = {}
     for course in courses:
         ref = str(course['source_course_ref'])
@@ -828,7 +834,7 @@ def assemble_cards(native, current, courses, definitions, done, started, hours, 
             # attempt with no completed components yet (0% is not "Upcoming").
         if ksb_mappings is not None:
             from .my_learning_ksbs import card_ksb_progress
-            subject['ksbProgress'] = card_ksb_progress(items, ksb_mappings)
+            subject['ksbProgress'] = card_ksb_progress(items, ksb_mappings, completion_overrides=ksb_completion)
         if include_activity_items:
             # Recorded course hours, excluding pending transfer and demo summaries.
             # Keep the ordinary card's presentation unchanged.
@@ -963,6 +969,14 @@ def load_context(source, owner, subject_id=None, *, purpose='catalogue', records
         credits = catalogue_live_credits(
             source, sorted(resolved['live_credit_components'], key=lambda c:c['componentId']),
         ) if subject_id is None and purpose == 'catalogue' else []
+    completion_only = {credit['componentId'] for credit in credits if credit.get('_catalogueCompletionOnly')}
+    if completion_only:
+        # Restoring a saved parallel attendance badge must not grant new KSB
+        # points. Retain the existing completion evidence for that calculation,
+        # including independent submissions and manual/provider credits.
+        native['_ksb_completion_only'] = completion_only
+        native['_ksb_component_progress'] = supplement_component_progress(
+            native['componentProgress'], [credit for credit in credits if not credit.get('_catalogueCompletionOnly')])
     native['componentProgress'] = supplement_component_progress(native['componentProgress'], credits)
     from .progress_transfer_store import read_state
     transfers = read_state(source.pk)['items'] if owner.get('progress_transfer_active') else []

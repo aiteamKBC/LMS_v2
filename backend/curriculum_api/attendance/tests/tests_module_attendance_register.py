@@ -1,6 +1,7 @@
 """Real read SQL against synthetic SQLite data; no application database."""
 from copy import deepcopy
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 import sqlite3
 from unittest.mock import patch
 
@@ -17,6 +18,7 @@ class ModuleAttendanceRegisterTests(SimpleTestCase):
     def setUp(self):
         self.db = sqlite3.connect(':memory:')
         self.db.row_factory = sqlite3.Row
+        self.db.create_function('london_day', 1, lambda value: datetime.fromisoformat(value.replace('Z','+00:00')).astimezone(ZoneInfo('Europe/London')).date().isoformat() if value else None)
         self.addCleanup(self.db.close)
         self.db.executescript('''
             CREATE TABLE live_sessions (id text PRIMARY KEY,module_catalogue_id text,status text);
@@ -37,11 +39,21 @@ class ModuleAttendanceRegisterTests(SimpleTestCase):
                 ('O2','S1',2,'2026-10-21T08:00:00Z','2026-10-21T10:00:00Z','completed'),
                 ('FOREIGN','OTHER',1,'2026-10-14T08:00:00Z','2026-10-14T10:00:00Z','completed');
         ''')
+        self.db.execute("ALTER TABLE live_sessions ADD COLUMN module_title text DEFAULT 'Synthetic module'")
+        self.db.executescript("CREATE TABLE modules(module_catalogue_id text,title text); INSERT INTO modules VALUES ('M1','Synthetic module'),('M2','Other module');")
         self.plan = [{'learnerId': 11, 'componentId': 'C1', 'componentType': 'live_session'}]
         self.components = {'C1': {'id': 'C1', 'type': 'live_session',
                                   'settings_json': {'teamsOccurrenceId': 'O1'}}}
 
     def read(self, sql, params=()):
+        from learner_api.attendance_otjh import SIGNED_ATTENDANCE_CAPTURE_SQL
+        # The fixture stores small complete captures. Keeping that JSON intact
+        # is equivalent to the production SQL's payload-reduction projection;
+        # the real merge/protection logic still evaluates it.
+        sql = sql.replace(SIGNED_ATTENDANCE_CAPTURE_SQL, 's.signature_data')
+        sql = sql.replace("(o.scheduled_start AT TIME ZONE 'Europe/London')::date", 'london_day(o.scheduled_start)')
+        for schema in ('"Learner".', '"Audit".', 'curriculum.'):
+            sql = sql.replace(schema, '')
         return [dict(row) for row in self.db.execute(sql.replace('%s', '?'), params).fetchall()]
 
     @staticmethod
@@ -76,11 +88,18 @@ class ModuleAttendanceRegisterTests(SimpleTestCase):
         self.db.execute("INSERT INTO learner_monthly_signatures VALUES (11,'2026-10','{}',1,'2026-11-01',1)")
         record = {'id': 5, 'learner_id': 11, 'component_ref': 'C1', 'module_ref': 'M1',
                   'kind': 'component', 'accepted': True, 'actual_seconds': 7200, 'reporting_month': '2026-10'}
+        saved_record = deepcopy(record)
+        signed_database = list(self.db.iterdump())
         payload = self.enrich([record])
         row = payload['learnerActivityPlan'][0]
         self.assertEqual(row['displayStatus'], 'completed')
         self.assertNotIn('creditedOtjh', row['registerAttendance'])
-        self.assertEqual(payload['moduleProgressOtjh']['achievedTotal'], 2)
+        self.assertEqual(payload['activityLogOtjh']['achievedTotal'], 2)
+        # The shared current attendance projection is 2.5h, whereas the saved
+        # allocation and signed capture retain their exact historical values.
+        self.assertEqual(payload['moduleProgressOtjh']['achievedTotal'], 2.5)
+        self.assertEqual(record,saved_record)
+        self.assertEqual(list(self.db.iterdump()),signed_database)
 
     def test_other_profile_module_occurrence_and_wrong_series_do_not_supply_attendance(self):
         self.register(learner=111)  # Enrolment/profile numbers are independent.
@@ -155,6 +174,14 @@ class ModuleAttendanceRegisterTests(SimpleTestCase):
     def enrich(self, records=(), overrides=(), learner_type='commercial'):
         learner_ids = sorted({row['learnerId'] for row in self.plan})
         def read(sql, params=()):
+            if sql.lstrip().startswith('WITH selected AS'):
+                return list(records)
+            if 'a.source_key AS kbc_attendance_key,c.settings_json,c.type AS activity_type' in sql:
+                return [{**row,'settings_json':self.components.get(row.get('component_ref'),{}).get('settings_json',{}),
+                         'activity_type':self.components.get(row.get('component_ref'),{}).get('type')}
+                        for row in records]
+            if 'SELECT id,module_catalogue_id,settings_json,status FROM curriculum.components' in sql:
+                return [{**row,'module_catalogue_id':'M1','status':'active'} for row in self.components.values()]
             if 'learner_monthly_signatures' in sql or 'learner_monthly_targets' in sql:
                 return self.read(sql, params)
             if 'FROM "live_session_occurrences"' in sql:

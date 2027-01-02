@@ -62,7 +62,9 @@ class VerifiedMonthAllocationTests(unittest.TestCase):
         self.assertFalse(self.matches(partial))
 
     def test_absent_policy_preserves_behavior_and_invalid_policy_fails(self):
-        with TemporaryDirectory() as folder, patch.object(policy,'POLICY_PATH',Path(folder)/'policy.json'):
+        with TemporaryDirectory() as folder, \
+             patch.object(policy,'POLICY_PATH',Path(folder)/'policy.json'), \
+             patch.object(policy,'ADDITIONAL_POLICY_PATH',Path(folder)/'additional.json'):
             policy.installed_policy.cache_clear()
             self.assertEqual(policy.installed_policy(), {})
             policy.POLICY_PATH.write_text(json.dumps({'entry_sha256':[]}),encoding='utf-8')

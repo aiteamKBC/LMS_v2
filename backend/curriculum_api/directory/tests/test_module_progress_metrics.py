@@ -13,9 +13,29 @@ class ModuleProgressMetricsTests(SimpleTestCase):
     def setUp(self):
         self.db = sqlite3.connect(':memory:')
         self.db.row_factory = sqlite3.Row
+        self.db.create_function('btrim', 1, lambda value: value.strip() if value is not None else None)
         self.addCleanup(self.db.close)
         self.db.executescript('''
+            ATTACH DATABASE ':memory:' AS Learner;
+            ATTACH DATABASE ':memory:' AS curriculum;
             CREATE TABLE learner_progress_ksbs (progress_id integer,position integer,ksb_code text,weight numeric);
+            CREATE TABLE Learner.learner_progress_entries
+                (id integer primary key,learner_id integer,deleted_at text,free_course_ref text,free_component_ref text);
+            CREATE TABLE Learner.learners (id integer primary key,programme_id text,standard_ref text,standard_version text);
+            INSERT INTO Learner.learners VALUES (1,'P1',NULL,NULL),(2,'P1',NULL,NULL);
+            CREATE TABLE curriculum.programmes (programme_id text,standard_ref text,standard_version text);
+            INSERT INTO curriculum.programmes VALUES ('P1','ST-SYNTHETIC','1.0');
+            CREATE TABLE curriculum.ksb_standard_versions (standard_ref text,standard_version text);
+            INSERT INTO curriculum.ksb_standard_versions VALUES ('ST-SYNTHETIC','1.0');
+            CREATE TABLE curriculum.ksb_standard_definitions
+                (id integer primary key,standard_ref text,standard_version text,ksb_code text,ksb_description text,ksb_type text);
+            INSERT INTO curriculum.ksb_standard_definitions VALUES
+                (101,'ST-SYNTHETIC','1.0','K1','Synthetic knowledge','knowledge'),
+                (102,'ST-SYNTHETIC','1.0','S1','Synthetic skill','skill');
+            CREATE TABLE Learner.ksb_learner_progress
+                (progress_id integer,position integer,standard_ksb_id integer,classification text,weight numeric,
+                 weight_class text,source_type text,source_id text,mapping_status text,is_excluded boolean,
+                 legacy_definition_snapshot text,exclusion_reason text,exclusion_metadata text);
             CREATE TABLE learning_reflection_submissions (id integer,learner_id text,learner_kind text,
                 component_ref text,status text,actual_time_hours numeric,submitted_at text,activity_type text);
         ''')
@@ -38,6 +58,16 @@ class ModuleProgressMetricsTests(SimpleTestCase):
                 'module_ref': 'M1', 'accepted': True, 'passed': None, 'actual_seconds': 600, **values}
 
     def calculate(self, records):
+        # Seed the canonical relations from this fixture's compact mapping input.
+        # The real official-standard eligibility SQL is exercised below.
+        self.db.execute('DELETE FROM Learner.learner_progress_entries')
+        self.db.executemany('INSERT INTO Learner.learner_progress_entries VALUES (?,?,?,?,?)',
+            [(r['id'], r['learner_id'], r.get('deleted_at'), r.get('free_course_ref'), r.get('free_component_ref')) for r in records])
+        self.db.execute('DELETE FROM Learner.ksb_learner_progress')
+        self.db.execute('''INSERT INTO Learner.ksb_learner_progress
+            SELECT k.progress_id,k.position,d.id,'',k.weight,'','','',
+                CASE WHEN d.id IS NULL THEN 'unresolved' ELSE 'verified' END,false,NULL,NULL,NULL
+            FROM learner_progress_ksbs k LEFT JOIN curriculum.ksb_standard_definitions d ON d.ksb_code=k.ksb_code''')
         metrics.apply_ksb_metrics(self.payload, records, self.read, lambda name: name, self.connection)
         return self.payload['learnerKsbConsumption']
 
@@ -111,6 +141,12 @@ class ModuleProgressMetricsTests(SimpleTestCase):
         self.assertEqual(rows[0]['expectedWeightTotal'], 100)
         self.assertEqual(rows[0]['cappedConsumedWeightTotal'], 0)
         self.assertEqual(rows[0]['unallocatedPlannedWeight'], 510)
+
+    def test_missing_learner_plan_keeps_scope_denominator_unavailable(self):
+        self.payload['learnerActivityPlan'] = [row for row in self.payload['learnerActivityPlan'] if row['learnerId'] == 1]
+        self.calculate([])
+        self.assertIsNone(self.payload['ksbAchievement']['expectedWeightTotal'])
+        self.assertIsNone(self.payload['ksbAchievement']['progressPercentage'])
 
     def test_postgres_snapshot_read_binds_one_array_instead_of_one_parameter_per_attempt(self):
         from unittest.mock import Mock

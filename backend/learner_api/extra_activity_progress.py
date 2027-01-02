@@ -183,7 +183,8 @@ def _existing_progress(cursor, activity):
     return rows[0] if rows else None
 
 
-def sync_locked_activity(cursor, activity, owner):
+def sync_locked_activity(cursor, activity, owner, *, verified_late_approval=None,
+                         verified_allocation_install=None):
     """Synchronize one already locked Extra Activity inside the caller transaction."""
     if int(owner['id']) != int(activity['learner_id']) or owner.get('learner_type') != activity.get('learner_kind'):
         raise ServiceError('The canonical learner identity needs review.',
@@ -213,7 +214,20 @@ def sync_locked_activity(cursor, activity, owner):
     counted_change = approved and (existing is None or existing.get('accepted') is not True
         or int(existing.get('actual_seconds') or 0) != seconds or existing.get('reporting_month') != month)
     counted_change = counted_change or bool(existing and existing.get('accepted') is True and not approved)
-    if counted_change:
+    if (verified_late_approval is None) != (verified_allocation_install is None):
+        raise ServiceError('Historical approval and private allocation installer must be paired.',
+                           'historical_approval_conflict', 409)
+    if verified_late_approval is not None:
+        if not callable(verified_allocation_install):
+            raise ServiceError('Private allocation installer is required.',
+                               'historical_approval_conflict', 409)
+        # Private one-off Dev repair only. Never pass this from an HTTP request.
+        if not counted_change or not approved or existing is not None:
+            raise ServiceError('Historical approval requires a new exact Progress identity.',
+                               'historical_approval_conflict', 409)
+        from .verified_milena_late_approval import verify_locked_new_approval
+        verify_locked_new_approval(cursor, activity, owner, seconds, month, verified_late_approval)
+    elif counted_change:
         from .manual_time_corrections import require_open_month
         protected = {month}
         if existing and existing.get('reporting_month'):
@@ -301,6 +315,10 @@ def sync_locked_activity(cursor, activity, owner):
                                'record_changed', 409)
         changed = True
 
+    if verified_late_approval is not None:
+        # The exact identity must be installed before the real native refresh.
+        from .verified_milena_late_approval import install_before_refresh
+        install_before_refresh(cursor, progress_id, verified_allocation_install)
     if changed:
         from .progress_cache import bump_learners
         bump_learners([activity['learner_id']])

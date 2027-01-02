@@ -1,6 +1,7 @@
 import { getMonth, type MonthDetail, type JournalSummary } from './api';
 import { monthLabel } from './report';
 import type { JournalPdfAssets, PdfImage } from './journalPdf';
+import { exportReportRevisions } from './reportRevisions';
 
 async function loadImage(url: string, signal?: AbortSignal): Promise<PdfImage> {
   const response = await fetch(url, { credentials: 'same-origin', signal });
@@ -39,7 +40,7 @@ export async function downloadJournal({ summary, months, aptemId, signal, onProg
   }
   signal?.throwIfAborted();
   onProgress?.('Preparing PDF and saved signatures…');
-  const signatureUrls = [...new Set(reports.flatMap(report => [report.student_signature?.url, report.coach_signature?.url]).filter((url): url is string => Boolean(url)))];
+  const signatureUrls = [...new Set(exportReportRevisions(reports).flatMap(report => [report.student_signature?.url, report.coach_signature?.url]).filter((url): url is string => Boolean(url)))];
   const assets: JournalPdfAssets = { logo: await loadImage(`${import.meta.env.BASE_URL}assets/kbc-logo.png`, signal), signatures: new Map() };
   for (let index = 0; index < signatureUrls.length; index += 3) {
     const batch = await Promise.all(signatureUrls.slice(index, index + 3).map(async url => [url, await loadImage(url, signal)] as const));

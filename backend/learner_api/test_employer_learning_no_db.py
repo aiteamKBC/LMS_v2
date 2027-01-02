@@ -249,6 +249,10 @@ class EmployerLearningParityTests(SimpleTestCase):
             stack.enter_context(patch.object(schedule, 'connections', {'enrolment': connection}))
             stack.enter_context(patch.object(dashboard_overview, 'connections', {'enrolment': connection}))
             stack.enter_context(patch.object(dashboard_training, 'connections', {'enrolment': connection}))
+            # This fixture contains only programme modules. Exercise the real
+            # Free Course exclusion reader against an empty synthetic mapping.
+            stack.enter_context(patch('learner_api.dashboard_course_visibility.connections',
+                                     {'enrolment': catalogue_connection()}))
             stack.enter_context(patch.object(employer_learning, 'connections', {'enrolment': catalogue_connection()}))
             for target in ('learner_api.dashboard_overview.module_rows', 'learner_api.dashboard_training.module_rows'):
                 stack.enter_context(patch(target, side_effect=lambda cur, ids: {mid: module_data[mid] for mid in ids}))

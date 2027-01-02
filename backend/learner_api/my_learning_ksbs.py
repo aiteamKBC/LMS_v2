@@ -125,7 +125,7 @@ def read_card_ksb_mappings(owner, native, record_ids):
     return facts
 
 
-def card_ksb_progress(items, mappings):
+def card_ksb_progress(items, mappings, *, completion_overrides=None):
     """Use the plan's rule: one point per activity/code, not per activity.
 
     Repeated codes in one activity count once; another activity has its own
@@ -143,7 +143,8 @@ def card_ksb_progress(items, mappings):
             missing += 1
             continue
         total += len(codes)
-        if item['completed']:
+        achieved = (completion_overrides or {}).get(component.get('componentId'), item['completed']) if component is not None else item['completed']
+        if achieved:
             completed += len(codes)
     if missing:
         return {**unavailable('activity_points_missing'), 'unmappedActivities': missing,

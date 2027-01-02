@@ -14,6 +14,8 @@ from pathlib import Path
 MANIFEST_SHA256 = '46e7366a436056d17ea168085d4b4e021a740c12ce526a180c68fe54c4a4e915'
 DEV_ENDPOINT = 'ep-odd-grass-ab4t9q2o'
 POLICY_PATH = Path(__file__).resolve().parents[1] / '.runtime' / 'verified-month-allocations.json'
+ADDITIONAL_POLICY_PATH = POLICY_PATH.with_name('verified-month-allocations-extra-20270102.json')
+ADDITIONAL_POLICY_SHA256 = '416f3611895d68766ea3fb0aa4b14f885026d95e9775d21529c9f15a37011d18'
 FIELDS = ('id', 'learner_id', 'kind', 'source_system', 'source_activity_id',
           'source_attempt_key', 'canonical_activity_key', 'actual_seconds',
           'reporting_month', 'submitted_at', 'declared_completed_at')
@@ -41,9 +43,33 @@ def identity_digest(entry, *, compact=False):
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
+def _additional_policy():
+    """Optional, byte-bound, single-record Dev repair; never replace the original manifest."""
+    if not ADDITIONAL_POLICY_PATH.exists():
+        return {}
+    raw = ADDITIONAL_POLICY_PATH.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != ADDITIONAL_POLICY_SHA256:
+        raise ValueError('Invalid additional verified monthly allocation receipt')
+    policy = json.loads(raw)
+    fingerprints = policy.get('entry_sha256', [])
+    projections = policy.get('compact_entry_sha256', {})
+    if (policy.get('format') != 1 or policy.get('dev_endpoint') != DEV_ENDPOINT
+            or policy.get('seconds') != 5400
+            or not isinstance(projections, dict) or len(projections) != 1
+            or not isinstance(fingerprints, list) or len(fingerprints) != 1
+            or set(projections.values()) != set(fingerprints)
+            or any(not isinstance(item, str) or len(item) != 64
+                   or any(char not in '0123456789abcdef' for char in item)
+                   for item in [*fingerprints, *projections])):
+        raise ValueError('Invalid additional verified monthly allocation receipt')
+    return projections
+
+
 @lru_cache(maxsize=1)
 def installed_policy():
     if not POLICY_PATH.exists():
+        if ADDITIONAL_POLICY_PATH.exists():
+            raise ValueError('Original verified monthly allocation policy is required')
         return {}
     policy = json.loads(POLICY_PATH.read_text(encoding='utf-8'))
     fingerprints = policy.get('entry_sha256', [])
@@ -58,7 +84,11 @@ def installed_policy():
                    or any(char not in '0123456789abcdef' for char in item)
                    for item in [*fingerprints, *projections])):
         raise ValueError('Invalid verified monthly allocation policy')
-    return projections
+    additional = _additional_policy()
+    if (set(projections) & set(additional)
+            or set(projections.values()) & set(additional.values())):
+        raise ValueError('Verified monthly allocation receipt overlaps the original manifest')
+    return {**projections, **additional}
 
 
 def preserves_stored_month(entry):

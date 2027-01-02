@@ -40,6 +40,21 @@ function pdfText(doc: ReturnType<typeof buildJournalPdf>) {
 }
 
 describe('learner journal PDF', () => {
+  it('exports current approval separately from the unchanged signed pending capture', () => {
+    const signature = {url:'/original.png',signer_name:'Original synthetic signer',signed_at:'2026-10-31'};
+    const original: MonthDetail = {...month,report_revision:'original_signed_capture',student_signature:signature,
+      actual_hours:0,rows:[{...month.rows[0],title:'Original pending activity',actual_hours:9,accepted:false}]};
+    const current: MonthDetail = {...month,report_revision:'current_after_approval',student_signature:signature,
+      actual_hours:9,rows:[{...month.rows[0],title:'Current approved activity',actual_hours:9,accepted:true}],signed_snapshots:[original]};
+    const content = pdfText(buildJournalPdf(summary,[current],{...assets,signatures:new Map([['/original.png',assets.logo]])}));
+    expect(content).toContain('historical signatures do not apply');
+    expect(content).toContain('Original signed activity capture');
+    expect(content).toContain('Original pending activity');
+    expect(content).toContain('Current approved activity');
+    expect(content.match(/Original synthetic signer/g)).toHaveLength(1);
+    expect(original.rows[0].accepted).toBe(false);
+    expect(() => buildJournalPdf(summary,[{...current,signed_snapshots:[]}],assets)).toThrow('original signed capture is unavailable');
+  });
   it('exports saved hours, KSBs and acceptance with a separate sign-off page', () => {
     const doc = buildJournalPdf(summary, [month], assets);
     const content = pdfText(doc);

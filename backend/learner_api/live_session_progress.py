@@ -63,7 +63,14 @@ def project_live_credits(components, register, *, now=None):
         seconds = max(0, float(row.get('attended_seconds') or 0))
         resolved = row.get('resolved_attendance_status') == 'present'
         provider_verified = bool(row.get('attendance_report_id')) and (seconds > 180 or row.get('attended') is True)
-        if not counted or status != 'present' or raw != 'present' or not (resolved or provider_verified):
+        # A saved canonical parallel decision keeps the missed original's raw
+        # absence. It supplies completion only: its accepted time already belongs
+        # to the canonical ledger, and must not be credited again by detail reads.
+        parallel_completion = (raw in {'absent', 'unmarked'} and resolved
+            and row.get('attendance_basis') == 'parallel_delivery'
+            and bool(row.get('recovery_occurrence_id')))
+        if not counted or status != 'present' or (not parallel_completion
+                and (raw != 'present' or not (resolved or provider_verified))):
             continue
         start, end = row.get('scheduled_start'), row.get('scheduled_end')
         if start is None or end is None:
@@ -76,8 +83,10 @@ def project_live_credits(components, register, *, now=None):
             continue
         result.append({'componentId': component_id, 'moduleId': component['moduleId'],
                        'title': component.get('title') or row.get('session_title') or 'Live session',
-                       'occurrenceId': occurrence, 'hours': LIVE_SESSION_CREDIT_MINUTES / 60,
-                       'verifiedSeconds': seconds, 'submittedAt': end.isoformat()})
+                       'occurrenceId': occurrence, 'hours': 0 if parallel_completion else LIVE_SESSION_CREDIT_MINUTES / 60,
+                       'verifiedSeconds': seconds, 'submittedAt': end.isoformat(),
+                       **({'timeTrackingSource': 'parallel_attendance_completion', '_catalogueCompletionOnly': True}
+                          if parallel_completion else {})})
     return result
 
 
@@ -259,6 +268,9 @@ def read_catalogue_live_credits(source, components):
         # An additional week meeting owns its own one-off series (session 1),
         # as the resolved learner components describe it; the inherited module
         # occurrence/number must not decide that card's attendance.
+        # A saved parallel outcome is resolved attendance at an equivalent
+        # delivery. Its provenance is owned by the canonical register writer;
+        # the missed original must keep its raw duration/report unchanged.
         cur.execute(f'''WITH RECURSIVE requested_components AS (
             SELECT c.id,c.module_catalogue_id,c.title,c.settings_json,
                    CASE WHEN extra.additional THEN NULL
@@ -291,7 +303,9 @@ def read_catalogue_live_credits(source, components):
               AND NOT m.teams_shared_source_module_id=ANY(chain.path)
         ), candidates AS (
             SELECT DISTINCT c.id AS component_id,c.module_catalogue_id AS module_id,
-                   c.title,o.id AS occurrence_id,o.scheduled_end,r.attended_seconds
+                   c.title,o.id AS occurrence_id,o.scheduled_end,r.attended_seconds,
+                   (r.attended_seconds>180 AND coalesce(r.attendance_report_id,'')<>''
+                    AND r.attendance_report_id=o.attendance_report_id) AS provider_verified
             FROM requested_components c
             JOIN module_chain chain ON chain.target_module_id=c.module_catalogue_id
             JOIN curriculum.live_sessions s ON s.module_catalogue_id=chain.owner_module_id
@@ -314,9 +328,15 @@ def read_catalogue_live_credits(source, components):
                     AND (c.series_ref IS NULL OR c.series_ref=s.id)
                 )
             )
-              AND r.attendance_status='present' AND r.attended_seconds>180
-              AND coalesce(r.attendance_report_id,'')<>''
-              AND r.attendance_report_id=o.attendance_report_id
+              AND r.attendance_status='present'
+              AND (
+                  (r.attended_seconds>180
+                   AND coalesce(r.attendance_report_id,'')<>''
+                   AND r.attendance_report_id=o.attendance_report_id)
+                  OR (r.attendance_basis='parallel'
+                      AND nullif(btrim(r.parallel_source_occurrence_id),'') IS NOT NULL
+                      AND nullif(btrim(r.parallel_source_module_id),'') IS NOT NULL)
+              )
               AND o.scheduled_end<=CURRENT_TIMESTAMP
               AND lower(btrim(o.status)) NOT IN
                   ('cancelled','canceled','deleted','failed','superseded')
@@ -329,7 +349,8 @@ def read_catalogue_live_credits(source, components):
             HAVING count(*)=1
         )
         SELECT candidate.component_id,candidate.module_id,candidate.title,
-               candidate.occurrence_id,candidate.scheduled_end,candidate.attended_seconds
+               candidate.occurrence_id,candidate.scheduled_end,candidate.attended_seconds,
+               candidate.provider_verified
         FROM candidates candidate
         JOIN unique_candidates unique_candidate
           ON unique_candidate.component_id=candidate.component_id
@@ -342,7 +363,8 @@ def read_catalogue_live_credits(source, components):
             'title': title or 'Live session', 'occurrenceId': str(occurrence_id),
             'hours': LIVE_SESSION_CREDIT_MINUTES / 60, 'verifiedSeconds': max(0, float(seconds or 0)),
             'submittedAt': ended.isoformat(),
-        } for component_id, module_id, title, occurrence_id, ended, seconds in cur.fetchall()]
+            **({'_catalogueCompletionOnly': True} if not provider_verified else {}),
+        } for component_id, module_id, title, occurrence_id, ended, seconds, provider_verified in cur.fetchall()]
 
     states, manual = read_manual_live_credits(source, live)
     return [credit for credit in verified

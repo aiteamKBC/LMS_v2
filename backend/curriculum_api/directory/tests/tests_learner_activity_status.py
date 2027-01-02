@@ -1,6 +1,7 @@
 """Real SQL/rollback tests in a private in-memory SQLite database. No live DB."""
 import importlib
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -22,9 +23,11 @@ class ActivityStatusTests(SimpleTestCase):
         self.db.executescript('''
             ATTACH DATABASE ':memory:' AS Audit;
             CREATE TABLE Created_users (id integer primary key);
-            CREATE TABLE learners (id integer primary key);
+            CREATE TABLE learners (id integer primary key,enrolment_id integer,programme_id text);
             INSERT INTO Created_users VALUES (91);
-            INSERT INTO learners VALUES (1);
+            INSERT INTO learners VALUES (1,91,NULL);
+            CREATE TABLE modules (module_catalogue_id text primary key,title text);
+            INSERT INTO modules VALUES ('MOD-1','Module');
             CREATE TABLE learner_progress_entries (
                 id integer primary key autoincrement,learner_id integer,enrolment_id integer,
                 entry_order integer,kind text,module_ref text,module_title text,week_ref text,
@@ -41,8 +44,12 @@ class ActivityStatusTests(SimpleTestCase):
             CREATE TABLE live_session_occurrences (id text,live_session_id text,scheduled_start text,scheduled_end text,status text);
             CREATE TABLE live_session_learner_attendance (occurrence_id text,learner_profile_id integer,attendance_status text);
             CREATE TABLE live_session_attendance (occurrence_id text,email text,total_attendance_seconds integer);
-            CREATE TABLE learner_monthly_targets(learner_id bigint,report_month text,month_status text);
-            CREATE TABLE learner_monthly_signatures (learner_id integer,report_month text,review_confirmed boolean);
+            CREATE TABLE learner_monthly_targets(id integer primary key,learner_id bigint,report_month text,month_status text,
+                programme_profile_id text default '',programme_id text,updated_at text default '2026-01-01',
+                UNIQUE(learner_id,report_month));
+            CREATE TABLE learner_monthly_signatures (learner_id integer,report_month text,review_confirmed boolean,
+                signer_role text default 'learner',source_system text default 'lms',source_ref text default 'lms-monthly:synthetic',
+                monthly_target_id integer,programme_key text default 'lms:91');
             CREATE TABLE manual_month_finalization_events (id integer,learner_id integer,report_month text,event_type text);
             CREATE TABLE monthly_audit_signoffs (learner_id text,report_month text,review_confirmed boolean);
             CREATE TABLE Audit.monthly_audit_signoffs (learner_id text,report_month text,review_confirmed boolean);
@@ -72,7 +79,14 @@ class ActivityStatusTests(SimpleTestCase):
         self.addCleanup(self.db.close)
 
     def query(self, sql, params=()):
-        values = [int(value) if type(value) is bool else value for value in params]
+        values = [json.dumps(value) if isinstance(value, (list,tuple)) else int(value) if type(value) is bool else value for value in params]
+        # PostgreSQL's month-state read, expressed in SQLite's equivalent
+        # array/boolean syntax. This fixture has one target per owner/month,
+        # enforced above, so DISTINCT ON and DISTINCT select the same row.
+        sql = sql.replace('SELECT unnest(%s::text[]) AS report_month', 'SELECT value AS report_month FROM json_each(%s)')
+        sql = sql.replace('DISTINCT ON (report_month)', 'DISTINCT').replace('bool_or(', 'max(')
+        sql = re.sub(r'=\s*ANY\(%s\)', ' IN (SELECT value FROM json_each(%s))', sql)
+        sql = sql.replace('IS NOT DISTINCT FROM', 'IS').replace('IS DISTINCT FROM', 'IS NOT').replace('::text', '')
         cursor = self.db.execute(sql.replace('%s', '?'), values)
         rows = [dict(row) for row in cursor.fetchall()] if cursor.description else []
         for row in rows:
@@ -139,7 +153,7 @@ class ActivityStatusTests(SimpleTestCase):
             with self.assertRaises(ServiceError): self.save({**base,'activityDate':day})
         with self.assertRaises(ServiceError): self.save({**base,'activityDate':'2026-10-01','startedAt':'2026-10-01T10:00:00Z'})
         with self.assertRaises(ServiceError): self.save({**self.payload('not_started'),'activityDate':'2026-10-01'})
-        self.db.execute("INSERT INTO learner_monthly_signatures VALUES (1,'2026-10',true)");self.db.commit()
+        self.db.execute("INSERT INTO learner_monthly_signatures (learner_id,report_month,review_confirmed) VALUES (1,'2026-10',true)");self.db.commit()
         with self.assertRaises(ServiceError) as error: self.save({**base,'activityDate':'2026-10-01'})
         self.assertEqual(error.exception.code,'month_signed')
 
@@ -188,12 +202,12 @@ class ActivityStatusTests(SimpleTestCase):
 
     def test_signed_locked_and_finalized_months_refuse_hours_but_status_reset_is_safe(self):
         self.save(self.payload())
-        self.db.execute("INSERT INTO learner_monthly_signatures VALUES (1,'2026-10',true)"); self.db.commit()
+        self.db.execute("INSERT INTO learner_monthly_signatures (learner_id,report_month,review_confirmed) VALUES (1,'2026-10',true)"); self.db.commit()
         with self.assertRaises(ServiceError) as error: self.save(self.payload())
         self.assertEqual(error.exception.code, 'month_signed')
         self.save(self.payload('not_started'))
         self.db.execute('DELETE FROM learner_monthly_signatures')
-        self.db.execute("INSERT INTO learner_monthly_targets VALUES (1,'2026-10','locked')"); self.db.commit()
+        self.db.execute("INSERT INTO learner_monthly_targets (learner_id,report_month,month_status) VALUES (1,'2026-10','locked')"); self.db.commit()
         with self.assertRaises(ServiceError) as error: self.save(self.payload())
         self.assertEqual(error.exception.code, 'month_locked')
         self.db.execute('DELETE FROM learner_monthly_targets')
@@ -375,16 +389,30 @@ class ActivityStatusTests(SimpleTestCase):
         current = self.native_timer(time_tracking_source='signed_session:input', claimed_seconds=7200, verified_seconds=35)
         rows = [current, self.native_timer(id=2, component_ref='old-c1', actual_seconds=600),
                 self.native_timer(id=3, learner_id=2, verified_seconds=900)]
+        # The canonical shared hour reader requires an explicit module identity;
+        # this fixture represents records loaded for this module, including history.
+        for row in rows:
+            row['module_ref'] = 'MOD-1'
         payload = {'identifier': 'MOD-1', 'otjhAchievement': {'learners': [
             {'learnerId': 1, 'plannedOtjh': 10}, {'learnerId': 2, 'plannedOtjh': 10}]},
             'learnerActivityPlan': [{'learnerId': learner, 'componentId': 'c1', 'componentType': 'reading'} for learner in (1, 2)]}
-        with patch.object(status, 'load_records', return_value=rows), patch.object(status, 'query', return_value=[]) as read, \
+        def canonical_reads(sql, params=()):
+            if sql.lstrip().startswith('WITH selected AS'): return rows
+            if 'SELECT c.id,c.type,c.settings_json' in sql:
+                return [{'id':'c1','type':'reading','settings_json':{}}]
+            if 'SELECT id,enrolment_id,aptem_id,learner_type' in sql:
+                return [{'id': ident, 'enrolment_id':90+ident, 'learner_type':'commercial'} for ident in (1,2)]
+            return []
+        with patch.object(status, 'load_records', return_value=rows), patch.object(status, 'query', side_effect=canonical_reads) as read, \
              patch('learner_api.attendance_otjh.protected_months', return_value={}) as protection:
             status.enrich(payload, None)
-        protection.assert_called_once_with([1], read, status.table)
+        # The batched protection reader must cover both assigned learners.
+        protection.assert_called_once_with([1, 2], read, status.table)
         self.assertEqual(payload['learnerActivityPlan'][0]['logState']['acceptedOtjh'], 2)
-        self.assertEqual([row['achievedOtjh'] for row in payload['moduleProgressOtjh']['learners']], [2, .25])
-        self.assertEqual(payload['moduleProgressOtjh']['achievedTotal'], 2.25)
+        # Whole-module totals include retained work; current work remains 2h/.25h.
+        for row, expected_seconds in zip(payload['moduleProgressOtjh']['learners'], (7200, 900), strict=True):
+            self.assertAlmostEqual((row['achievedOtjh'] - row['historicalOtjh']) * 3600, expected_seconds)
+        self.assertAlmostEqual(payload['moduleProgressOtjh']['achievedTotal'], 2.25 + 600 / 3600)
         self.assertEqual(payload['moduleProgressOtjh']['historicalTotal'], 600 / 3600)
         self.assertIsNone(current['actual_seconds'])
 
@@ -486,6 +514,8 @@ class ActivityStatusTests(SimpleTestCase):
         payload = {'identifier':'MOD-1', 'otjhAchievement':{'learners':[{'learnerId':1,'plannedOtjh':100}]},
             'learnerActivityPlan':[{'learnerId':1,'componentId':f'c{i}','componentType':'reading'} for i in range(100)]}
         def bulk(sql, params=()):
+            if sql.lstrip().startswith('WITH selected AS'): return []
+            if "SELECT 'protected' AS row_kind" in sql: return []
             if 'learner_progress_entries' in sql: return [{'id':1,'learner_id':1,'component_ref':'c0','actual_seconds':3600,'accepted':True}]
             if 'learner_activity_display_overrides' in sql: return [{'learner_id':1,'component_id':'c0','revision':1,'display_status':'not_started'}]
             if 'learners' in sql: return [{'id':1,'coach_email':'coach@example.com'}]
@@ -493,7 +523,13 @@ class ActivityStatusTests(SimpleTestCase):
             return []
         with patch.object(status,'query',side_effect=bulk) as read, patch.object(status,'_accesses_of',return_value={'curriculum'}) as grants:
             status.enrich(payload,self.actor)
-        self.assertEqual(read.call_count,4)
+        # Components, canonical hour facts and attendance are three additional
+        # shared reads. Their number must not grow with the activity count.
+        self.assertEqual(read.call_count,7)
+        single = {**payload, 'learnerActivityPlan':[dict(payload['learnerActivityPlan'][0])]}
+        with patch.object(status,'query',side_effect=bulk) as single_read, patch.object(status,'_accesses_of',return_value={'curriculum'}):
+            status.enrich(single,self.actor)
+        self.assertEqual(single_read.call_count,read.call_count)
         self.assertEqual(grants.call_count,1)
         self.assertEqual(len(payload['learnerActivityPlan']),100)
         self.assertEqual(payload['learnerActivityPlan'][0]['displayStatus'],'not_started')
@@ -572,7 +608,9 @@ class ActivityStatusTests(SimpleTestCase):
                 {'id':2,'learner_id':1,'component_ref':'old-c0','module_ref':'MOD-1','actual_seconds':3600,'accepted':True,'canonical_activity_key':'k0'},
                 {'id':3,'learner_id':1,'component_ref':'old-c9','module_ref':'MOD-1','actual_seconds':1800,'accepted':True,'canonical_activity_key':'k9'}]
         def bulk(sql, params=()):
-            if 'learner_progress_entries' in sql:
+            if sql.lstrip().startswith('WITH selected AS'): return rows
+            if "SELECT 'protected' AS row_kind" in sql: return []
+            if sql.lstrip().startswith('SELECT * FROM "learner_progress_entries"'):
                 self.assertIn('module_ref=%s', sql)
                 self.assertEqual(params[-1], 'MOD-1')
                 return rows
@@ -581,7 +619,11 @@ class ActivityStatusTests(SimpleTestCase):
             return []
         with patch.object(status,'query',side_effect=bulk) as read, patch.object(status,'_accesses_of',return_value={'curriculum'}):
             status.enrich(payload,self.actor)
-        self.assertEqual(read.call_count,4)
+        # Canonical hour reads add component, source, segment and attendance
+        # batches; each remains a single call for all scoped records.
+        self.assertEqual(read.call_count,8)
+        self.assertEqual(sum('WITH selected AS' in call.args[0] for call in read.call_args_list),1)
+        self.assertEqual(sum('learner_activity_reporting_segments' in call.args[0] for call in read.call_args_list),1)
         progress = payload['activityLogProgress']['learners'][0]
         self.assertEqual((progress['completedActivities'], progress['totalActivities']), (1, 2))
         self.assertEqual((progress['earlierRecords'], progress['earlierOtjh']), (1, 0.5))
@@ -720,7 +762,7 @@ class ActivityStatusTests(SimpleTestCase):
 
     def test_attendance_locked_month_is_rejected_before_confirmation_or_override(self):
         payload = self.attendance_payload()
-        self.db.execute("INSERT INTO learner_monthly_targets VALUES (1,'2026-10','locked')"); self.db.commit()
+        self.db.execute("INSERT INTO learner_monthly_targets (learner_id,report_month,month_status) VALUES (1,'2026-10','locked')"); self.db.commit()
         with self.assertRaises(ServiceError) as error: self.save(payload)
         self.assertEqual(error.exception.code, 'month_locked')
         self.assertEqual(self.query('SELECT * FROM learner_progress_entries'), [])
@@ -730,13 +772,19 @@ class ActivityStatusTests(SimpleTestCase):
         payload = {'identifier': 'MOD-1', 'learnerActivityPlan': [
             {'learnerId': 1, 'componentId': f'c{i}', 'componentType': 'live_session'} for i in range(100)]}
         def bulk(sql, params=()):
+            if sql.lstrip().startswith('WITH selected AS'): return []
+            if "SELECT 'protected' AS row_kind" in sql: return []
             if 'learner_monthly_signatures' in sql or 'learner_monthly_targets' in sql: return []
             if 'components' in sql: return [{'id': f'c{i}', 'type': 'live_session', 'settings_json': {'sessionDate': '2026-10-01'}} for i in range(100)]
             if 'learners' in sql: return [{'id': 1, 'coach_email': 'another@example.com'}]
             return []
         with patch.object(status, 'query', side_effect=bulk) as read, patch.object(status, '_accesses_of', return_value={'coach'}):
             status.enrich(payload, self.actor)
-        self.assertEqual(read.call_count, 9)  # Register and signature/lock reads stay batched.
+        self.assertEqual(read.call_count, 11)  # Includes canonical hour and attendance batches.
+        single = {**payload, 'learnerActivityPlan':[dict(payload['learnerActivityPlan'][0])]}
+        with patch.object(status,'query',side_effect=bulk) as single_read, patch.object(status,'_accesses_of',return_value={'coach'}):
+            status.enrich(single,self.actor)
+        self.assertEqual(single_read.call_count,read.call_count)
         self.assertTrue(all(not row['canChangeStatus'] for row in payload['learnerActivityPlan']))
         self.assertTrue(all(row['lectureDate'] == '2026-10-01' for row in payload['learnerActivityPlan']))
 

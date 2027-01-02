@@ -655,7 +655,8 @@ def allocations(entry):
     if entry.get('retake_timing_applied'):
         return [entry]
     from learner_api.verified_month_allocations import preserves_stored_month
-    if preserves_stored_month(entry):
+    from learner_api.verified_milena_late_approval import preserves_late_approval_month
+    if preserves_stored_month(entry) or preserves_late_approval_month(entry):
         return [entry]
     submitted = completion_reporting_instant(entry.get('submitted_at'))
     if not submitted or submitted.strftime('%Y-%m') < '2026-10':

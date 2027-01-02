@@ -10,6 +10,19 @@ from .tests_my_learning_no_db import component, fake_connections, metadata, nati
 
 @patch.object(ksbs, 'connections', fake_connections())
 class MyLearningKsbTests(SimpleTestCase):
+    def test_parallel_badge_keeps_ksb_points_and_independent_completion(self):
+        for independently_completed in (False, True):
+            with self.subTest(independently_completed=independently_completed):
+                content = native([component('LIVE', type='live_session')])
+                original = [{'componentId': 'LIVE', 'kind': 'component'}] if independently_completed else []
+                content['_ksb_completion_only'] = {'LIVE'}
+                content['_ksb_component_progress'] = original
+                content['componentProgress'] = [{'componentId': 'LIVE', 'kind': 'component'}]
+                card = self.cards(content, {'LIVE': {'K1', 'S1'}})[0]
+                self.assertEqual(card['completedActivityCount'], 1)
+                self.assertEqual(card['ksbProgress']['total'], 2)
+                self.assertEqual(card['ksbProgress']['completed'], 2 if independently_completed else 0)
+
     def cards(self, content, mappings):
         meta = metadata()
         meta['current_subjects'] = [{'id': 'M1', 'title': 'One'}, {'id': 'M2', 'title': 'Two'}]

@@ -19,19 +19,24 @@ class BulkManualCompletionTests(SimpleTestCase):
         self.corrections = patch('coach_api.models.CoachAttendanceSourceAdjustment.objects').start()
         self.transaction = patch.object(register.transaction, 'atomic', return_value=nullcontext()).start()
         patch.object(register.router, 'db_for_write', return_value='default').start()
+        self.parallel = patch(
+            'curriculum_api.attendance.application.parallel_attendance_register.reconcile_parallel_attendance',
+            return_value=0).start()
         self.addCleanup(patch.stopall)
 
     def test_bulk_saves_completion_evidence_for_exact_learner_occurrences(self):
         result = register.save_live_attendance({1: 'present', 2: 'absent'}, actor='staff@example.invalid')
         self.assertEqual(result, [1, 2])
         calls = self.corrections.using.return_value.update_or_create.call_args_list
-        self.assertEqual([(c.kwargs['learner_id'], c.kwargs['source_id'], c.kwargs['defaults']['status']) for c in calls],
+        self.assertEqual([(c.kwargs['learner_profile_id'], c.kwargs['source_id'], c.kwargs['defaults']['status']) for c in calls],
                          [(7, 'O1', 'present'), (8, 'O1', 'absent')])
         self.assertEqual(calls[0].kwargs['defaults']['updated_by'], 'staff@example.invalid')
         self.assertEqual(calls[0].kwargs['source'], 'microsoft-teams')
         self.transaction.assert_called_once_with(using='default')
         # Only the final status changes: provider duration/report are evidence.
-        self.assertEqual(set(self.manager.filter.return_value.update.call_args.kwargs), {'attendance_status', 'updated_at'})
+        self.assertEqual(set(self.manager.filter.return_value.update.call_args.kwargs), {'attendance_status', 'attendance_basis', 'updated_at'})
+        self.assertEqual(self.manager.filter.return_value.update.call_args.kwargs['attendance_basis'], 'staff')
+        self.parallel.assert_called_once_with({'O1'}, database='default')
 
     def test_missing_register_record_prevents_all_writes(self):
         with self.assertRaises(LookupError):
@@ -43,7 +48,7 @@ class BulkManualCompletionTests(SimpleTestCase):
         self.rows[1].update(learner_profile_id=7, module_catalogue_id='SHARED')
         register.save_live_attendance({1: 'present', 2: 'absent'})
         calls = self.corrections.using.return_value.update_or_create.call_args_list
-        self.assertEqual([(c.kwargs['learner_id'], c.kwargs['source_id'], c.kwargs['defaults']['status']) for c in calls],
+        self.assertEqual([(c.kwargs['learner_profile_id'], c.kwargs['source_id'], c.kwargs['defaults']['status']) for c in calls],
                          [(7, 'O1', 'present'), (7, 'O1:SHARED', 'absent')])
 
     def test_correction_failure_propagates_inside_the_register_transaction(self):
@@ -62,7 +67,7 @@ class BulkManualCompletionPersistenceTests(SimpleTestCase):
         from django.db import connections
         from coach_api.models import CoachAttendanceSourceAdjustment, CoachManualAttendance
         from curriculum_api.models import ModuleAuthoringComponent, ModuleAuthoringModule
-        from learner_api.models import EnrolmentUser, LearnerProfile
+        from learner_api.models import EnrolmentUser, LearnerProfile, PlacementCoach
         self.tables = [
             ('default', EnrolmentUser, 'manual_completion_enrolments_test'),
             ('default', LearnerProfile, 'manual_completion_profiles_test'),
@@ -77,14 +82,41 @@ class BulkManualCompletionPersistenceTests(SimpleTestCase):
             connection = connections[alias]
             if connection.vendor != 'sqlite' or not connection.is_in_memory_db():
                 self.skipTest('Persistence fixtures require isolated in-memory SQLite.')
+        # Normalized identity models now reference curriculum parents. Provision
+        # their real FK tables too, and flatten schema-qualified names only in
+        # this disposable SQLite fixture. Keep constraints enabled.
+        seen = {(alias, model) for alias, model, _ in self.tables}
+        for alias, model, _ in self.tables:
+            for field in model._meta.local_fields:
+                parent = field.remote_field.model if field.remote_field else None
+                if parent is not None and (alias, parent) not in seen:
+                    seen.add((alias,parent))
+                    self.tables.append((alias,parent,'manual_completion_' + parent._meta.label_lower.replace('.','_') + '_test'))
+        names = {}
         for alias, model, table in self.tables:
+            names.setdefault(model,table)
+        for model, table in names.items():
             patcher = patch.object(model._meta, 'db_table', table)
             patcher.start()
             self.addCleanup(patcher.stop)
+        created = []
+        self.addCleanup(self.drop_tables, created)
+        for alias, model, table in self.tables:
             with connections[alias].schema_editor() as schema:
                 schema.create_model(model)
-            self.addCleanup(self.drop_table, alias, model)
+            created.append((alias,model))
         self.now = datetime(2026, 10, 24, 12, tzinfo=timezone.utc)
+        PlacementCoach.objects.using('default').create(id='synthetic-coach',name='Synthetic coach',
+                                     email='staff@example.invalid',status='active')
+        PlacementCoach.objects.using('default').create(id='synthetic-manual-coach',name='Synthetic manual coach',
+                                     email='coach@example.invalid',status='active')
+        LearnerProfile.objects.using('default').create(id=7,enrolment_id=70,full_name='Synthetic',
+                                      email='synthetic@example.invalid',learner_type='commercial')
+        # Reconciliation is independently tested against real saved registers;
+        # these persistence tests isolate the manual-register transaction.
+        reconcile = patch('curriculum_api.attendance.application.parallel_attendance_register.reconcile_parallel_attendance')
+        reconcile.start()
+        self.addCleanup(reconcile.stop)
         register.LiveSession.objects.create(id='S1', module_catalogue_id='M1',
                                            start_datetime=self.now, organizer_email='staff@example.invalid')
         self.register = register.LiveSessionLearnerAttendance.objects.create(
@@ -103,10 +135,14 @@ class BulkManualCompletionPersistenceTests(SimpleTestCase):
                           'scheduled_end': self.now}]
 
     @staticmethod
-    def drop_table(alias, model):
+    def drop_tables(created):
         from django.db import connections
-        with connections[alias].schema_editor() as schema:
-            schema.delete_model(model)
+        # Check constraints only after the whole disposable graph is removed.
+        # Checking between parent/child drops reports artificial dangling FKs.
+        for alias in dict.fromkeys(alias for alias, model in created):
+            with connections[alias].schema_editor() as schema:
+                for model in reversed([model for item_alias,model in created if item_alias==alias]):
+                    schema.delete_model(model)
 
     def completion(self, profile=None):
         from learner_api.manual_attendance_completion import read_manual_completion
@@ -129,10 +165,10 @@ class BulkManualCompletionPersistenceTests(SimpleTestCase):
         shared = register.LiveSessionLearnerAttendance.objects.create(
             occurrence_id='O1', live_session_id='S1', module_catalogue_id='M2',
             learner_profile_id=7, attendance_status='absent', calculated_at=self.now)
-        register.save_live_attendance({self.register.pk: 'present', shared.pk: 'absent'})
+        register.save_live_attendance({self.register.pk: 'present', shared.pk: 'absent'}, actor='staff@example.invalid')
         self.assertEqual(dict(self.corrections.values_list('source_id', 'status')),
                          {'O1': 'present', 'O1:M2': 'absent'})
-        register.save_live_attendance({shared.pk: 'present'})
+        register.save_live_attendance({shared.pk: 'present'}, actor='staff@example.invalid')
         self.register.refresh_from_db()
         shared.refresh_from_db()
         self.assertEqual((self.register.attendance_status, shared.attendance_status), ('present', 'present'))
@@ -142,7 +178,9 @@ class BulkManualCompletionPersistenceTests(SimpleTestCase):
         from learner_api.live_session_progress import read_live_credits, supplement_module_hours
         register.save_live_attendance({self.register.pk: 'present'}, actor='staff@example.invalid')
         source = SimpleNamespace(pk=70, _case_file_profile=self.profile)
-        with patch('learner_api.attendance_lectures.read_native_occurrences', return_value=self.schedule), \
+        with patch('learner_api.recorded_attendance.saved_delivery_mode', return_value='live'), \
+             patch('learner_api.attendance_otjh.protected_months', return_value={}), \
+             patch('learner_api.attendance_lectures.read_native_occurrences', return_value=self.schedule), \
              patch('learner_api.manual_attendance_completion.timezone.now', return_value=self.now + timedelta(days=1)):
             credits = read_live_credits(source, components=[{'componentId': 'C1', 'moduleId': 'M1', 'type': 'live_session'}], register=[])
         self.assertEqual(len(credits), 1)
