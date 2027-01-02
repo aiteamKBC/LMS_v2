@@ -12,6 +12,7 @@ import {
 import { fetchProgrammes, fetchCohorts, fetchGroups } from '@/api/curriculum';
 import { updateEnrolmentUser } from '@/api/enrolmentUsers';
 import { groupCheckMessage, groupCheckPosition } from '@/api/groupChecks';
+import { useMyLearningCatalogue, type MyLearningCard } from '@/api/myLearning';
 import { fetchFreeProgrammeModules } from '@/lib/curriculumApi';
 import type { FreeCourseAssignment } from '@/api/trainingPlan';
 import { Modal } from './Modal';
@@ -60,12 +61,26 @@ interface FreeCourseOption {
   courseName: string;
   moduleId?: string;
   hours?: number;
+  excludedFromPlan?: boolean;
+  countedAsModule?: boolean;
 }
 
 function freeCoursesEqual(a: FreeCourseAssignment[], b: FreeCourseAssignment[]) {
   const key = (list: FreeCourseAssignment[]) =>
     list.map((f) => f.freeCourseId).sort().join('|');
   return key(a) === key(b);
+}
+
+function catalogueModuleId(card: MyLearningCard) {
+  return card.moduleId ?? (card.id.startsWith('current:') ? card.id.slice('current:'.length) : undefined);
+}
+
+function moduleSource(card: MyLearningCard) {
+  return card.source === 'legacy' || card.importedCourseRef || card.replacementCourseRef ? 'Old LMS' : 'New LMS';
+}
+
+function historicalPlannedHours(card: MyLearningCard) {
+  return card.plannedHours === undefined ? card.planModule?.total_otjh ?? null : card.plannedHours;
 }
 
 interface Props {
@@ -231,6 +246,8 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
 
   // The learner is not placed yet, so the plan below has nothing to draw on.
   const needsPlacement = Boolean(data) && !isPlaced(data!.learner);
+  const learnerKind = data?.learner.id === learnerId ? data.learner.learnerType : undefined;
+  const learningRecord = useMyLearningCatalogue(learnerKind, learnerId, !needsPlacement);
 
   // The three lists cascade the way the directory's own filters do: a cohort
   // belongs to a programme, a group to a cohort. Each is fetched only once the
@@ -272,21 +289,105 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
   const standaloneByModule = useMemo(() => new Map(
     (data?.standaloneCourses ?? []).map(course => [course.moduleId, course]),
   ), [data?.standaloneCourses]);
-  const coreModules = useMemo(() => plan.filter(module => !module.isFreeCourse && !standaloneByModule.has(module.moduleId)), [plan, standaloneByModule]);
-  const additionalModules = useMemo(() => plan.filter(module => module.isFreeCourse || standaloneByModule.has(module.moduleId)), [plan, standaloneByModule]);
+  const recordedFreeByModule = useMemo(() => {
+    const courses = new Map<string, string>();
+    for (const card of learningRecord.data?.modules ?? []) {
+      const moduleId = catalogueModuleId(card);
+      if (moduleId && card.freeCourseId) courses.set(moduleId, card.freeCourseId);
+    }
+    return courses;
+  }, [learningRecord.data]);
+  const { coreModules, additionalModules, moduleAssignments, freeAssignments } = useMemo(() => {
+    const coreModules: LearningPlanModule[] = [];
+    const additionalModules: LearningPlanModule[] = [];
+    const moduleAssignments: LearningPlanModule[] = [];
+    const freeAssignments: LearningPlanModule[] = [];
+    for (const module of plan) {
+      const assignedAsFree = module.isFreeCourse || module.supplementaryFreeCourseId || standaloneByModule.has(module.moduleId);
+      (assignedAsFree ? freeAssignments : moduleAssignments).push(module);
+      // My Learning's classification places the row in the editor. The saved
+      // assignment still supplies the plan commitment and reset behaviour.
+      const showAsFree = assignedAsFree || recordedFreeByModule.has(module.moduleId);
+      (showAsFree ? additionalModules : coreModules).push(module);
+    }
+    return { coreModules, additionalModules, moduleAssignments, freeAssignments };
+  }, [plan, standaloneByModule, recordedFreeByModule]);
   const apprenticeship = (data?.learner.learnerType ?? 'apprenticeship') === 'apprenticeship';
+  const assignedModuleIds = new Set(moduleAssignments.map(module => module.moduleId));
   const displayedFreeCourses: FreeCourseOption[] = [
     ...additionalModules.map(module => {
       const course = standaloneByModule.get(module.moduleId);
-      return { freeCourseId: course?.freeCourseId ?? module.moduleId, moduleId: module.moduleId,
-        courseName: module.moduleTitle, hours: module.hours };
+      return {
+        freeCourseId: module.supplementaryFreeCourseId ?? course?.freeCourseId ?? recordedFreeByModule.get(module.moduleId) ?? module.moduleId,
+        moduleId: module.moduleId,
+        courseName: module.moduleTitle,
+        hours: module.hours ?? undefined,
+        excludedFromPlan: Boolean(module.supplementaryFreeCourseId),
+        countedAsModule: assignedModuleIds.has(module.moduleId),
+      };
     }),
-    ...freeCourses.filter(course => !plan.some(module => standaloneByModule.get(module.moduleId)?.freeCourseId === course.freeCourseId)),
+    ...freeCourses.filter(course => !additionalModules.some(module =>
+      module.supplementaryFreeCourseId === course.freeCourseId || standaloneByModule.get(module.moduleId)?.freeCourseId === course.freeCourseId
+        || recordedFreeByModule.get(module.moduleId) === course.freeCourseId,
+    )),
   ];
+  const { recordedModules, recordedFreeCourses, moduleSources } = useMemo(() => {
+    const cards = learningRecord.data?.modules ?? [];
+    const planEntries = [...plan, ...(data?.plan ?? [])];
+    const assignedIds = new Set(planEntries.map(module => module.moduleId));
+    const isAlreadyAssigned = (card: MyLearningCard) => assignedIds.has(catalogueModuleId(card) ?? '');
+    const assignedFreeIds = new Set([
+      ...freeCourses.map(course => course.freeCourseId),
+      ...(data?.freeCourses ?? []).map(course => course.freeCourseId),
+    ]);
+    for (const module of planEntries) {
+      const freeCourseId = module.supplementaryFreeCourseId ?? standaloneByModule.get(module.moduleId)?.freeCourseId;
+      if (freeCourseId) assignedFreeIds.add(freeCourseId);
+    }
+
+    const programmeCards = cards.filter(card => !card.freeCourseId);
+    const programmeById = new Map(programmeCards.map(card => [card.id, card]));
+    const groupedProgramme = new Map<string, MyLearningCard>();
+    const assignedGroups = new Set<string>();
+    const moduleSources = new Map<string, string>();
+    for (const card of programmeCards) {
+      const moduleId = catalogueModuleId(card);
+      if (moduleId) moduleSources.set(moduleId, moduleSource(card));
+      // The unfiltered My Learning list groups explicitly linked previous learning under its parent.
+      const subject = programmeById.get(card.previousLearningFor ?? '') ?? card;
+      groupedProgramme.set(subject.id, subject);
+      if (isAlreadyAssigned(card)) assignedGroups.add(subject.id);
+    }
+    const recordedModules = [...groupedProgramme.values()].filter(card => !assignedGroups.has(card.id));
+    const recordedFreeCourses = new Map<string, MyLearningCard>();
+    for (const card of cards) {
+      const freeCourseId = card.freeCourseId;
+      if (freeCourseId && !assignedFreeIds.has(freeCourseId) && !isAlreadyAssigned(card)) {
+        recordedFreeCourses.set(freeCourseId, card);
+      }
+    }
+    return { recordedModules, recordedFreeCourses: [...recordedFreeCourses.values()], moduleSources };
+  }, [learningRecord.data, data, plan, freeCourses, standaloneByModule]);
+  const eligibleLinkedModules = [
+    ...(data?.plan ?? []),
+    ...[...(data?.available ?? []), ...(data?.preset ?? [])].filter(module => !module.orphaned),
+  ];
+  const linkedOptionsByCourse = new Map<string, FreeCourseOption>();
+  for (const module of eligibleLinkedModules) {
+    const linkedId = module.supplementaryFreeCourseId ?? recordedFreeByModule.get(module.moduleId);
+    const freeCourseId = module.supplementaryFreeCourseId ?? standaloneByModule.get(module.moduleId)?.freeCourseId ?? linkedId;
+    if (linkedId && freeCourseId && !linkedOptionsByCourse.has(freeCourseId)) {
+      linkedOptionsByCourse.set(freeCourseId, { freeCourseId, moduleId: module.moduleId, courseName: module.moduleTitle });
+    }
+  }
+  const linkedFreeCourseOptions = [...linkedOptionsByCourse.values()];
   const allFreeCourseOptions: FreeCourseOption[] = [
-    ...(data?.standaloneCourses ?? []).filter(course => [...(data?.available ?? []), ...(data?.plan ?? []), ...(data?.preset ?? [])]
-      .some(module => module.moduleId === course.moduleId && !module.orphaned)),
-    ...freeCourseOptions.filter(course => !(data?.standaloneCourses ?? []).some(item => item.freeCourseId === course.freeCourseId)),
+    ...linkedFreeCourseOptions,
+    ...(data?.standaloneCourses ?? []).filter(course => !linkedFreeCourseOptions.some(option => option.freeCourseId === course.freeCourseId || option.moduleId === course.moduleId)
+      && [...(data?.available ?? []), ...(data?.plan ?? []), ...(data?.preset ?? [])]
+        .some(module => module.moduleId === course.moduleId && !module.orphaned)),
+    ...freeCourseOptions.filter(course => ![...(data?.standaloneCourses ?? []), ...linkedFreeCourseOptions]
+      .some(item => item.freeCourseId === course.freeCourseId)),
   ];
 
   // Anything on the programme that isn't already on the plan. Derived from the
@@ -297,7 +398,8 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
     const catalogue = [...data.available, ...data.preset, ...data.plan];
     const seen = new Set<string>();
     const unique = catalogue.filter((m) => {
-      if (seen.has(m.moduleId) || chosen.has(m.moduleId) || m.orphaned || m.isFreeCourse || standaloneByModule.has(m.moduleId)) return false;
+      if (seen.has(m.moduleId) || chosen.has(m.moduleId) || m.orphaned || m.isFreeCourse || m.supplementaryFreeCourseId
+        || standaloneByModule.has(m.moduleId) || recordedFreeByModule.has(m.moduleId)) return false;
       seen.add(m.moduleId);
       return true;
     });
@@ -309,14 +411,21 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
       ? scoped.filter((m) =>
           `${m.moduleTitle} ${m.groupName} ${m.programmeName}`.toLowerCase().includes(q))
       : scoped;
-  }, [data, chosen, search, pickerProgramme, standaloneByModule]);
+  }, [data, chosen, search, pickerProgramme, standaloneByModule, recordedFreeByModule]);
 
   const moduleHours = useMemo(
-    () => coreModules.some(module => module.hours == null) ? null
-      : coreModules.reduce((sum, m) => sum + Number(m.hours), 0),
-    [coreModules],
+    () => moduleAssignments.some(module => module.hours == null) ? null
+      : moduleAssignments.reduce((sum, module) => sum + Number(module.hours), 0),
+    [moduleAssignments],
   );
-  const freeCourseHours = additionalModules.reduce((sum, module) => sum + Number(module.hours || 0), 0);
+  const listedModuleHours = [...coreModules.map(module => module.hours), ...recordedModules.map(historicalPlannedHours)];
+  const knownModuleHours = listedModuleHours.filter(hours => hours != null);
+  const missingModuleHours = listedModuleHours.length - knownModuleHours.length;
+  const knownModuleTotal = knownModuleHours.length > 0 ? knownModuleHours.reduce((sum, hours) => sum + hours, 0) : null;
+  const visibleModuleCount = coreModules.length + recordedModules.length;
+  const visibleFreeCourseCount = displayedFreeCourses.length + recordedFreeCourses.length;
+  const freeCourseHours = freeAssignments.filter(module => !module.supplementaryFreeCourseId)
+    .reduce((sum, module) => sum + Number(module.hours || 0), 0);
 
   // Recurring Reviews the learner attends. Server-generated from the Review
   // Engine, so they do not change as modules are added or removed here — they
@@ -419,7 +528,7 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
 
   const resetToGroup = () => {
     dirtyRef.current = true;
-    if (data) setPlan([...new Map([...data.preset, ...additionalModules].map(module => [module.moduleId, module])).values()]);
+    if (data) setPlan([...new Map([...data.preset, ...freeAssignments].map(module => [module.moduleId, module])).values()]);
   };
 
   /**
@@ -487,7 +596,7 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
       freeDirtyRef.current = false;
       toast.success(
         'Learning plan saved',
-        `${res.totals.moduleCount} module${res.totals.moduleCount === 1 ? '' : 's'} · ${formatHours(res.totals.totalHours)}`,
+        `${formatHours(res.totals.totalHours)} current plan`,
       );
       onSaved?.();
       onClose();
@@ -520,10 +629,10 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
               'A programme, cohort and group decide which modules this plan can hold.'
             ) : (
               <>
-                {coreModules.length} module{coreModules.length === 1 ? '' : 's'}
-                {displayedFreeCourses.length > 0 && ` · ${displayedFreeCourses.length} free course${displayedFreeCourses.length === 1 ? '' : 's'}`}
+                {visibleModuleCount} module{visibleModuleCount === 1 ? '' : 's'}
+                {visibleFreeCourseCount > 0 && ` · ${visibleFreeCourseCount} free course${visibleFreeCourseCount === 1 ? '' : 's'}`}
                 {meetings.length > 0 && ` · ${meetings.length} meeting${meetings.length === 1 ? '' : 's'}`} ·{' '}
-                <strong className="text-foreground-800">{formatHours(totalHours)}</strong> total
+                <strong className="text-foreground-800">{formatHours(totalHours)}</strong> current plan
               </>
             )}
           </span>
@@ -600,7 +709,6 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
           </div>
 
           {error && <p className="text-[12px] text-red-600">{error}</p>}
-
           {readOnly ? (
             <p className="py-6 text-center text-[13px] text-foreground-400">
               This learner has no programme, cohort or group. They are past the stage where the plan
@@ -713,9 +821,26 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
           </div>
 
           {error && <p className="text-[12px] text-red-600">{error}</p>}
+          {learningRecord.loading && <p role="status" className="text-xs text-foreground-500">Loading the learner’s programme record…</p>}
+          {learningRecord.error && (
+            <p role="status" className="text-xs text-foreground-600">
+              Could not load the learner’s programme record.{' '}
+              <button type="button" className="text-primary-600 underline" onClick={learningRecord.refresh}>Retry</button>
+            </p>
+          )}
+          {learningRecord.data?.otjh.planned != null && (
+            <p className="text-xs text-foreground-600">
+              Programme OTJH target <strong>{formatHours(learningRecord.data.otjh.planned)}</strong>
+            </p>
+          )}
 
           {/* The plan itself. */}
-          <div className="rounded-xl border border-foreground-200/60 overflow-hidden">
+          <div
+            role="region"
+            aria-label="Programme modules"
+            tabIndex={0}
+            className="rounded-xl border border-foreground-200/60 overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary-600"
+          >
             <table className="w-full text-[13px]">
               <thead>
                 <tr className="bg-background-100/60 text-left">
@@ -723,12 +848,12 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
                   <th className="py-2 px-3 font-semibold text-foreground-600">Group</th>
                   <th className="py-2 px-3 font-semibold text-foreground-600">Start</th>
                   <th className="py-2 px-3 font-semibold text-foreground-600">End</th>
-                  <th className="py-2 px-3 font-semibold text-foreground-600 text-right">Hours</th>
+                  <th className="py-2 px-3 font-semibold text-foreground-600 text-right">Planned hours</th>
                   {!readOnly && <th className="py-2 px-3 w-10" />}
                 </tr>
               </thead>
               <tbody>
-                {coreModules.length === 0 && (
+                {visibleModuleCount === 0 && (
                   <tr>
                     <td colSpan={readOnly ? 5 : 6} className="py-8 text-center text-foreground-400">
                       {readOnly
@@ -741,6 +866,11 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
                   <tr key={m.moduleId} className="border-t border-foreground-200/50">
                     <td className="py-2 px-3 text-foreground-900">
                       {m.moduleTitle}
+                      {moduleSources.get(m.moduleId) && (
+                        <span className="ml-2 rounded-full bg-background-100 px-1.5 py-0.5 text-[10px] font-semibold text-foreground-600">
+                          {moduleSources.get(m.moduleId)} · Current plan
+                        </span>
+                      )}
                       {m.orphaned && (
                         <span
                           className="ml-2 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700"
@@ -804,16 +934,36 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
                     )}
                   </tr>
                 ))}
+                {recordedModules.map(card => (
+                  <tr key={card.id} className="border-t border-foreground-200/50">
+                    <td className="py-2 px-3 text-foreground-900">
+                      {card.title}
+                      <span className="ml-2 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                        {moduleSource(card)}
+                      </span>
+                    </td>
+                    <td className="py-2 px-3 text-foreground-500">{card.planModule?.group_name || '—'}</td>
+                    <td className="py-2 px-3 whitespace-nowrap text-foreground-500">{formatPlanDate(card.planModule?.start_date ?? undefined)}</td>
+                    <td className="py-2 px-3 whitespace-nowrap text-foreground-500">{formatPlanDate(card.planModule?.end_date ?? undefined)}</td>
+                    <td className="py-2 px-3 text-right font-medium text-foreground-700">{formatHours(historicalPlannedHours(card))}</td>
+                    {!readOnly && <td />}
+                  </tr>
+                ))}
               </tbody>
               <tfoot>
                 <tr className="border-t-2 border-foreground-300/50 bg-background-100/40">
                   <td className="py-2 px-3 font-semibold text-foreground-700" colSpan={4}>
                     {/* Module hours alone once meetings are listed too, so the
                         column still adds up to the number beneath it. */}
-                    {meetings.length > 0 ? 'Modules total' : 'Total'}
+                    {missingModuleHours > 0 ? 'Known module hours' : 'Modules total'}
+                    {missingModuleHours > 0 && (
+                      <span className="ml-2 text-xs font-normal text-foreground-500">
+                        {missingModuleHours} {missingModuleHours === 1 ? 'module has' : 'modules have'} unavailable hours
+                      </span>
+                    )}
                   </td>
                   <td className="py-2 px-3 text-right font-bold text-foreground-900">
-                    {formatHours(moduleHours)}
+                    {formatHours(missingModuleHours > 0 ? knownModuleTotal : knownModuleTotal ?? 0)}
                   </td>
                   {!readOnly && <td />}
                 </tr>
@@ -910,27 +1060,35 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
           )}
 
           {/* Additional learning is assigned separately from programme modules. */}
-          <section aria-label="Assigned free courses">
+          <section aria-label="Free courses">
             <div className="mb-2 space-y-1">
               <h3 className="text-[13px] font-semibold text-foreground-800">Free courses</h3>
-              <p className="text-[11px] text-foreground-500">{apprenticeship
-                ? 'Additional learning: excluded from planned hours. Actual hours follow the usual completion rules.'
-                : 'Additional learning. Course hours are included in the plan total.'}</p>
+              {!displayedFreeCourses.some(course => course.countedAsModule) && (
+                <p className="text-[11px] text-foreground-500">{apprenticeship
+                  ? 'Additional learning: excluded from planned hours. Actual hours follow the usual completion rules.'
+                  : displayedFreeCourses.some(course => course.excludedFromPlan)
+                    ? 'Courses marked as excluded sit outside the planned hours.'
+                    : 'Additional learning. Course hours are included in the plan total.'}</p>
+              )}
             </div>
 
-            {displayedFreeCourses.length === 0 ? (
+            {visibleFreeCourseCount === 0 ? (
               <p className="text-[12px] text-foreground-400">
                 {readOnly ? 'No free courses assigned.' : 'No free courses assigned yet — add one below.'}
               </p>
             ) : (
               <ul className="rounded-xl border border-foreground-200/60 divide-y divide-foreground-200/40">
                 {displayedFreeCourses.map((f) => (
-                  <li key={f.freeCourseId} className="flex items-center justify-between gap-3 px-3 py-2">
+                  <li key={f.moduleId ?? f.freeCourseId} className="flex items-center justify-between gap-3 px-3 py-2">
                     <span className="text-[13px] text-foreground-900 inline-flex items-center gap-2 min-w-0">
                       <i className="ri-gift-line text-primary-600 shrink-0" />
                       <span className="truncate">{f.courseName || f.freeCourseId}</span>
                     </span>
-                    {f.moduleId && <span className="ml-auto shrink-0 text-[12px] text-foreground-600">{formatHours(f.hours ?? 0)}</span>}
+                    {f.moduleId && <span className="ml-auto shrink-0 text-[12px] text-foreground-600">
+                      {f.countedAsModule
+                        ? f.hours == null ? 'Planned hours unavailable' : `${formatHours(f.hours)} in current plan`
+                        : f.excludedFromPlan ? 'Excluded from planned hours' : formatHours(f.hours ?? 0)}
+                    </span>}
                     {!readOnly && (
                       <button
                         type="button"
@@ -943,12 +1101,23 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
                     )}
                   </li>
                 ))}
+                {recordedFreeCourses.map(card => (
+                  <li key={card.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                    <span className="inline-flex min-w-0 items-center gap-2 text-[13px] text-foreground-900">
+                      <i className="ri-gift-line shrink-0 text-primary-600" />
+                      <span className="truncate">{card.title}</span>
+                    </span>
+                    <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                      {moduleSource(card)}
+                    </span>
+                  </li>
+                ))}
               </ul>
             )}
 
             {!readOnly && (() => {
               const assigned = new Set(displayedFreeCourses.map((f) => f.freeCourseId));
-              const available = allFreeCourseOptions.filter((o) => !assigned.has(o.freeCourseId));
+              const available = allFreeCourseOptions.filter((o) => !assigned.has(o.freeCourseId) && (!o.moduleId || !chosen.has(o.moduleId)));
               // Distinguish "still loading" from "genuinely none left": an empty
               // dropdown during the cold-cache fetch otherwise reads as broken.
               const placeholder = freeCoursesLoading && available.length === 0
@@ -1064,7 +1233,7 @@ export function LearningPlanModal({ learnerId, learnerName, onClose, onSaved, re
                   never increases an apprenticeship target. */}
               {meetings.length > 0 && (
                 <div className="mt-2 flex items-baseline justify-end gap-2 text-[13px]">
-                  <span className="font-semibold text-foreground-700">Plan total</span>
+                  <span className="font-semibold text-foreground-700">Current plan total</span>
                   <strong className="text-foreground-900">{formatHours(totalHours)}</strong>
                 </div>
               )}

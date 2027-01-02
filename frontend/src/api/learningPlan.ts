@@ -23,6 +23,8 @@ export interface LearningPlanModule {
   hours: number | null;
   /** Standalone additional learning, shown separately from programme modules. */
   isFreeCourse?: boolean;
+  /** Linked free course for this assignment. The original module still owns access and progress. */
+  supplementaryFreeCourseId?: string;
   /**
    * The module's delivery window (curriculum.modules start_date/end_date), as
    * YYYY-MM-DD — '' when the module has not been scheduled. Read-only: it is
