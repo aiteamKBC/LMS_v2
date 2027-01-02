@@ -1,5 +1,6 @@
 """Module delivery freshness and history on isolated synthetic records."""
 from datetime import date, datetime, timedelta, timezone
+import importlib
 import json
 from types import SimpleNamespace
 import unittest
@@ -88,6 +89,50 @@ class ModuleFeedbackTests(unittest.TestCase):
         with patch.object(EnrolmentUser.all_learners, 'filter', side_effect=AssertionError('Unused directory read')):
             modules.sync_module_feedback()
         self.assertEqual(FeedbackDeliveryRecipient.objects.count(), 4)
+
+    def test_generated_titles_use_an_em_dash(self):
+        self.learners()
+        modules.sync_module_feedback()
+        for phase, label in modules.MODULE_FORM_TYPES.items():
+            delivery = FeedbackDelivery.objects.get(occurrence_key=f'module:{phase}:synthetic-module')
+            self.assertEqual(delivery.session_title, f'Synthetic module \u2014 {label}')
+
+    def test_title_migration_repairs_only_exact_generated_titles_and_is_idempotent(self):
+        rows = []
+        for phase, label in modules.MODULE_FORM_TYPES.items():
+            delivery, recipient = self.existing(phase)
+            delivery.module_name = 'Synthetic module'
+            delivery.session_title = f'Synthetic module \u00e2\u20ac\u201d {label}'
+            delivery.save()
+            rows.append((delivery, recipient, label))
+        untouched = []
+        for source, key, title in [
+            ('module_dates', 'module:end_module:correct', 'Synthetic module \u2014 End-module Feedback'),
+            ('module_dates', 'module:end_module:custom', 'Custom \u00e2\u20ac\u201d title'),
+            ('verified_attendance', 'module:end_module:lecture', 'Synthetic module \u00e2\u20ac\u201d End-module Feedback'),
+            ('module_dates', 'unrelated', 'Synthetic module \u00e2\u20ac\u201d End-module Feedback'),
+        ]:
+            delivery = FeedbackDelivery.objects.create(form=self.forms['end_module'],
+                attendance_source=source, occurrence_key=key, module_catalogue_id=key.split(':')[-1],
+                module_name='Synthetic module', session_title=title, available_at=self.now)
+            untouched.append((delivery.pk, title))
+        before = list(FeedbackDelivery.objects.order_by('pk').values())
+        recipients_before = list(FeedbackDeliveryRecipient.objects.order_by('pk').values())
+        migration = importlib.import_module('engagement_api.migrations.0033_module_feedback_title_encoding')
+        with connection.schema_editor() as editor:
+            migration.repair_titles(apps, editor)
+            migration.repair_titles(apps, editor)
+        for delivery, recipient, label in rows:
+            delivery.refresh_from_db()
+            self.assertEqual(delivery.session_title, f'Synthetic module \u2014 {label}')
+        for pk, title in untouched:
+            self.assertEqual(FeedbackDelivery.objects.get(pk=pk).session_title, title)
+        after = list(FeedbackDelivery.objects.order_by('pk').values())
+        for records in (before, after):
+            for record in records:
+                record.pop('session_title')
+        self.assertEqual(after, before)
+        self.assertEqual(list(FeedbackDeliveryRecipient.objects.order_by('pk').values()), recipients_before)
 
     def test_membership_changes_are_fresh_and_restore_existing_recipients(self):
         rows = [self.existing(phase)[1] for phase in self.forms]

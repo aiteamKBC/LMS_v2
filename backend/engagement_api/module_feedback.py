@@ -171,7 +171,7 @@ def sync_module_feedback(learner_id=None):
                         defaults={
                             'form': form, 'module_catalogue_id': module_id,
                             'module_name': module['title'], 'attendance_source': 'module_dates',
-                            'session_title': f"{module['title']} â€” {label}",
+                            'session_title': f"{module['title']} \u2014 {label}",
                             'available_at': available_at, 'starts_at': available_at, 'ends_at': available_at,
                             **{field: module[field] or '' for field in (
                                 'programme_id', 'programme_name', 'cohort_id', 'cohort_name', 'group_id', 'group_name',
