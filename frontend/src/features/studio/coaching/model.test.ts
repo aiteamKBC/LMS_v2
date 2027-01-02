@@ -20,6 +20,27 @@ describe.each(['mcr', 'progress-review'] as const)('%s canonical Studio actions'
     expect(projection(kind, { scheduledDate: '2026-12-09' }).primaryLabel).toBe('View Booking');
     expect(projection(kind).primaryLabel).toBe('Join Meeting');
   });
+  it('offers a separate reschedule action for upcoming bookings without changing View or Join', () => {
+    const future = projection(kind, { scheduledDate: '2026-12-09' });
+    expect(future.canReschedule).toBe(true);
+    expect(future.primaryLabel).toBe('View Booking');
+    expect(future.bookingAction).toBeNull();
+    const today = projection(kind, { scheduledTime: '12:00' });
+    expect(today.canReschedule).toBe(true);
+    expect(today.primaryLabel).toBe('Join Meeting');
+    expect(projection(kind).canReschedule).toBe(false);
+    expect(projection(kind, { scheduledDate: '2026-12-07' }).canReschedule).toBe(false);
+  });
+  it.each([
+    { organizerManaged: true }, { changeClosed: true },
+    { status: 'completed' }, { status: 'cancelled' }, { status: 'in-progress' },
+    { reviewAttendance: 'attended' }, { reviewAttendance: 'pending' },
+  ] satisfies Partial<LearnerCalendarEvent>[])('keeps ineligible upcoming bookings read-only (%j)', changes => {
+    expect(projection(kind, { scheduledDate: '2026-12-09', ...changes }).canReschedule).toBe(false);
+  });
+  it('uses the existing booking even when the current coach is unassigned', () => {
+    expect(projection(kind, { scheduledDate: '2026-12-09', coachEmail: '' }).canReschedule).toBe(true);
+  });
   it('does not infer missed from start or end, and hides an expired join link', () => {
     expect(projection(kind).bookingAction).toBeNull();
     const ended = projection(kind, { scheduledTime: '10:00' });

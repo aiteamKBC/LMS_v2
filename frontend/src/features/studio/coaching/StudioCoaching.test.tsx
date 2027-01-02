@@ -39,6 +39,54 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal'); Reflect.deleteProperty(HTMLDialogElement.prototype, 'close'); });
 
 describe('Studio coaching integration', () => {
+  it.each([
+    ['mcr', 'commercial'], ['mcr', 'apprenticeship'],
+    ['progress-review', 'commercial'], ['progress-review', 'apprenticeship'],
+  ] as const)('reschedules an upcoming %s from its details for %s using the existing form', async (source, kind) => {
+    auth.account.learnerType = kind;
+    const original = meeting({ source, id: 'future', eventKey: 'imported-review:future',
+      calendarEventKey: 'booked-future', reviewId: 'future', scheduledDate: '2026-12-09',
+      coachEmail: 'coach@example.test', bookingNotes: 'Keep original notes' });
+    const response = { ...data(), learner: { kind, id: 125 }, events: [original] };
+    vi.mocked(fetchLearnerCalendarEvents).mockResolvedValue(response);
+    vi.mocked(fetchLearnerReviewSessions).mockResolvedValue(source === 'progress-review' ? response : { ...response, events: [] });
+    vi.mocked(rescheduleLearnerCalendarSession).mockResolvedValue({ event: original });
+    view('/studio/calendar');
+    fireEvent.click(await screen.findByRole('button', { name: 'View Booking' }));
+    const details = await screen.findByRole('dialog', { name: original.title });
+    fireEvent.click(within(details).getByRole('button', { name: 'Reschedule' }));
+    let form = await screen.findByRole('dialog', { name: /^Reschedule / });
+    await waitFor(() => expect(within(form).getByLabelText('Day')).toBeEnabled());
+    expect(within(form).getByLabelText('Day')).toHaveValue('2026-12-09');
+    expect(within(form).getByRole('textbox')).toHaveValue('Keep original notes');
+    expect(rescheduleLearnerCalendarSession).not.toHaveBeenCalled();
+    fireEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
+    expect(rescheduleLearnerCalendarSession).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Reschedule' }));
+    form = await screen.findByRole('dialog', { name: /^Reschedule / });
+    await waitFor(() => expect(within(form).getByLabelText('Day')).toBeEnabled());
+    fireEvent.change(within(form).getByLabelText('Day'), { target: { value: '2026-12-10' } });
+    await within(form).findByRole('option', { name: '11:00' });
+    fireEvent.change(within(form).getByLabelText('Time'), { target: { value: '11:00' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Save new time' }));
+    await waitFor(() => expect(rescheduleLearnerCalendarSession).toHaveBeenCalledOnce());
+    expect(rescheduleLearnerCalendarSession).toHaveBeenCalledWith(kind, '125', expect.objectContaining({
+      eventKey: 'booked-future', scheduledDate: '2026-12-10', notes: 'Keep original notes',
+      expectedBooking: expect.objectContaining({ scheduledDate: '2026-12-09' }),
+    }));
+    expect(bookLearnerCalendarSession).not.toHaveBeenCalled();
+    expect(original.scheduledDate).toBe('2026-12-09');
+  });
+
+  it('keeps Join Meeting alongside Reschedule before a same-day meeting starts', async () => {
+    vi.mocked(fetchLearnerCalendarEvents).mockResolvedValue({ ...calendar(), events: [meeting()] });
+    view('/studio/calendar');
+    expect(await screen.findByRole('link', { name: 'Join Meeting' })).toHaveAttribute('href', 'https://example.test/meeting');
+    fireEvent.click(screen.getByRole('button', { name: 'Reschedule' }));
+    expect(await screen.findByRole('dialog', { name: /^Reschedule / })).toBeVisible();
+    expect(rescheduleLearnerCalendarSession).not.toHaveBeenCalled();
+  });
+
   it.each(['commercial', 'apprenticeship'] as const)('opens the existing MCM booking form from the weekly shortcut (%s)', async kind => {
     auth.account.learnerType = kind;
     vi.mocked(fetchLearnerCalendarEvents).mockResolvedValue({ ...data(), learner: { kind, id: 125 } });
@@ -200,6 +248,14 @@ describe('Studio coaching integration', () => {
     auth.account.role = 'staff'; view('/studio/commercial/125/calendar');
     await screen.findAllByText('Read-only learner preview');
     expect(screen.queryByRole('button', { name: 'Schedule' })).not.toBeInTheDocument();
+  });
+  it('does not expose upcoming rescheduling in staff preview', async () => {
+    auth.account.role = 'staff';
+    vi.mocked(fetchLearnerCalendarEvents).mockResolvedValue({ ...calendar(), events: [meeting({ scheduledDate: '2026-12-09' })] });
+    view('/studio/commercial/125/calendar');
+    await screen.findAllByText('Read-only learner preview');
+    expect(screen.queryByRole('button', { name: 'Reschedule' })).not.toBeInTheDocument();
+    expect(rescheduleLearnerCalendarSession).not.toHaveBeenCalled();
   });
   it('shows empty-slot feedback without enabling booking', async () => {
     vi.mocked(fetchReviewSlots).mockResolvedValue([]);
