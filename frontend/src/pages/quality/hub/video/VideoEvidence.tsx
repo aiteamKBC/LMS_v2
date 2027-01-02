@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { coachFetch } from '@/lib/coachFetch';
 import { PR_MCM_START_DAY } from '../liveData';
 import { categories, clock, filters, reasons, type Category, type Passage } from './momentLabels';
+import { StreamLibrary } from './StreamLibrary';
 import s from './VideoEvidence.module.css';
 
 const base = '/coach_api/qms/hub/video/';
@@ -346,6 +347,11 @@ export function NewEraOverview({rev=0,href}:{rev?:number;href?:string}) {
 }
 
 export function VideoEvidence({entry}:{entry:string}) {
+  const archive = <EvidenceWorkspace entry={entry}/>;
+  return entry === 'video-library' ? <StreamLibrary archive={archive}/> : archive;
+}
+
+function EvidenceWorkspace({entry}:{entry:string}) {
   const [tab,change] = useState<Tab>(entry==='testimonials'?'testimonials':entry==='video-library'?'existing':'sessions');
   const [archive,archived] = useState(entry==='video-library');
   const [q,search] = useState('');
@@ -365,7 +371,7 @@ export function VideoEvidence({entry}:{entry:string}) {
     change(t); search('');commit('');filter('');go(1);open(undefined);reload(n=>n+1);
   }
   return <section className={s.workspace}>
-    <div className={s.top}><div><small>Evidence Centre · Private workspace</small><h1>Video Evidence</h1>
+    <div className={s.top}><div><small>Evidence Centre · Private workspace</small><h2>Video Evidence</h2>
       <p>From {tab==='sessions' ? day(PR_MCM_START_DAY) : '23 December 2026'} · UK dates</p></div>
       <button onClick={()=>{open(undefined);reload(n=>n+1)}}><RefreshCw size={15}/>Refresh</button></div>
     <nav aria-label="Video evidence">{(Object.keys(sections) as Tab[]).map(t=>

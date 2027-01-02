@@ -1,6 +1,6 @@
 import type { RefObject } from 'react';
 import { ArrowUpRight, CalendarDays, Clock3, ClipboardCheck, FileText, Headphones, Info, Phone, PhoneMissed, Play, ShieldCheck, Timer, X } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import type { Call, LectureCall } from './liveData';
 import { dateLabel } from './previewData';
 import { Badge } from './ui';
@@ -14,6 +14,8 @@ export function CallDetail({ call, lectures, dialog, close }: {
   close: () => void;
 }) {
   const CallIcon = call.answered ? Phone : PhoneMissed;
+  const [params] = useSearchParams();
+  const teachingMode = params.get('mode') === 'team' ? 'team' : 'manager';
   return <dialog ref={dialog} className={`${shared.dialog} ${css.dialog}`} aria-labelledby="report-title"
     onCancel={event => { event.preventDefault(); close(); }}>
     <header className={css.header}>
@@ -58,11 +60,7 @@ export function CallDetail({ call, lectures, dialog, close }: {
                   <span>Playback unavailable</span>
                 </div>
               </header>
-              <dl className={css.recordingFacts}>
-                <div><dt>AI rating</dt><dd><Badge tone={{ Excellent: 'green', Good: 'blue', Bad: 'red', 'Not rated': 'neutral' }[recording.rating || '']}>{recording.rating || 'No categorical rating'}</Badge></dd></div>
-                <div><dt>AI score</dt><dd>{recording.score != null ? <><strong>{recording.score}</strong><span className={css.scoreScale}> / 5</span></> : 'Not scored'}</dd></div>
-                <div><dt><FileText size={14} aria-hidden="true" />Transcript status</dt><dd><Badge tone={recording.transcript === 'ready' ? 'green' : 'neutral'}>{recording.transcript === 'ready' ? 'Ready' : recording.transcript || 'Status unavailable'}</Badge></dd></div>
-              </dl>
+              <RecordingFacts recording={recording} />
             </article>)}
           </div>
           <p className={css.note} id="call-playback-note"><Info size={16} aria-hidden="true" /><span>Audio playback and transcript text are not available in this view.</span></p>
@@ -72,11 +70,19 @@ export function CallDetail({ call, lectures, dialog, close }: {
       {!!lectures?.length && <section className={css.related} aria-labelledby="call-teaching-title">
         <h3 id="call-teaching-title">Linked live teaching</h3>
         <p>Open a session to view its attendance follow-up.</p>
-        {lectures.map(row => <Link key={row.id} to={'?mode=manager&page=teaching&list=sessions&detail=calls&record=' + encodeURIComponent(row.id)}>
+        {lectures.map(row => <Link key={row.id} to={`?mode=${teachingMode}&page=teaching&list=sessions&detail=calls&record=${encodeURIComponent(row.id)}`}>
           <div><strong>{row.title}</strong><span>{row.date ? dateLabel(row.date) : 'Date unavailable'}{row.group && ` · ${row.group}`}</span></div>
           <ArrowUpRight size={18} aria-hidden="true" />
         </Link>)}
       </section>}
     </div>
   </dialog>;
+}
+
+export function RecordingFacts({ recording }: { recording: Call['recordings'][number] }) {
+  return <dl className={css.recordingFacts}>
+    <div><dt>AI rating</dt><dd><Badge tone={{ Excellent: 'green', Good: 'blue', Bad: 'red', 'Not rated': 'neutral' }[recording.rating || '']}>{recording.rating || 'No categorical rating'}</Badge></dd></div>
+    <div><dt>AI score</dt><dd>{recording.score != null ? <><strong>{recording.score}</strong><span className={css.scoreScale}> / 5</span></> : 'Not scored'}</dd></div>
+    <div><dt><FileText size={14} aria-hidden="true" />Transcript status</dt><dd><Badge tone={recording.transcript === 'ready' ? 'green' : 'neutral'}>{recording.transcript === 'ready' ? 'Ready' : recording.transcript || 'Status unavailable'}</Badge></dd></div>
+  </dl>;
 }

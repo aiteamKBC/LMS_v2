@@ -4,9 +4,15 @@ from . import views
 from . import feedback_findings
 from . import hub_views
 from .video.views import endpoint as video_endpoint
+from .quality_stream.views import endpoint as quality_stream_endpoint
+from .quality_stream.studio_views import endpoint as quality_studio_endpoint
+from .quality_stream.meeting_feed import meetings as quality_meeting_feed
 
 
 urlpatterns = [
+    path("hub/meetings/feed/", quality_meeting_feed, name="quality-hub-meetings"),
+    path("hub/video/studio/<str:action>/", quality_studio_endpoint, name="quality-hub-studio"),
+    path("hub/video/bunny/<str:action>/", quality_stream_endpoint, name="quality-hub-bunny"),
     path("hub/video/<str:action>/", video_endpoint, name="quality-hub-video"),
     path("hub/<str:source>/", hub_views.hub, name="quality-hub-source"),
     path("feedback-findings/", feedback_findings.feedback_findings, name="feedback-findings"),

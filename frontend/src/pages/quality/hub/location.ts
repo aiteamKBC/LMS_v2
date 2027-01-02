@@ -41,6 +41,9 @@ export const HUB_MODES: { id: HubMode; label: string }[] = [
   { id: 'team', label: 'Quality Team' },
 ];
 
+const teachingAndFeedback = [
+  { id: 'teaching', label: 'Live Teaching' }, { id: 'feedback', label: 'Feedback' },
+];
 export const HUB_PAGES: Record<HubMode, { id: string; label: string }[]> = {
   executive: [
     { id: 'overview', label: 'Overview' }, { id: 'sessions', label: 'Session Quality' },
@@ -51,19 +54,24 @@ export const HUB_PAGES: Record<HubMode, { id: string; label: string }[]> = {
     { id: 'today', label: 'Today' },
     { id: 'analytics', label: 'Analytics' }, { id: 'reports', label: 'Detailed Reports' },
     { id: 'calls', label: 'Call Quality' },
-    { id: 'teaching', label: 'Live Teaching' }, { id: 'feedback', label: 'Feedback' },
+    ...teachingAndFeedback,
     { id: 'tickets', label: 'Tickets' }, { id: 'plans', label: 'Action Plans' },
   ],
-  team: [{ id: 'iqa', label: 'IQA' }, { id: 'calls', label: 'Calls' }, { id: 'tickets', label: 'Team tickets' }],
+  team: [
+    { id: 'iqa', label: 'IQA' }, { id: 'calls', label: 'Calls' },
+    ...teachingAndFeedback, { id: 'tickets', label: 'Team tickets' },
+  ],
 };
 
+const feedbackTabs = [{ id: 'responses', label: 'Feedback responses' }, { id: 'findings', label: 'Internal findings' }];
 export const HUB_TABS: Record<string, { id: string; label: string }[]> = {
   'manager/analytics': [
     { id: 'ai', label: 'AI session reports' }, { id: 'human', label: 'Human IQA reviews' },
     { id: 'calls', label: 'Call quality' },
   ],
   'manager/reports': [{ id: 'session', label: 'Session IQA' }, { id: 'calls', label: 'Call Quality' }],
-  'manager/feedback': [{ id: 'responses', label: 'Feedback responses' }, { id: 'findings', label: 'Internal findings' }],
+  'manager/feedback': feedbackTabs,
+  'team/feedback': feedbackTabs,
   'executive/sessions': [{ id: 'ai', label: 'AI Assessment' }, { id: 'human', label: 'Historical Human IQA' }],
 };
 

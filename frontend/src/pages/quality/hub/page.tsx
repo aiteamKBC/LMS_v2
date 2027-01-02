@@ -43,7 +43,7 @@ export default function QualityHub({ preview = false }: { preview?: boolean } = 
     );
   }
   if (!preview && isInternal(params)) {
-    return <Internal userName={auth.account.displayName || 'Super admin'} onLogout={logout} />;
+    return <Internal userName={auth.account.displayName || 'Super admin'} onLogout={logout} workspaceSwitcher={<WorkspaceSwitcher />} />;
   }
   return (
     <QualityHubShell
@@ -96,6 +96,8 @@ function HubView({
     if (page === 'actions') return <ActionsOverview />;
     return <ExecutiveOverview />;
   }
+  if (page === 'teaching') return <TeachingList />;
+  if (page === 'feedback') return tab === 'findings' ? <Findings /> : <FeedbackAnalytics detailed />;
   if (mode === 'team') {
     if (page === 'calls') return <CallQueue />;
     if (page === 'tickets') return <TicketList team />;
@@ -104,8 +106,6 @@ function HubView({
   if (page === 'today') return <ManagerToday preview />;
   if (page === 'calls') return <CallAnalytics manager />;
   if (page === 'reports') return tab === 'calls' ? <CallQueue embedded /> : <SessionWorkspace />;
-  if (page === 'teaching') return <TeachingList />;
-  if (page === 'feedback') return tab === 'findings' ? <Findings /> : <FeedbackAnalytics detailed />;
   if (page === 'tickets') return <TicketList />;
   if (page === 'plans') return <PlanList />;
   return tab === 'calls' ? <CallAnalytics manager /> : <SessionAnalytics human={tab === 'human'} />;

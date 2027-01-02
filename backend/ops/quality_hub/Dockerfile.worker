@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1
+# Build with backend/ as context. LMS_IMAGE must be the matching backend image
+# including quality_server.py, referenced by digest. Deploy only as a RunTask.
+ARG LMS_IMAGE
+FROM ${LMS_IMAGE}
+ARG LMS_IMAGE
+WORKDIR /app
+USER root
+RUN python -I -c 'import re, sys; sys.exit(0 if re.fullmatch(r".+@sha256:[0-9a-f]{64}", sys.argv[1]) else 1)' "$LMS_IMAGE" \
+    && test "$(dpkg --print-architecture)" = amd64 \
+    && test -f /app/qms_api/management/commands/quality_server.py \
+    && test -x /app/docker-entrypoint.sh \
+    && command -v timeout >/dev/null \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+COPY ops/quality_hub/install_engine.py /opt/quality-hub/install_engine.py
+ENV HOME=/home/appuser PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1
+USER appuser
+RUN python -I -B /opt/quality-hub/install_engine.py --install
+RUN --network=none python -I -B /opt/quality-hub/install_engine.py --check
+HEALTHCHECK NONE
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
+CMD ["python", "manage.py", "quality_server", "status"]

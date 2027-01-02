@@ -26,8 +26,8 @@ const sources = {
     answered: true, rating: 'Bad', recordings: [{ rating: 'Bad' }, { rating: 'Good' }, { rating: 'Not rated' }] }] },
   teaching: { teaching: [] },
   feedback: { responses: [
-    { id: 'negative', sentiment: 'Negative', tForm: false, date: '2026-10-06' },
-    { id: 'positive', sentiment: 'Positive', tForm: false, date: '2026-10-06' },
+    { id: 'negative', type: 'Lecture feedback', sentiment: 'Negative', tForm: false, date: '2026-10-06' },
+    { id: 'positive', type: 'Lecture feedback', sentiment: 'Positive', tForm: false, date: '2026-10-06' },
     { id: 'excluded', sentiment: 'Negative', tForm: true, date: '2026-10-06' },
   ] },
   actions: { tickets: [{ id: 'ticket', title: 'Synthetic follow-up', status: 'Open' }], plans: [], findings: [], signed: [] },
@@ -65,7 +65,7 @@ describe('Manager overview and navigation', () => {
     expect(screen.getByRole('complementary', { name: 'Quality Team navigation' })).toBeVisible();
     expect(screen.getByRole('heading', { name: 'IQA', level: 1 })).toBeVisible();
     const pages = within(screen.getByRole('navigation', { name: 'Quality Hub pages' }));
-    expect(pages.getAllByRole('link').map(link => link.textContent)).toEqual(['IQA', 'Calls', 'Team tickets']);
+    expect(pages.getAllByRole('link').map(link => link.textContent)).toEqual(['IQA', 'Calls', 'Live Teaching', 'Feedback', 'Team tickets']);
     expect(pages.queryByRole('link', { name: 'Action Plans' })).toBeNull();
     expect(within(screen.getByRole('navigation', { name: 'Quality workspace' })).getByRole('link', { name: 'Quality Team' })).toHaveAttribute('aria-current', 'page');
     await screen.findByText('Completed AI reports');
@@ -81,6 +81,22 @@ describe('Manager overview and navigation', () => {
     expect(screen.getAllByRole('button', { name: 'Sign out' })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(vi.mocked(useAuth).mock.results[0].value.logout).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens teaching, feedback responses and findings from the team sidebar without switching workspaces', async () => {
+    open('mode=team');
+    await screen.findByText('Completed AI reports');
+    const pages = within(screen.getByRole('navigation', { name: 'Quality Hub pages' }));
+    fireEvent.click(pages.getByRole('link', { name: 'Live Teaching' }));
+    expect(await screen.findByRole('heading', { name: 'Live Session Analysis' })).toBeVisible();
+    expect(screen.getByLabelText('Current route')).toHaveTextContent('mode=team&page=teaching');
+    fireEvent.click(pages.getByRole('link', { name: 'Feedback' }));
+    expect(await screen.findByRole('heading', { name: 'Feedback responses' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'All completed 2' })).toBeVisible();
+    fireEvent.click(screen.getByRole('link', { name: 'Internal findings' }));
+    expect(await screen.findByText('No findings recorded.')).toBeVisible();
+    expect(screen.getByLabelText('Current route')).toHaveTextContent('mode=team&page=feedback&tab=findings');
+    expect(pages.getByRole('link', { name: 'Feedback' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('keeps the team human checklist read-only while using the shared report layout', async () => {
@@ -228,6 +244,22 @@ describe('Manager overview and navigation', () => {
       : ['/coach_api/qms/hub/sessions/', '/coach_api/qms/hub/actions/']);
   });
 
+  it.each(['mode=manager&page=analytics', 'mode=team&page=iqa'])('applies and resets only the date range in %s', async route => {
+    open(route + '&coach=Coach+A&from=2026-10-01&offset=10');
+    await screen.findByText('Completed AI reports');
+    const query = () => new URLSearchParams(screen.getByLabelText('Current route').textContent!);
+    fireEvent.change(screen.getByLabelText('Session to (UK date)'), { target: { value: '2026-12-31' } });
+    expect(query().has('to')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Apply dates' }));
+    expect(query().get('from')).toBe('2026-10-01');
+    expect(query().get('to')).toBe('2026-12-31');
+    expect(query().has('offset')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset dates' }));
+    expect(query().has('from')).toBe(false);
+    expect(query().has('to')).toBe(false);
+    expect(query().get('coach')).toBe('Coach A');
+  });
+
   it('keeps the team IQA overview compact and its completed-report shortcut available', async () => {
     open('mode=team&page=iqa&kind=PR');
     await screen.findByText('Completed AI reports');
@@ -249,8 +281,8 @@ describe('Manager overview and navigation', () => {
     expect(vi.mocked(readLearnerJson).mock.calls.map(([url]) => url)).toEqual(['/coach_api/qms/hub/sessions/?scope=team']);
   });
 
-  it('filters feedback charts and keeps response details available behind the disclosure', () => {
-    render(<MemoryRouter initialEntries={['/workspace/quality-hub?mode=manager&page=feedback']}>
+  it.each(['manager', 'team'])('filters feedback charts and keeps response details available in %s preview', mode => {
+    render(<MemoryRouter initialEntries={[`/workspace/quality-hub?mode=${mode}&page=feedback`]}>
       <QualityHub preview /><LocationProbe />
     </MemoryRouter>);
     expect(screen.getByLabelText('Include (T) forms')).not.toBeVisible();

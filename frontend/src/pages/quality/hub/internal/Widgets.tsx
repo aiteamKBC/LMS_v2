@@ -47,18 +47,18 @@ export function Chart({rows,weekly=false}:{rows:Row[];weekly?:boolean}) {
   return <div className={s.chart} role="group" aria-label={weekly?'Negative share by week':'Red share by month'}>
     <ResponsiveContainer width="100%" height="100%" minWidth={0}>
       <LineChart data={points} margin={{top:14,right:56,bottom:14,left:0}}>
-        <CartesianGrid vertical={false} stroke="#e2e5f2"/>
+        <CartesianGrid vertical={false} stroke="var(--border)"/>
         <XAxis dataKey="label" tickFormatter={v=>weekly?String(v).slice(0,-5):v} axisLine={false} tickLine={false} minTickGap={22} tickMargin={10}/>
         <YAxis width={49} domain={[0,top]} tickFormatter={v=>v+'%'} axisLine={false} tickLine={false}/>
         <Tooltip content={({active,label,payload})=>{
           const point=payload?.[0]?.payload;
           return active&&point?<div className={s.tip}>{label}<br/><b>{pct(point.red,point.total)}</b> · {point.red} of {point.total}</div>:null;
         }}/>
-        <Line type="linear" dataKey="value" name={weekly?'Negative':'Red'} stroke="#793bc2" strokeWidth={2.3}
-          label={({index,x,y})=>index===points.length-1?<text x={Number(x)+9} y={Number(y)+5} fill="#793bc2" fontWeight="600">
+        <Line type="linear" dataKey="value" name={weekly?'Negative':'Red'} stroke="var(--primary)" strokeWidth={2.3}
+          label={({index,x,y})=>index===points.length-1?<text x={Number(x)+9} y={Number(y)+5} fill="var(--primary)" fontWeight="600">
             {pct(points[index].red,points[index].total)}
           </text>:null}
-          dot={{r:3.5,fill:'#793bc2'}} activeDot={{r:5}} connectNulls={false} isAnimationActive={false}/>
+          dot={{r:3.5,fill:'var(--primary)'}} activeDot={{r:5}} connectNulls={false} isAnimationActive={false}/>
       </LineChart>
     </ResponsiveContainer>
   </div>;

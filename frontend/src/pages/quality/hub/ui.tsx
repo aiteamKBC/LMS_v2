@@ -135,25 +135,7 @@ export function Filter({
     </label>
   );
 }
-export function DateFilters({ prefix = '' }: { prefix?: string } = {}) {
-  const { params, update } = useHubQuery();
-  return (
-    <>
-      {['from', 'to'].map((key) => (
-        <label className={styles.filter} key={key}>
-          <span>
-            {prefix ? prefix + (key === 'from' ? ' from' : ' to') : key === 'from' ? 'From' : 'To'} (UK date)
-          </span>
-          <input
-            type="date"
-            value={params.get(key) || ''}
-            onChange={(event) => update({ [key]: event.target.value, offset: null })}
-          />
-        </label>
-      ))}
-    </>
-  );
-}
+export { DateFilters } from './DateFilters';
 export function SearchFilter({ placeholder = 'Search learner, coach or programme' }: { placeholder?: string }) {
   const { params, update } = useHubQuery();
   return (

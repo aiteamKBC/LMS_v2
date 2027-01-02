@@ -58,11 +58,11 @@ export function Trend({ rows, title, filter = false }: { rows: Bucket[]; title: 
         <div className={s.chart}>
           <ResponsiveContainer width="100%" height="100%" minWidth={0}>
             <LineChart data={points} margin={{ top: 10, right: 19, bottom: 4, left: 0 }}>
-              <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="#d9d7dd"/>
+              <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--line)"/>
               <XAxis dataKey="label" tickLine={false} minTickGap={15} fontSize={12}/>
               <YAxis ticks={[0,25,50,75,100]} domain={[0,100]} width={48} unit="%" fontSize={12} tickLine={false}/>
               <Tooltip formatter={(value, _, item) => [Number(value).toFixed(1) + '% (' + item.payload.positive + ' of ' + item.payload.base + ')', title]} />
-              <Line type="linear" dataKey="value" name={title} stroke="#00757b" strokeWidth={3}
+              <Line type="linear" dataKey="value" name={title} stroke="var(--accent)" strokeWidth={3}
                 dot={{ r: 4, fill: 'white', strokeWidth: 2 }} connectNulls={false} isAnimationActive={false}/>
             </LineChart>
           </ResponsiveContainer>
@@ -190,8 +190,7 @@ export function Details({ page, results }: {page: Exclude<Page, 'overview'>; res
   }[page];
   return <>
     <div className={s.heading}>
-      <div className={s.eyebrow}>Kent Business College · Quality &amp; Impact</div>
-      <h1>{heading}</h1><p>{description}</p>
+      <h2>{heading}</h2><p>{description}</p>
     </div>
     {!!tabs.length && <nav className={s.tabs} aria-label={heading}>
       {tabs.map(([key, label]) => <Link key={key} aria-current={selected === key ? 'page' : undefined}

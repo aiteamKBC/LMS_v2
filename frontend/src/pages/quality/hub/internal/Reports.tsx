@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CalendarCheck, ClipboardCheck, Clock, GraduationCap, Headphones, ListChecks, Mail, MessagesSquare, MessageSquareText, PhoneCall, ShieldAlert, Sparkles, UserCheck } from 'lucide-react';
+import { type LucideIcon, ArrowRight, CalendarCheck, ClipboardCheck, Clock, GraduationCap, Headphones, ListChecks, Mail, MessagesSquare, MessageSquareText, PhoneCall, ShieldAlert, Sparkles, UserCheck } from 'lucide-react';
 import { count, typeLabel, dates, dateLabel, groupDates, num, pct, type Row, type Page } from './data';
 import { Bar, Chart, Figures, Panel, Stat, Table } from './Widgets';
+import hub from '../QualityHub.module.css';
 import s from './Internal.module.css';
 
 export type LinkTo=(page:Page, kind?:string)=>string;
@@ -23,6 +24,22 @@ function Negative({rows,link}:{rows:Row[];link?:string}) {
   </Panel>;
 }
 
+function OverviewRow({icon:Icon, name, value, badge, caption, to, children}:{
+  icon:LucideIcon; name:string; value:string; badge:string; caption:string; to:string; children:ReactNode;
+}) {
+  return <article className={hub.managerPriority}>
+    <span className={hub.managerPriorityIcon}><Icon size={20} aria-hidden="true"/></span>
+    <div className={hub.managerPriorityBody}>
+      <div className={hub.managerPriorityTitle}><h3>{name}</h3><span>{badge}</span></div>
+      <div className={hub.managerPriorityValue} data-tone={parseFloat(value)>0?'red':'neutral'}>
+        <strong>{value}</strong><span>{caption}</span>
+      </div>
+      <div className={hub.managerPriorityNote}>{children}</div>
+    </div>
+    <Link className={hub.managerOpen} to={to}>View evidence <ArrowRight size={16} aria-hidden="true"/></Link>
+  </article>;
+}
+
 type Reports = {sessions:Row[];history:Row[];teaching:Row[];calls:Row[];feedback:Row[]};
 export function Overview({rows,link,issues}:{rows:Reports;link:LinkTo;issues:Partial<Record<keyof Reports,string>>}) {
   const [series,setSeries]=useState<keyof typeof titles>('Feedback');
@@ -30,37 +47,36 @@ export function Overview({rows,link,issues}:{rows:Reports;link:LinkTo;issues:Par
   const weekly=series==='Feedback';
   const selected=weekly?feedback:sessions.filter(r=>r.group===series);
   const chartIssue=weekly?issues.feedback:issues.sessions;
-  const evidence=(page:Page,kind?:string)=><Link to={link(page,kind)}>View evidence</Link>;
-  return <>
-    <div className={s.five}>
+  return <div className={s.overview}>
+    <div className={hub.managerPriorityCard}>
       {(['PR','MCM'] as const).map(kind=>{
         const reports=sessions.filter(r=>r.group===kind), human=history.filter(r=>r.group===kind);
-        return <Stat key={kind} icon={kind==='PR'?ClipboardCheck:MessagesSquare} name={titles[kind]} value={share(reports)}
-          tone="red" tint="purple" badge="AI rating" caption="Completed AI reports rated red overall">
+        return <OverviewRow key={kind} icon={kind==='PR'?ClipboardCheck:MessagesSquare} name={titles[kind]} value={share(reports)}
+          to={link('sessions',kind)} badge="AI rating" caption="Completed AI reports rated red overall">
           <div>{issues.sessions||ratio(reports)+' · '+dates(reports,true)}</div>
-          <div>Human IQA · {issues.history||ratio(human)+' ('+share(human)+')'}</div>{evidence('sessions',kind)}
-        </Stat>;
+          <div>Human IQA · {issues.history||ratio(human)+' ('+share(human)+')'}</div>
+        </OverviewRow>;
       })}
-      <Stat icon={GraduationCap} name="Live teaching" value="—" badge="Coverage" tint="blue" caption="No overall lesson rating">
+      <OverviewRow icon={GraduationCap} name="Live teaching" value="—" badge="Coverage" to={link('teaching')} caption="No overall lesson rating">
         {issues.teaching||<><div>{count(teaching,'red')+count(teaching,'amber')} of {count(teaching,'base')} AI teaching criteria rated red or amber · {dates(teaching)}</div>
-        <div>{ratio(teaching,'total','analysed')} held sessions analysed</div></>}{evidence('teaching')}
-      </Stat>
-      <Stat icon={Headphones} name="Call quality" value={share(calls,'base')} badge="AI rating" tone="red" tint="teal" caption="Rated recordings the AI rated bad">
-        <div>{issues.calls||ratio(calls,'base')+' · '+dates(calls,true)}</div>{evidence('calls')}
-      </Stat>
-      <Stat icon={MessageSquareText} name="Feedback" value={share(feedback)} badge="Responses" tone="red" tint="gold" caption="Completed responses scoring below 50 out of 100">
-        <div>{issues.feedback||ratio(feedback)+' · '+dates(feedback)}</div>{evidence('feedback')}
-      </Stat>
+        <div>{ratio(teaching,'total','analysed')} held sessions analysed</div></>}
+      </OverviewRow>
+      <OverviewRow icon={Headphones} name="Call quality" value={share(calls,'base')} badge="AI rating" to={link('calls')} caption="Rated recordings the AI rated bad">
+        <div>{issues.calls||ratio(calls,'base')+' · '+dates(calls,true)}</div>
+      </OverviewRow>
+      <OverviewRow icon={MessageSquareText} name="Feedback" value={share(feedback)} badge="Responses" to={link('feedback')} caption="Completed responses scoring below 50 out of 100">
+        <div>{issues.feedback||ratio(feedback)+' · '+dates(feedback)}</div>
+      </OverviewRow>
+      <p className={hub.managerTotalsNote}>Each figure uses its own evidence base. AI ratings and human reviews are reported separately. Email reply quality is not assessed.</p>
     </div>
-    <div className={s.overview}>
+    <div className={s.insights}>
       <Panel title="Trend · lower is better" note={(weekly?'Completed responses scoring below 50 out of 100, by week':series+' reports rated red overall, by month')+' · '+(chartIssue||dates(selected,!weekly))}
         action={<div className={s.pills}>{(['Feedback','PR','MCM'] as const).map(key=><button key={key} aria-pressed={series===key} onClick={()=>setSeries(key)}>{key}</button>)}</div>}>
         {chartIssue?<p>{chartIssue}</p>:<Chart rows={selected} weekly={weekly}/>}
       </Panel>
       {issues.feedback?<Panel title="Where negative feedback sits"><p>{issues.feedback}</p></Panel>:<Negative rows={feedback} link={link('feedback')}/>}
     </div>
-    <p>Each figure uses its own evidence base. AI ratings and human reviews are reported separately. Email reply quality is not assessed.</p>
-  </>;
+  </div>;
 }
 
 export function Reviews({ai,human,aiIssue,humanIssue}:{ai:Row[];human:Row[];aiIssue?:string;humanIssue?:string}) {

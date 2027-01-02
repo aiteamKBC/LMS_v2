@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useHubQuery } from './location';
 import { inPeriod } from './previewData';
 import { distinct } from './liveData';
-import { Refresh } from './ui';
+import { DateFilters, Refresh } from './ui';
 import { Instructors, Sessions } from './TeachingBrowser';
 import { TeachingList } from './TeachingList';
 import { TeachingOverview } from './TeachingOverview';
@@ -38,9 +38,7 @@ function Filters({ lectures }: { lectures: Lecture[] }) {
       </button>
     </div>
     <div className={s.filters}>
-    {['from', 'to'].map(key => <label key={key}>{key === 'from' ? 'From' : 'To'}
-      <input type="date" value={params.get(key) || ''} onChange={e => change(key, e.target.value)} />
-    </label>)}
+    <DateFilters view="teaching" />
     <label>Programme / module
       <select value={params.get('course') || ''} onChange={e => change('course', e.target.value)}>
         <option value="">All programmes</option>

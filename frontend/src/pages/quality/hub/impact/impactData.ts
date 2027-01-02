@@ -25,6 +25,15 @@ const dayLabel = (day: string) => new Date(day + 'T12:00:00Z').toLocaleDateStrin
   day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Europe/London',
 });
 
+export function appliedPeriod(params: URLSearchParams, fallback = 'All time') {
+  const from = params.get('from');
+  const to = params.get('to');
+  if (from && to) return from > to ? 'Invalid date range' : dayLabel(from) + ' – ' + dayLabel(to);
+  if (from) return 'From ' + dayLabel(from);
+  if (to) return 'Up to ' + dayLabel(to);
+  return periods[params.get('period') || ''] || fallback;
+}
+
 export function impactLink(params: URLSearchParams, page: Page, tab?: string, form?: string) {
   const next = new URLSearchParams({ mode: 'executive', focus: 'highlights', page });
   for (const field of ['period', 'from', 'to', 'present']) {

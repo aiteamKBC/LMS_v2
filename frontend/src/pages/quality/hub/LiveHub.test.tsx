@@ -191,7 +191,7 @@ describe('Quality Hub live reads', () => {
     expect(dialog.getByText('No time-stamped passage for this criterion.')).toBeVisible();
     expect(dialog.queryByText(rubrics.PR.criteria[1].label)).toBeNull();
   });
-  it('opens lecture calls in the session tabs and follows a shared call back to either lecture', async () => {
+  it.each(['manager', 'team'])('opens lecture calls and follows a shared call back to either lecture in %s', async mode => {
     const first = { id: 'one', tutor: 'Tutor A', title: 'Planning', programme: 'Course', group: 'G1',
       date: '2026-01-02', heldSeconds: 5400, score: 'Not analysed', learners: 10 };
     const second = { ...first, id: 'two', title: 'Delivery', date: '2026-01-03' };
@@ -204,7 +204,7 @@ describe('Quality Hub live reads', () => {
       if (String(url).includes('/lecture/?')) return { id: 'one', state: 'Needs review', criteria: [] };
       return { teaching: [first, second, { ...first, title: 'Unlinked', id: 'three' }] };
     });
-    open('mode=manager&page=teaching&list=sessions');
+    open(`mode=${mode}&page=teaching&list=sessions`);
     fireEvent.click(await screen.findByRole('button', { name: 'With calls 2' }));
     expect(screen.queryByRole('button', { name: /Unlinked/ })).toBeNull();
     fireEvent.click(screen.getAllByRole('link', { name: 'Open calls (1)' })[0]);
@@ -213,6 +213,13 @@ describe('Quality Hub live reads', () => {
     expect(modal.getByText('Verified attendance link')).toBeVisible();
     expect(modal.getByText('2 lectures')).toBeVisible();
     expect(modal.queryByRole('button', { name: /Play/ })).toBeNull();
+    expect(vi.mocked(readLearnerJson).mock.calls.some(([url]) => url.endsWith('/calls/'))).toBe(false);
+    fireEvent.click(modal.getByRole('button', { name: 'Preview call' }));
+    expect(await modal.findByText('No linked recordings')).toBeVisible();
+    expect(modal.getByText('Human review: Not started')).toBeVisible();
+    expect(modal.getByRole('link', { name: 'Calls (1)' })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(modal.getByRole('button', { name: 'Hide preview' }));
+    expect(modal.queryByText('No linked recordings')).toBeNull();
     fireEvent.click(modal.getByRole('link', { name: 'Open call review' }));
     const callDetail = within(await screen.findByRole('dialog', { name: 'Test agent' }));
     expect(callDetail.getByText('Call ID: 123')).toBeVisible();
@@ -221,11 +228,53 @@ describe('Quality Hub live reads', () => {
     expect(screen.queryByRole('link', { name: 'Open call 456 by Test agent' })).toBeNull();
     const review = within(screen.getByRole('dialog'));
     expect(review.getByRole('link', { name: /Delivery/ })).toBeVisible();
+    expect(review.getByRole('link', { name: /Planning/ })).toHaveAttribute('href', `/?mode=${mode}&page=teaching&list=sessions&detail=calls&record=one`);
     fireEvent.click(review.getByRole('link', { name: /Planning/ }));
     const back = within(await screen.findByRole('dialog', { name: 'Planning' }));
     expect(back.getByText('Test agent')).toBeVisible();
     fireEvent.click(back.getByRole('link', { name: 'Summary' }));
     expect(await back.findByText('Needs review')).toBeVisible();
+  });
+
+  it('retries inline previews and shows only the selected verified call without reloading the queue', async () => {
+    const lesson = { id: 'lesson', title: 'Planning', tutor: 'Tutor', programme: 'Course', group: 'G1',
+      date: '2026-01-02', heldSeconds: 5400, score: 'Not analysed', learners: 10 };
+    const call = { id: '123', employee: 'Test agent', answered: true, date: '2026-01-02', duration: '0:25',
+      lectures: [lesson], line: 'Line 01' };
+    const second = { ...call, id: '456', employee: 'Second agent' };
+    let reads = 0;
+    vi.mocked(readLearnerJson).mockImplementation(async url => {
+      if (url.endsWith('/lecture-calls/')) return { lectureCalls: [call, second] };
+      if (url.endsWith('/actions/')) return { signed: [{ source_type: 'engagement_call', source_id: '123' }] };
+      if (url.endsWith('/calls/')) {
+        if (++reads === 1) throw new Error('Offline');
+        return { calls: [
+          { ...second, recordings: [{ rating: 'Bad' }] },
+          { ...call, recordings: [{ rating: 'Excellent', transcript: 'ready' }, { score: 4 }] },
+          { ...call, id: 'other', recordings: [{ rating: 'Good' }] },
+        ] };
+      }
+      return { teaching: [lesson] };
+    });
+    open('mode=team&page=teaching&record=lesson&detail=calls');
+    const modal = within(await screen.findByRole('dialog', { name: 'Planning' }));
+    const [firstToggle, secondToggle] = await modal.findAllByRole('button', { name: 'Preview call' });
+    fireEvent.click(firstToggle);
+    expect(await modal.findByRole('alert')).toHaveTextContent('Call details unavailable');
+    fireEvent.click(modal.getByRole('button', { name: 'Retry preview' }));
+    expect(await modal.findByText('Excellent')).toBeVisible();
+    expect(modal.getByText('Ready')).toBeVisible();
+    expect(modal.getByText('4').parentElement).toHaveTextContent('4 / 5');
+    expect(modal.getByText('Human review: Signed')).toBeVisible();
+    expect(modal.queryByText('Bad')).toBeNull();
+    expect(modal.queryByText('Good')).toBeNull();
+    fireEvent.click(secondToggle);
+    expect(firstToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(modal.queryByText('Excellent')).toBeNull();
+    expect(modal.getByText('Bad')).toBeVisible();
+    expect(modal.getByText('Human review: Not started')).toBeVisible();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(reads).toBe(2);
   });
 
   it('recovers lecture calls independently when the directory fails and rejects other lectures', async () => {
@@ -987,6 +1036,9 @@ describe('Quality Hub live reads', () => {
   });
   it.each([
     ['mode=team&page=calls', 'Engagement employees'],
+    ['mode=team&page=teaching', 'Live Session Analysis'],
+    ['mode=team&page=feedback', 'Feedback responses'],
+    ['mode=team&page=feedback&tab=findings', 'Internal findings'],
     ['page=teaching', 'Live Session Analysis'],
     ['mode=executive&page=overview', 'Quality overview'],
     ['page=feedback', 'Feedback responses'],

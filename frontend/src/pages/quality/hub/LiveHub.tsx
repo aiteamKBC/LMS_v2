@@ -1,3 +1,4 @@
+import { MeetingLink } from './video/MeetingFeed';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { SessionList } from './SessionList';
@@ -118,6 +119,7 @@ function Overview({ data }: { data: LiveData }) {
   return (
     <>
       <PageHeading title="Quality overview" description="Quality Hub · UK reporting dates" />
+      <MeetingLink />
       <div className={styles.metrics4}>
         <Metric
           title="New Criteria"

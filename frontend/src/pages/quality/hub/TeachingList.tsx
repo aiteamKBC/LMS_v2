@@ -102,8 +102,15 @@ export function TeachingList({ directoryRows }: { directoryRows?: Lecture[] } = 
               <input name="q" type="search" aria-label="Search teaching sessions" placeholder="Search tutor, module or group" defaultValue={params.get('q') || ''} />
             </label>
             {!directoryRows && ['from', 'to'].map((key) => (
-              <label key={key}>{key === 'from' ? 'From' : 'To'}
-                <input name={key} type="date" defaultValue={params.get(key) || ''} />
+              <label key={key}>{key === 'from' ? 'From' : 'To'} (UK date)
+                <input name={key} type="date" defaultValue={params.get(key) || ''}
+                  onChange={event => {
+                    const form = event.currentTarget.form!;
+                    const from = form.elements.namedItem('from') as HTMLInputElement;
+                    const to = form.elements.namedItem('to') as HTMLInputElement;
+                    to.setCustomValidity(from.value && to.value && from.value > to.value
+                      ? 'End date must be on or after the start date.' : '');
+                  }} />
               </label>
             ))}
             <button className={hub.primaryButton} type="submit">Apply filters</button>

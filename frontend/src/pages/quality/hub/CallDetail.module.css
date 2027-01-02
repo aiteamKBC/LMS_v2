@@ -27,9 +27,9 @@
 .status > span:last-child { display: flex; align-items: center; gap: 6px; color: var(--muted-foreground); font-size: 12px; }
 .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .facts > div { display: flex; flex-direction: column; gap: 10px; padding: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; min-width: 0; }
-.dialog dt { display: flex; align-items: center; gap: 7px; color: var(--muted-foreground); font-size: 12px; }
-.dialog dt svg { flex: none; }
-.dialog dd { min-height: 24px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.facts dt, .recordingFacts dt { display: flex; align-items: center; gap: 7px; color: var(--muted-foreground); font-size: 12px; }
+.facts dt svg, .recordingFacts dt svg { flex: none; }
+.facts dd, .recordingFacts dd { min-height: 24px; font-size: 14px; font-variant-numeric: tabular-nums; }
 .facts dd { font-weight: 600; }
 .recordings { margin-top: 24px; }
 .sectionHeading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }

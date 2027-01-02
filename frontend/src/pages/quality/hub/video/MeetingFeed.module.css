@@ -1,0 +1,67 @@
+a.link { display:inline-flex;align-items:center;gap:8px;text-decoration:none;color:#4d357c;background:#f1edf8;padding:10px 14px;border:1px solid #e2d9f1;border-radius:10px;font-size:14px;font-weight:650;justify-self:start;max-width:100%;margin-block:6px }
+a.link:hover {background:#eae3f6}
+.meetings {min-width:0;display:grid;gap:16px;container-type:inline-size;color:#2d263c;font-size:14px}
+.top,.filters,.filters label,.meta,.label,.chips,.verified,.bottom,.bottom nav,.stats button span {display:flex;align-items:center;gap:10px}
+.top,.meta,.bottom {flex-wrap:wrap;justify-content:space-between}
+.meetings .top h2 {font-size:20px;font-weight:650;line-height:1.3;letter-spacing:-.03em}
+.top p,.meta span,.bottom p,.meetings td small,.filters label {color:#665f72;font-size:13px;line-height:1.5}
+.meetings .top p {margin-top:4px}
+.filters {flex-wrap:wrap;gap:8px}
+.meetings .filters label,.meetings select {background:white;border-radius:9px;border:1px solid #dbd5e4;min-height:39px;padding:7px 10px;font-weight:500;min-width:0}
+.meetings select,.meetings .filters input {color:#302b41;font:inherit;font-size:13px}
+.meetings .filters input {background:none;min-width:0;border:none;padding:0;height:auto;outline:none;box-shadow:none}
+.meetings .filters label:focus-within,.meetings select:focus-visible,a.link:focus-visible {outline:3px solid #127a7c;outline-offset:2px}
+.search {flex:1 1 170px; min-width:0}
+.search input {width:100%}
+.stats {display:grid;gap:12px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.meetings .stats button {display:grid;justify-items:start;justify-content:stretch;gap:10px;padding:16px;border-radius:14px;background:white;color:#5b536d;text-align:left;border:1px solid #ddd7e7}
+.meetings .stats button[aria-pressed=true] {color:#f6f3ff;background:#482f74;border-color:#482f74}
+.meetings .stats button strong {font:650 29px/1.06 system-ui;letter-spacing:-.04em;font-variant-numeric:tabular-nums;color:#292138}
+.meetings .stats button[aria-pressed=true] strong {color:white}
+.stats button span {gap:7px;line-height:1.3;flex-wrap:wrap}
+.meta {justify-content:flex-start;gap:12px}
+.meta span {margin-left:auto}
+.meta select {padding:6px 8px;min-height:33px}
+.frame {min-width:0;border:1px solid #e5e0ec;background:white;border-radius:14px;overflow:hidden}
+.frame table {width:100%;border-collapse:collapse;margin:0;font-size:13px;color:#312844}
+.frame td,.frame th {padding:14px 16px;text-align:left;border:none;vertical-align:middle}
+.frame th {font-size:12px;font-weight:650;color:#5d576d;background:#f7f5fa}
+.frame td {border-top:1px solid #eeeaf1;overflow-wrap:anywhere}
+.frame tr:hover td {background:#fcfbfe}
+.frame td small {display:block;font-size:12px;margin-top:3px}
+.frame td:first-child {width:34%}
+.frame time,.frame td b {font-weight:600}
+.label i {flex:none;width:34px;height:34px;background:#f1eafa;color:#6739a0;border-radius:11px;display:grid;place-items:center}
+.label i[data-live=true] {background:#e2f3f3;color:#08696e}
+.chips {flex-wrap:wrap;gap:6px}
+.chips span {border-radius:6px;font-weight:550;line-height:1.4;font-size:12px;background:#f1edf3;color:#63596b;display:inline-flex;align-items:center;gap:5px;padding:4px 7px;white-space:nowrap}
+.chips span[data-ready=true] {background:#e5f5ec;color:#11664b}
+.verified {color:#006960;gap:4px}
+.bottom p {max-width:65ch}
+.bottom nav {white-space:nowrap}
+.meetings .bottom button {padding:7px}
+.meetings .notice {display:flex;align-items:center;justify-content:center;gap:12px;padding:24px 12px;background:#faf9fc;color:#544a63;border:1px dashed #d9d2e2;border-radius:12px}
+.meetings [role=alert] {color:#9e233e}
+@container (max-width:820px){
+ .stats {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .frame table,.frame tbody,.frame td {display:block}
+ .frame thead {position:absolute;clip-path:inset(100%);width:1px;height:1px;overflow:hidden}
+ .frame tr {display:grid;grid-template-columns:1fr auto;padding:14px;border-top:1px solid #e6e0ea;gap:12px}
+ .frame tr:first-child {border-top:none}
+ .frame tr td,.frame td:first-child {padding:0;border:0;width:auto}
+ .frame td:nth-child(even) {text-align:right}
+ .verified {justify-content:flex-end}
+ .filters label {flex:1 1 auto;justify-content:space-between}
+ .search {min-width:100% !important}
+ .meta span {margin-left:0}
+}
+@container (max-width:470px){
+ .frame tr {grid-template-columns:minmax(0,1fr)}
+ .frame tr td:nth-child(even),.frame td:last-child {text-align:left;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+ .frame td small {margin:0}
+ .meetings .stats button {padding:12px;gap:6px}
+ .stats button span {font-size:12px}
+ .stats button span svg {display:none}
+ .filters label,.filters select {width:100%}
+ .meta {gap:8px}
+}

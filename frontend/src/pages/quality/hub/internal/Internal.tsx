@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { MeetingLink } from '../video/MeetingFeed';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Award, ClipboardCheck, Eye, GraduationCap, Headphones, LayoutDashboard, ListChecks, Mail, Menu, MessageSquareText, PanelLeftClose, PanelLeftOpen, RefreshCw, ShieldAlert, X } from 'lucide-react';
-import { checked, impactLink } from '../impact/impactData';
-import { teamReports } from '../location';
+import { Award, ClipboardCheck, Eye, GraduationCap, Headphones, LayoutDashboard, ListChecks, Mail, MessageSquareText, RefreshCw, ShieldAlert, X } from 'lucide-react';
+import { appliedPeriod, checked, impactLink } from '../impact/impactData';
+import { QualityWorkspaceFrame } from '../ManagerWorkspace';
+import { HUB_MODES, teamReports } from '../location';
 import { pages, reads, typeLabel, filterRows, periodParams, useInternal, type Page, type Source } from './data';
 import { Actions, Calls, Emails, Feedback, Overview, Reviews, Teaching, type LinkTo } from './Reports';
 import s from './Internal.module.css';
@@ -16,6 +18,11 @@ const nav={
   feedback:['Feedback',MessageSquareText,'Feedback'],
   actions:['Actions',ListChecks,'Actions'],
 } as const;
+const items = pages.map(id => ({ id, label: nav[id][0], icon: nav[id][1] }));
+const sections = [
+  { label: 'Your workspace', items: items.filter(item => item.id === 'overview') },
+  { label: 'Reports', items: items.filter(item => item.id !== 'overview') },
+];
 const names:Record<Source,string>={sessions:'Session reports',history:'Human IQA',teaching:'Live teaching',calls:'Calls',feedback:'LMS Feedback',actions:'Quality records'};
 const evidence={
   sessions:'Saved AI reports with an overall rating and historical IQA forms are separate samples. Missed sessions are excluded from AI reports. Only completed reviews count towards the human rate.',
@@ -23,16 +30,14 @@ const evidence={
   calls:'The denominator is recordings of answered Engagement calls with an explicit Bad, Good or Excellent rating. Signed human reviews are shown across all dates.',
   feedback:'Each submitted response counts once. A score below 50 out of 100 counts as negative. The (T) filter controls which forms are included.',
 };
-export function Internal({userName,onLogout}:{userName:string;onLogout:()=>void}) {
+export function Internal({userName,onLogout,workspaceSwitcher}:{userName:string;onLogout:()=>void;workspaceSwitcher?:ReactNode}) {
   const [params,setParams]=useSearchParams();
   const page=pages.find(id=>id===params.get('page'))??'overview';
   const {data,busy,refresh}=useInternal(page);
-  const [collapsed,setCollapsed]=useState(false);
-  const [menu,setMenu]=useState(false);
   const dialog=useRef<HTMLDialogElement>(null);
   const [account,setAccount]=useState(false);
   const open=(profile:boolean)=>{setAccount(profile);dialog.current?.showModal();};
-  useEffect(()=>{ setMenu(false);if(dialog.current?.open)dialog.current.close();window.scrollTo(0,0); },[page]);
+  useEffect(()=>{ if(dialog.current?.open)dialog.current.close();window.scrollTo(0,0); },[page]);
   const link:LinkTo=(to,kind)=>{
     const next=new URLSearchParams({mode:'executive',page:to});
     for(const key of ['from','to','period','days']) if(params.get(key))next.set(key,params.get(key)!);
@@ -63,48 +68,32 @@ export function Internal({userName,onLogout}:{userName:string;onLogout:()=>void}
   };
   const description=evidence[page as keyof typeof evidence];
   const classic=page==='sessions'?link('sessions',kind)+'&classic=1&criteria=old':link(page==='emails'||page==='teaching'?'overview':page)+'&classic=1';
-  return <div className={s.root} data-compact={collapsed} data-menu={menu} onKeyDown={e=>{if(e.key==='Escape')setMenu(false);}}>
-    {menu&&<button aria-label="Close navigation" className={s.shade} onClick={()=>setMenu(false)}/>}
-    <aside className={s.rail}>
-      <div className={s.brand}><b>KBC</b><div><strong>Quality Management</strong><small>Kent Business College</small></div></div>
-      <nav aria-label="Internal quality pages">{pages.map(id=>{
-        const [label,Icon]=nav[id];
-        return <Link key={id} aria-current={page===id?'page':undefined} aria-label={label} title={label} to={link(id)} onClick={()=>setMenu(false)}>
-          <Icon size={19}/><span>{label}</span>
-        </Link>;
-      })}</nav>
-      <button className={s.collapse} onClick={()=>setCollapsed(!collapsed)} aria-label={collapsed?'Expand sidebar':'Collapse sidebar'}>
-        {collapsed?<PanelLeftOpen size={19}/>:<><PanelLeftClose size={19}/>Collapse</>}
-      </button>
-      <button className={s.account} aria-label="Account and workspaces" onClick={()=>open(true)}>
-        <b>{userName.split(/\s+/).slice(0,2).map(part=>part[0]).join('').toUpperCase()}</b>
-        <div><strong>{userName}</strong><small>Executive</small></div>
-      </button>
-    </aside>
-    <header className={s.header}>
-      <button className={s.mobile} aria-label="Show navigation" aria-expanded={menu} onClick={()=>setMenu(true)}><Menu size={22}/></button>
-      <h1>{nav[page][2]}</h1>
-      {page!=='actions'&&<div className={s.pills} aria-label="Report period">
-        {days==='custom'&&<span>{[params.get('from'),params.get('to')].filter(Boolean).join(' – ')||params.get('period')}</span>}
-        {[0,90,30,7].map(n=><button key={n} aria-pressed={days===String(n)} onClick={()=>setParams(periodParams(params,n))}>{n?n+' days':'All time'}</button>)}
-      </div>}
-      {page!=='emails'&&<button className={s.outline} onClick={refresh} disabled={busy}><RefreshCw size={16}/>{busy?'Refreshing…':'Refresh'}</button>}
-      <div className={s.roles}><Link to="?mode=manager">Quality Manager</Link><Link to="?mode=team">Quality Team</Link></div>
-    </header>
-    <main id="internal" className={s.content}>
+  return <QualityWorkspaceFrame<Page> mode="executive" page={page} title={nav[page][2]}
+    sections={sections} pageHref={link} modes={HUB_MODES}
+    modeHref={mode => mode === 'executive' ? '?' + params : '?mode=' + mode}
+    userName={userName} onAccount={()=>open(true)} onLogout={onLogout} workspaceSwitcher={workspaceSwitcher}>
+    <div id="internal" className={s.root}>
+      <div className={s.hint}><p><b>Internal improvement view</b> · where results fall short</p>
+        {description&&<button className={s.outline} onClick={()=>open(false)}>View evidence</button>}
+        {page==='sessions'&&<Link className={s.outline} {...details} title={kind+' reports · Read-only'}>
+          <Eye size={16} aria-hidden="true"/>View details
+        </Link>}
+      </div>
       <div className={s.between}>
-        <div className={s.switcher}><span><ShieldAlert size={17}/>Internal Quality</span>
-          <Link to={impactLink(params,'overview')}><Award size={17}/>Quality &amp; Impact</Link></div>
-        <div className={s.hint}><p><b>Internal improvement view</b> · where results fall short</p>
-          {description&&<button className={s.outline} onClick={()=>open(false)}>View evidence</button>}
-          {page==='sessions'&&<Link className={s.outline} {...details} title={kind+' reports · Read-only'}>
-            <Eye size={16} aria-hidden="true"/>View details
-          </Link>}
+        <nav className={s.switcher} aria-label="Executive view"><span aria-current="page"><ShieldAlert size={17}/>Internal Quality</span>
+          <Link to={impactLink(params,'overview')}><Award size={17}/>Quality &amp; Impact</Link></nav>
+        <div className={s.tools}>
+          {page!=='actions'&&<div className={s.pills} role="group" aria-label="Report period">
+            {days==='custom'&&<span>{appliedPeriod(params)}</span>}
+            {[0,90,30,7].map(n=><button key={n} aria-pressed={days===String(n)} onClick={()=>setParams(periodParams(params,n))}>{n?n+' days':'All time'}</button>)}
+          </div>}
+          {page!=='emails'&&<button className={s.outline} onClick={refresh} disabled={busy}><RefreshCw size={16}/>{busy?'Refreshing…':'Refresh'}</button>}
         </div>
       </div>
       {missing.length>0&&<p role="alert" className={s.alert}>{missing.map(k=>names[k]).join(', ')} unavailable. Refresh to try again.</p>}
       {page==='overview'&&<>
-        <div className={s.sources} role="status">{sources.map(key=><span key={key} data-ready={!issue(key)}><b>{names[key]}</b> {!issue(key)&&'checked '}{stamp(key)}</span>)}</div>
+        <MeetingLink />
+        <div className={s.sources} role="status">{sources.map(key=><span key={key} data-ready={!issue(key)} data-error={data[key]==='error'}><b>{names[key]}</b> {!issue(key)&&'checked '}{stamp(key)}</span>)}</div>
         <Overview rows={{sessions:rows('sessions'),history:rows('history'),feedback:rows('feedback'),calls:rows('calls'),teaching:rows('teaching')}}
           issues={Object.fromEntries(sources.map(key=>[key,issue(key)]))} link={link}/>
       </>}
@@ -126,19 +115,19 @@ export function Internal({userName,onLogout}:{userName:string;onLogout:()=>void}
       </>}
       {page==='actions'&&data.actions&&data.actions!=='error'&&
         <Actions rows={rows('actions')} day={new Date(data.actions.asOf).toLocaleDateString('sv-SE',{timeZone:'Europe/London'})}><Link to={classic}>View records</Link></Actions>}
-    </main>
-    <dialog ref={dialog} className={s.dialog} aria-labelledby="internal-dialog">
-      <div className={s.between}><h2 id="internal-dialog">{account?userName:nav[page][2]+' evidence'}</h2>
-        <button aria-label="Close" onClick={()=>dialog.current?.close()}><X size={20}/></button></div>
-      {account?<><Link to="/choose-workspace">Workspaces</Link><Link to="?mode=executive&page=coverage">IQA Coverage</Link>
-        <Link to={classic}>Classic reports</Link><button className={s.outline} onClick={onLogout}>Sign out</button></>:<>
-        <p>{description}</p>{sources.map(k=><p key={k}><b>{names[k]}</b> · {stamp(k)}</p>)}
-        {page==='teaching'?<Link to="?mode=manager&page=teaching">Open teaching sessions</Link>:<Link to={classic}>Open detailed reports</Link>}
-        {page==='sessions'&&<>
-          <Link {...details}>Open {kind} reports in Quality Team · Read-only</Link>
-          <Link to="?mode=executive&page=coverage">IQA Coverage</Link>
+      <dialog ref={dialog} className={s.dialog} aria-labelledby="internal-dialog">
+        <div className={s.between}><h2 id="internal-dialog">{account?userName:nav[page][2]+' evidence'}</h2>
+          <button aria-label="Close" onClick={()=>dialog.current?.close()}><X size={20}/></button></div>
+        {account?<><Link to="/choose-workspace">Workspaces</Link><Link to="?mode=executive&page=coverage">IQA Coverage</Link>
+          <Link to={classic}>Classic reports</Link><button className={s.outline} onClick={onLogout}>Sign out</button></>:<>
+          <p>{description}</p>{sources.map(k=><p key={k}><b>{names[k]}</b> · {stamp(k)}</p>)}
+          {page==='teaching'?<Link to="?mode=manager&page=teaching">Open teaching sessions</Link>:<Link to={classic}>Open detailed reports</Link>}
+          {page==='sessions'&&<>
+            <Link {...details}>Open {kind} reports in Quality Team · Read-only</Link>
+            <Link to="?mode=executive&page=coverage">IQA Coverage</Link>
+          </>}
         </>}
-      </>}
-    </dialog>
-  </div>;
+      </dialog>
+    </div>
+  </QualityWorkspaceFrame>;
 }

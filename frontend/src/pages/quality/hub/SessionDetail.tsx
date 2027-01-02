@@ -36,6 +36,7 @@ import css from './SessionDetail.module.css';
 import { ManagerReportAssessment, ManagerReportCriterion, ManagerReportEvidence, ManagerReportLayout, ManagerSupportingEvidence } from './ManagerReport';
 import { ManagerTranscript } from './ManagerTranscript';
 import { ManagerCallList } from './ManagerCallList';
+import { LectureCallList } from './LectureCallList';
 import { ManagerMoments } from './ManagerMoments';
 
 const tabs = [
@@ -264,12 +265,11 @@ function Attendance({ s, info, manager }: Props & { manager: boolean }) {
   );
 }
 
-export function SessionCalls({ calls, lecture = false, retryCalls, manager = false }: {
-  calls: SessionDetailData['calls'] | LectureCall[] | null;
-  lecture?: boolean;
-  retryCalls?: () => void;
-  manager?: boolean;
-}) {
+export function SessionCalls(props:
+  | { lecture: true; calls: LectureCall[] | null | undefined; retryCalls: () => void }
+  | { lecture?: false; calls: SessionDetailData['calls']; manager?: boolean }
+) {
+  const { calls, lecture } = props;
   const { params } = useHubQuery();
   const queue = (params.get('mode') === 'team' ? '?mode=team&page=calls' : '?mode=manager&page=reports&tab=calls')
     + (lecture ? '&lectureCalls=1' : '');
@@ -282,7 +282,8 @@ export function SessionCalls({ calls, lecture = false, retryCalls, manager = fal
         : 'Only calls linked to this review or meeting are shown.'}
     >
       {calls?.length ? (
-        manager && !lecture ? <ManagerCallList calls={calls} queue={queue} /> : calls.map((c) => (
+        props.lecture === true ? <LectureCallList calls={props.calls} queue={queue} /> :
+        props.manager ? <ManagerCallList calls={props.calls} queue={queue} /> : props.calls.map((c) => (
           <article key={c.id} className={css.item}>
             <div className={css.row}>
               <strong>{c.employee}</strong>
@@ -295,10 +296,9 @@ export function SessionCalls({ calls, lecture = false, retryCalls, manager = fal
               {c.time && `· ${c.time} UK `}· {c.duration}
             </p>
             <div className={css.badges}>
-              <Badge>{lecture ? 'Verified attendance link' : 'Verified review / meeting link'}</Badge>
-              {'lectures' in c && c.lectures.length > 1 && <Badge>{c.lectures.length} lectures</Badge>}
+              <Badge>Verified review / meeting link</Badge>
             </div>
-            {'recordings' in c && c.recordings.map((duration, index) => (
+            {c.recordings.map((duration, index) => (
               <div key={index} className={css.note}>
                 <strong>
                   Recording {index + 1}{duration && ` · ${duration}`}
@@ -316,8 +316,8 @@ export function SessionCalls({ calls, lecture = false, retryCalls, manager = fal
         ))
       ) : (
         <p className={css.muted} role="status">
-          {lecture ? (calls === undefined ? 'Checking call links…'
-            : calls === null ? <>Call links unavailable. <button type="button" className={css.switcher} onClick={retryCalls}>Retry calls</button></>
+          {props.lecture === true ? (calls === undefined ? 'Checking call links…'
+            : calls === null ? <>Call links unavailable. <button type="button" className={css.switcher} onClick={props.retryCalls}>Retry calls</button></>
             : 'No verified calls linked to this lecture.') : calls
             ? 'No calls linked to this review.'
             : 'Linked call details are not available in this view yet.'}

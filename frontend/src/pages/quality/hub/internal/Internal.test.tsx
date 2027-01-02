@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { learningFetch } from '@/lib/personalLearning';
 import { filterRows, isInternal, periodParams, trend, pct, type Row } from './data';
@@ -14,6 +14,35 @@ function row(date:string):Row {
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();});
 
 describe('Internal Quality',()=>{
+  it('keeps the executive period and account shortcuts in the shared workspace',async()=>{
+    vi.stubGlobal('scrollTo',vi.fn());
+    const logout=vi.fn();
+    vi.mocked(learningFetch).mockResolvedValueOnce(new Response(JSON.stringify({rows:[],asOf:'2026-01-02T15:00:00Z'})));
+    render(<MemoryRouter initialEntries={['/workspace/quality-hub?mode=executive&page=emails']}>
+      <Internal userName="Sample Admin" onLogout={logout}/>
+    </MemoryRouter>);
+    const modes=within(screen.getByRole('navigation',{name:'Quality workspace'}));
+    expect(modes.getByRole('link',{name:'Executive'})).toHaveAttribute('aria-current','page');
+    expect(modes.getByRole('link',{name:'Quality Manager'})).toHaveAttribute('href','/workspace/quality-hub?mode=manager');
+    expect(modes.getByRole('link',{name:'Quality Team'})).toHaveAttribute('href','/workspace/quality-hub?mode=team');
+    fireEvent.click(screen.getByRole('button',{name:'30 days'}));
+    fireEvent.click(screen.getByRole('button',{name:'Collapse sidebar'}));
+    expect(screen.getByRole('button',{name:'Expand sidebar'})).toHaveAttribute('aria-expanded','false');
+    fireEvent.click(screen.getByRole('button',{name:'Open navigation'}));
+    fireEvent.click(screen.getByRole('link',{name:'Feedback'}));
+    expect(await screen.findByText('Negative feedback')).toBeVisible();
+    expect(screen.getByRole('button',{name:'Open navigation'})).toHaveFocus();
+    expect(screen.getByRole('button',{name:'30 days'})).toHaveAttribute('aria-pressed','true');
+    expect(screen.getByRole('link',{name:'Quality & Impact'}).getAttribute('href')).toContain('from=');
+    const dialog=screen.getByRole('dialog',{hidden:true}) as HTMLDialogElement;
+    dialog.showModal=()=>dialog.setAttribute('open','');
+    fireEvent.click(screen.getByRole('button',{name:'Account and workspaces'}));
+    expect(within(dialog).getByRole('link',{name:'Classic reports'})).toHaveAttribute('href',expect.stringContaining('classic=1'));
+    fireEvent.click(within(dialog).getByRole('button',{name:'Sign out'}));
+    expect(logout).toHaveBeenCalledTimes(1);
+    vi.mocked(learningFetch).mockClear();
+  });
+
   it('links to the selected review type in the read-only Team workspace',async()=>{
     vi.stubGlobal('scrollTo',vi.fn());
     vi.mocked(learningFetch).mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'));

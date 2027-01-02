@@ -60,7 +60,8 @@ export function QualityHubShell({
   const executive = location.mode === 'executive';
   const positive = !preview && capabilities.modes.includes('executive')
     && params.get('focus') === 'highlights' && (executive || !params.has('mode'));
-  if (positive) return <Impact identity={identity} onLogout={onLogout} canViewTeam={capabilities.modes.includes('team')} />;
+  if (positive) return <Impact identity={identity} userName={userName} onLogout={onLogout}
+    modes={capabilities.modes} workspaceSwitcher={workspaceSwitcher} />;
   if (!preview && origin && location.mode === 'team') return (
     <div className={styles.root} data-mode="team" data-page="iqa">
       <main className={styles.container} id="quality-hub-content" tabIndex={-1}>
