@@ -1,6 +1,6 @@
 import type { RouteObject } from "react-router-dom";
 import { Navigate } from "react-router-dom";
-import { CHAT_ENABLED, COACH_MESSAGING_ENABLED, GROUP_CHECKS_ENABLED, LEARNER_FEEDBACK_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from "@/lib/featureFlags";
+import { CHAT_ENABLED, COACH_MESSAGING_ENABLED, GROUP_CHECKS_ENABLED, LEARNER_FEEDBACK_ENABLED, LEARNER_MESSAGING_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from "@/lib/featureFlags";
 import { RequireAuth } from "@/components/feature/RequireAuth";
 import { RecordingControlsProvider } from "@/components/feature/RecordingControls";
 import { lazyRoute } from "./lazyRoute";
@@ -72,6 +72,7 @@ const CoachAiMarking = lazyRoute(() => import("../pages/coach/ai-marking/page"))
 const CoachAttendance = lazyRoute(() => import("../pages/coach/attendance/page"));
 const CoachUnmatchedAttendance = lazyRoute(() => import("../pages/coach/unmatched-attendance/page"));
 const CoachMessagesPage = lazyRoute(() => import("../pages/coach/messages/page"));
+const LearnerChatPage = lazyRoute(() => import("../pages/learner/chat/page"));
 const CoachSupportTickets = lazyRoute(() => import("../pages/coach/support-tickets/page"));
 const CoachInfoSource = lazyRoute(() => import("../pages/coach/info-source/page"));
 const CoachAttendanceProfile = lazyRoute(() => import("../pages/coach/attendance-profile/page"));
@@ -1013,10 +1014,11 @@ const routes: RouteObject[] = [
     element: <SupportPage />,
   },
   {
-    // Chat disabled (audit A10). Redirect away while CHAT_ENABLED is false so a
-    // bookmarked/deep link cannot reach the known-broken chat page.
+    // The new chat when built with it. Otherwise the old one, which is disabled
+    // (audit A10): redirect away while CHAT_ENABLED is false so a bookmarked/deep
+    // link cannot reach the known-broken chat page.
     path: "/learner/messages",
-    element: CHAT_ENABLED ? <GeneralMessagesPage /> : <Navigate to="/" replace />,
+    element: LEARNER_MESSAGING_ENABLED ? <LearnerChatPage /> : CHAT_ENABLED ? <GeneralMessagesPage /> : <Navigate to="/" replace />,
   },
   {
     path: "/workspace/employer",

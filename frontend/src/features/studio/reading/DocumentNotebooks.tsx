@@ -9,10 +9,11 @@ import type { ReadingRoomDraft } from './readingRoomMemory';
 type Props = {
   kind: LearnerKind; learnerId: string; componentId: string; enabled: boolean;
   root: RefObject<HTMLElement | null>; documents: { url: string; title: string }[];
+  weekName: string;
   memory?: ReadingRoomDraft;
 };
 
-function DocumentNotebook({ kind, learnerId, componentId, enabled, root, document, memory }: Omit<Props, 'documents'> & { document: Props['documents'][number] }) {
+function DocumentNotebook({ kind, learnerId, componentId, enabled, root, document, weekName, memory }: Omit<Props, 'documents'> & { document: Props['documents'][number] }) {
   const notebook = useReadingNotebook(kind, learnerId, componentId, enabled, document.url);
   const [passage, setPassage] = useState(memory?.passage ?? '');
   const [anchor, setAnchor] = useState<ReadingNoteAnchor | undefined>(memory?.passageAnchor);
@@ -24,7 +25,7 @@ function DocumentNotebook({ kind, learnerId, componentId, enabled, root, documen
     const selected = captureNoteSelection(root.current, document.url);
     if (selected) { setPassage(selected.passage); setAnchor(selected.anchor); }
   };
-  return <ReadingNotebookPanel notebook={notebook} title={document.title} passage={passage} passageAnchor={anchor}
+  return <ReadingNotebookPanel notebook={notebook} title={document.title} weekName={weekName} passage={passage} passageAnchor={anchor}
     onUseSelection={select} onClearPassage={() => { setPassage(''); setAnchor(undefined); }} memory={memory} />;
 }
 

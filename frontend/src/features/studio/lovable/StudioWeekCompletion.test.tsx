@@ -106,7 +106,7 @@ it.each(['commercial', 'apprenticeship'])('keeps issuance explicit and rechecks 
   expect(request).toBeVisible(); expect(requests).toHaveLength(1);
   expect(screen.queryByRole('link', { name: 'Continue to next week' })).toBeNull();
   fireEvent.click(request);
-  expect(await screen.findByRole('alert')).toHaveTextContent("You haven't completed this week yet. Complete all required Learning Point activities before requesting your certificate.");
+  expect(await screen.findByRole('alert')).toHaveTextContent("You haven't completed this week yet. Complete all required activities for this week, except posters, before requesting your certificate.");
   expect(screen.getByRole('button', { name: 'Request Certificate' })).toBeEnabled();
   expect(screen.queryByRole('region', { name: 'Week complete' })).toBeNull();
   expect(requests).toEqual(Array.from({ length: 2 }, () => ({ path: `/learner_api/certificates/${kind}/42/modules/week%3AM1%3AW1/`, method: 'GET' })));
@@ -143,10 +143,12 @@ it('rechecks after an incomplete result instead of reusing stale eligibility', a
   expect(requests.filter(r => r.method === 'POST')).toHaveLength(1);
 });
 
-it.each(['commercial', 'apprenticeship'])('requests a fresh server verdict after the final required activity while optional work remains (%s)', async kind => {
+it.each([
+  ['commercial', 40], ['apprenticeship', 40], ['commercial', 100], ['apprenticeship', 100],
+] as const)('requests a fresh server verdict after required Point/Other work completes (%s, displayed progress %s)', async (kind, progress) => {
   state.kind = kind;
-  // The all-activity rail still contains incomplete optional readings/banks.
-  const incompleteRail = { ...week, progress: 40, completedActivities: 2, totalActivities: 5 };
+  // Display progress cannot authorize issuance, including a 100% Other section.
+  const incompleteRail = { ...week, progress, completedActivities: progress === 100 ? 5 : 2, totalActivities: 5 };
   render(<MemoryRouter><StudioWeekCompletion week={incompleteRail} nextWeek={nextWeek} developmentPreview={false} /></MemoryRouter>);
   fireEvent.click(screen.getByRole('button', { name: 'Request Certificate' }));
   expect(await screen.findByRole('alert')).toHaveTextContent("haven't completed this week");
@@ -159,7 +161,7 @@ it.each(['commercial', 'apprenticeship'])('requests a fresh server verdict after
   expect(await screen.findByRole('button', { name: 'View Certificate' })).toBeVisible();
   expect(requests.filter(request => request.path.endsWith('/modules/week%3AM1%3AW1/')).length).toBeGreaterThan(reads);
   expect(requests.filter(request => request.method === 'POST')).toHaveLength(1);
-  expect(incompleteRail.progress).toBe(40);
+  expect(incompleteRail.progress).toBe(progress);
 });
 
 it('reuses an existing certificate after checking without posting another issuance', async () => {

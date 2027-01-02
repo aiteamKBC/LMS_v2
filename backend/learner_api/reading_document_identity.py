@@ -119,15 +119,22 @@ def verified_pdf_version(reading, document=None):
         return None
     resource = reading.get('resourceUrl') or ''
     source_files = reading.get('notebookSourceFiles')
-    if not isinstance(source_files, list) or len(source_files) != 1:
-        return None
-    source = source_files[0]
-    if not isinstance(source, dict) or source.get('role') != 'primary_download':
-        return None
-    expected = source.get('sha256')
-    if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected):
-        return None
-    if not isinstance(resource, str) or not isinstance(source.get('url'), str):
+    source, expected = {}, None
+    # Directly authored PDFs need not have importer metadata. Their complete
+    # stored bytes still provide the version, as for single embedded PDFs.
+    # If metadata exists, retain its checks rather than ignoring a conflict.
+    if source_files is not None and source_files != []:
+        if not isinstance(source_files, list) or len(source_files) != 1:
+            return None
+        source = source_files[0]
+        if not isinstance(source, dict) or source.get('role') != 'primary_download':
+            return None
+        expected = source.get('sha256')
+        if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-f]{64}', expected):
+            return None
+        if not isinstance(source.get('url'), str):
+            return None
+    if not isinstance(resource, str):
         return None
     try:
         parsed = urlsplit(resource)
@@ -135,12 +142,8 @@ def verified_pdf_version(reading, document=None):
         return None
     if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment:
         return None
-    path = unquote(parsed.path)
-    prefix = upload_storage.UPLOAD_URL_PREFIX
-    if not path.startswith(prefix) or not path.lower().endswith('.pdf'):
-        return None
-    suffix = path[len(prefix):]
-    if '\\' in suffix or '\x00' in suffix or any(part in {'', '.', '..'} for part in suffix.split('/')):
+    path = embedded_curriculum_pdf_path(resource)
+    if not path:
         return None
     files = reading.get('files') or []
     if not isinstance(files, list) or any(not isinstance(item, dict) or item.get('url') != resource for item in files):
@@ -148,18 +151,22 @@ def verified_pdf_version(reading, document=None):
     if links.embedded or any(url not in {resource, source.get('url')} for url in links.links):
         return None
     try:
-        opened = upload_storage.open_stream(f'{COMPONENT_UPLOAD_ROOT}/{suffix}')
+        opened = upload_storage.open_stream(path)
         if not opened:
             return None
         chunks, size, _mime = opened
-        digest, count = hashlib.sha256(), 0
+        digest, count, header = hashlib.sha256(), 0, b''
         try:
             for chunk in chunks:
+                header = (header + chunk)[:5] if len(header) < 5 else header
                 count += len(chunk)
                 digest.update(chunk)
         finally:
             if hasattr(chunks, 'close'):
                 chunks.close()
-        return expected if count == size and count > 0 and digest.hexdigest() == expected else None
+        checksum = digest.hexdigest()
+        if count != size or header != b'%PDF-' or (expected is not None and checksum != expected):
+            return None
+        return checksum
     except (OSError, AzureError):
         return None

@@ -49,6 +49,15 @@ class SafetyTests(chat.People):
         self.assertEqual((row.body, row.reason, row.note, row.reporter_name), ('Reported text', 'bullying', 'Please look', 'Learner 2'))
         self.assertEqual(Report.objects.count(), 2)
 
+    def test_deleted_message_can_still_be_reported_with_its_text(self):
+        thread = self.open(self.a, kind='group')
+        message = self.say(self.a, thread, 'Unkind words').json()['id']
+        self.assertEqual(self.delete(self.a, f'messages/{message}/').status_code, 200)
+        answer = self.report(self.b, message)
+        self.assertEqual(answer.status_code, 201)
+        self.assertNotIn(b'Unkind', answer.content)  # the text goes to the reviewer only
+        self.assertEqual(self.get(self.reviewer, 'reports/').json()['reports'][0]['message']['body'], 'Unkind words')
+
     def test_only_a_readable_message_can_be_reported(self):
         thread = self.open(self.a, kind='peer', recipientId='2')
         message = self.say(self.a, thread).json()['id']
@@ -88,6 +97,8 @@ class SafetyTests(chat.People):
             self.assertEqual(self.get(account, 'reports/').status_code, 403)
             self.assertEqual(self.post(account, path, {}).status_code, 403)
         self.assertEqual(Client().get(chat.BASE + 'reports/').status_code, 401)
+        reviewer = lambda account: self.get(account, 'access/').json()['reviewer']
+        self.assertEqual([reviewer(account) for account in (self.reviewer, self.a)], [True, False])
         with override_settings(MESSAGING_REPORT_REVIEWERS=set()):  # nobody named yet
             self.assertEqual(self.get(self.reviewer, 'reports/').status_code, 403)
         with override_settings(MESSAGING_REPORT_REVIEWERS={'learner1@example.test'}):  # never a learner

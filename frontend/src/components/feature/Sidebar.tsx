@@ -70,6 +70,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { useAuth } from "@/hooks/useAuth";
+import { useLearnerChat, useMessaging, useReviewerLinks } from '@/hooks/useMessaging';
 import { StudioNavigationGate } from '@/features/learning-view/StudioNavigationGate';
 import { LEARNER_LOGO_URL, LEARNER_SIDEBAR_WIDTH, WORKSPACE_SIDEBAR_WIDTH } from './learnerShellAssets';
 import { SignOutConfirmModal } from './Header';
@@ -369,18 +370,23 @@ export function Sidebar({
     } catch { /* Ignore unavailable browser storage. */ }
   }, [expandedGroups]);
 
+  const hasLearnerMessages = useLearnerChat() === 'open';
+  const reviewerLinks = useReviewerLinks();
   const filteredNavItems = useMemo(() => {
     const visible = (item: SidebarNavItem) => canSeeNavItem(item.id)
+      && (item.id !== 'learner-messages' || hasLearnerMessages)
       && (!item.permissionParentId || canSeeNavItem(item.permissionParentId));
-    return navItems
+    return [...navItems
       .filter(visible)
       .map(item => ({
         ...item,
         href: item.overviewPermissionId && !canSeeNavItem(item.overviewPermissionId) ? undefined : item.href,
         children: item.children?.filter(visible),
       }))
-      .filter(item => Boolean(item.href || item.children?.length));
-  }, [navItems, canSeeNavItem]);
+      .filter(item => Boolean(item.href || item.children?.length)),
+    // Not in a learner's menu that staff are looking at.
+    ...(role === 'learner' ? [] : reviewerLinks)];
+  }, [navItems, canSeeNavItem, hasLearnerMessages, role, reviewerLinks]);
 
   const queryMatchedHref = useMemo(() => {
     const current = `${location.pathname}${location.search}`;
@@ -727,6 +733,7 @@ function ExpandedLink({ item, isActive, onNavigate, compact, presentation }: {
           {item.comingSoon ? <SoonBadge /> : item.tag ? <NavTag label={item.tag} /> : null}
           {item.statusDot && <StatusDot color={item.statusDot} />}
           {item.badge ? <NavBadge count={item.badge} /> : null}
+          {item.id === 'learner-messages' && <UnreadMessages />}
           {item.locked && <LockMark />}
         </span>
       )}
@@ -1013,6 +1020,13 @@ function NavTag({ label }: { label: string }) {
 
 function SoonBadge() {
   return <NavTag label="Soon" />;
+}
+
+/** Rendered only for a learner with messages, because it opens the live connection. */
+function UnreadMessages() {
+  const { threads } = useMessaging();
+  const unread = threads?.reduce((total, thread) => total + thread.unread, 0);
+  return unread ? <><NavBadge count={unread} /><span className="sr-only"> unread</span></> : null;
 }
 
 function NavBadge({ count }: { count: number }) {

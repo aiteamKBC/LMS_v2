@@ -7,13 +7,13 @@ import { formatSystemTimestamp } from '@/lib/format';
 import { createReadingNote, type ReadingNotebook } from './useReadingNotebook';
 import styles from './studioReading.module.css';
 
-function downloadNotes(title: string, notes: ReadingNote[]) {
+function downloadNotes(title: string, weekName: string, notes: ReadingNote[]) {
   const body = notes.map(note => [
-    note.passage ? `> ${note.passage}` : '',
-    note.text,
-    note.updatedAt ? `(${formatSystemTimestamp(note.updatedAt)})` : '',
+    `Week Name: ${weekName.trim() || 'Not available'}`,
+    `Note Name: ${note.text}`,
+    `Date: ${(note.updatedAt && formatSystemTimestamp(note.updatedAt)) || 'Not available'}`,
   ].filter(Boolean).join('\n')).join('\n\n---\n\n');
-  const blob = new Blob([`${title}\n\n${body}\n`], { type: 'text/plain;charset=utf-8' });
+  const blob = new Blob([`${body}\n`], { type: 'text/plain;charset=utf-8' });
   const href = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = href;
@@ -22,9 +22,10 @@ function downloadNotes(title: string, notes: ReadingNote[]) {
   URL.revokeObjectURL(href);
 }
 
-export function ReadingNotebookPanel({ notebook, title, passage, passageAnchor, onUseSelection, onClearPassage, memory }: {
+export function ReadingNotebookPanel({ notebook, title, weekName, passage, passageAnchor, onUseSelection, onClearPassage, memory }: {
   notebook: ReadingNotebook;
   title: string;
+  weekName: string;
   passage: string;
   passageAnchor?: ReadingNoteAnchor;
   onUseSelection: () => void;
@@ -119,7 +120,7 @@ export function ReadingNotebookPanel({ notebook, title, passage, passageAnchor, 
         </button>
         {editing && <button type="button" className={styles.textButton} onClick={() => { setEditing(null); setDraft(''); }}>Cancel</button>}
         {notes.length > 0 && (
-          <button type="button" className={styles.outlineButton} onClick={() => downloadNotes(title, notes)}>
+          <button type="button" className={styles.outlineButton} onClick={() => downloadNotes(title, weekName, notes)}>
             <Download aria-hidden="true" />Download my notes
           </button>
         )}

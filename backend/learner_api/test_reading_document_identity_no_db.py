@@ -32,6 +32,56 @@ class ReadingDocumentIdentityTests(SimpleTestCase):
         self.open.side_effect = lambda _path: (iter([DATA]), len(DATA) + 1, 'application/pdf')
         self.assertIsNone(reading_document_version(self.reading))
 
+    def test_direct_pdf_without_import_metadata_uses_verified_bytes(self):
+        for metadata in ({}, {'notebookSourceFiles': None}, {'notebookSourceFiles': []}):
+            reading = {'resourceUrl': URL, 'files': [{'url': URL}],
+                       'contentHtml': f'<p>Reading guidance.</p><a href="{URL}">Read PDF</a>', **metadata}
+            with self.subTest(metadata=metadata):
+                before = copy.deepcopy(reading)
+                self.assertEqual(reading_document_version(reading), DIGEST)
+                self.assertEqual(reading, before)
+        self.assertTrue(all(call.args == (f'{identity.COMPONENT_UPLOAD_ROOT}/_wordpress_files/location/book.pdf',)
+                            for call in self.open.call_args_list))
+        changed = b'%PDF-replaced direct reading'
+        self.open.side_effect = lambda _path: (iter([changed[:2], changed[2:]]), len(changed), '')
+        self.assertEqual(reading_document_version(reading), hashlib.sha256(changed).hexdigest())
+
+    def test_direct_pdf_without_metadata_still_rejects_unsafe_or_ambiguous_references(self):
+        reading = {'resourceUrl': URL, 'files': [{'url': URL}]}
+        for url in [SOURCE, '//example.invalid' + URL, URL + '?version=1', URL + '#page=1',
+                    URL.replace('location', '%2e%2e'), URL.replace('location', '%252e%252e'),
+                    URL.replace('location', '%5c'), URL.replace('location', '%00')]:
+            with self.subTest(url=url):
+                self.assertIsNone(reading_document_version({'resourceUrl': url, 'files': [{'url': url}]}))
+        for change in [{'files': [{'url': URL}, {'url': '/other.pdf'}]},
+                       {'contentHtml': f'<a href="{SOURCE}">Unverified other document</a>'},
+                       {'notebookSourceFiles': ''}, {'notebookSourceFiles': {}},
+                       {'notebookSourceFiles': [{'url': URL, 'role': 'primary_download'}]},
+                       {'notebookSourceFiles': [{'url': URL, 'role': 'primary_download', 'sha256': 'bad'}]}]:
+            with self.subTest(change=change):
+                self.assertIsNone(reading_document_version({**reading, **change}))
+        self.assertIsNone(reading_document_version(reading, '/unassigned.pdf'))
+        self.open.assert_not_called()
+
+    def test_direct_pdf_without_metadata_requires_complete_pdf_bytes_and_closes_stream(self):
+        reading = {'resourceUrl': URL}
+        for data, size in [(DATA, len(DATA) + 1), (b'not PDF', 7), (b'', 0), (DATA, len(DATA))]:
+            closed = []
+            def chunks():
+                try:
+                    yield data[:2]
+                    yield data[2:]
+                finally:
+                    closed.append(True)
+            self.open.side_effect = None
+            self.open.return_value = (chunks(), size, 'application/pdf')
+            self.assertEqual(reading_document_version(reading), DIGEST if size == len(DATA) else None)
+            self.assertEqual(closed, [True])
+        self.open.return_value = None
+        self.assertIsNone(reading_document_version(reading))
+        self.open.side_effect = OSError
+        self.assertIsNone(reading_document_version(reading))
+
     def test_unknown_ambiguous_and_external_sources_fail_before_storage_access(self):
         cases = [
             {'notebookSourceFiles': []}, {'notebookSourceFiles': self.reading['notebookSourceFiles'] * 2},

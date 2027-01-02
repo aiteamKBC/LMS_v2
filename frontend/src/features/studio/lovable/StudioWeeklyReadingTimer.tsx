@@ -1,8 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { serializeTimingRequest } from '@/lib/timingRequests';
-import { Clock, Pause } from 'lucide-react';
+import { CalendarDays, Clock, Pause } from 'lucide-react';
+import { CompletionTimeDialog } from '@/components/feature/CompletionTimeDialog';
+import type { WorkingHoursHoliday } from '@/lib/componentAccessWindow';
+import type { WorkingRuleReason } from '@/lib/completionValidation';
+
+type ReadingDate = { recordingDay: string; dateRequired: boolean; holidays: WorkingHoursHoliday[]; validation?: { reason: WorkingRuleReason; holidayName: string; message: string } };
+type ReadingSession = TimeTrackingSession & { readingDay?: string; readingPolicy?: number; readingDeclaredAt?: string | null; readingRequestedAt?: string | null };
+type ReadingReceipt = TimingReceipt & { weeklyObservedSeconds?: number; visitSeconds?: number; pendingRequiredActivity?: boolean; bridgeSaved?: boolean };
+const WEEKLY_LIMIT = 15 * 60;
 import type { TimeTrackingSession } from '@/api/timeTracking';
-import { anchorOwnedTiming, flushOwnedTiming, flushOwnedTimingOnUnload, isClosedTimingMonth, observeOwnedTiming, pendingOwnedTimingMilliseconds, type TimingReceipt } from '@/lib/ownedTiming';
+import { anchorOwnedTiming, finishOwnedTimingVisit, flushOwnedTiming, isClosedTimingMonth, observeOwnedTiming, pendingOwnedTimingMilliseconds, type TimingReceipt } from '@/lib/ownedTiming';
 
 export function StudioWeeklyReadingTimer({ kind, learnerId, moduleId, weekId, paused, onSaved }: {
   kind: string; learnerId: string; moduleId: string; weekId: string; paused: boolean; onSaved?: () => void;
@@ -11,6 +19,15 @@ export function StudioWeeklyReadingTimer({ kind, learnerId, moduleId, weekId, pa
   const [name, setName] = useState('Weekly reading');
   const [closedMonth, setClosedMonth] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [pendingRequired, setPendingRequired] = useState(false);
+  const [weeklyLimitReached, setWeeklyLimitReached] = useState(false);
+  const [datePrompt, setDatePrompt] = useState<ReadingDate | null>(null);
+  const [closedDate, setClosedDate] = useState(false);
+  const [declaredAt, setDeclaredAt] = useState<string | null>(null);
+  const [dateDismissed, setDateDismissed] = useState(false);
+  const [dateSaving, setDateSaving] = useState(false);
+  const [dateError, setDateError] = useState('');
+  const visitSession = useRef<ReadingSession | null>(null);
   const pausedRef = useRef(paused);
   const pauseChanged = useRef<((value: boolean) => void) | null>(null);
   useLayoutEffect(() => {
@@ -18,9 +35,12 @@ export function StudioWeeklyReadingTimer({ kind, learnerId, moduleId, weekId, pa
     else pausedRef.current = paused;
   }, [paused]);
   const savedRef = useRef(onSaved); savedRef.current = onSaved;
+  useEffect(() => () => {
+    if (visitSession.current) void finishOwnedTimingVisit(visitSession.current).catch(failure => console.warn('Bridge visit close deferred:', failure.message));
+  }, []);
   useEffect(() => {
-    let disposed = false, session: TimeTrackingSession | null = null, blocked = false, stopped = false, connected = false;
-    let confirmedSeconds = 0;
+    let disposed = false, session: ReadingSession | null = null, blocked = false, stopped = false, connected = false;
+    let confirmedSeconds = 0, limitReached = false, visitLimit = WEEKLY_LIMIT;
     let verifiedSeconds = -1;
     let receiptElapsed = -1, leaseDeadline = 0, renewAt = Infinity;
     let saving: Promise<void> | null = null;
@@ -29,13 +49,16 @@ export function StudioWeeklyReadingTimer({ kind, learnerId, moduleId, weekId, pa
     let lastActivity = performance.now(), lastTick = performance.now();
     let visible = !document.hidden, focused = document.hasFocus(), eligible = false, suspended = false;
     const activityId = `week:${moduleId}:${weekId}`;
-    const storageKey = `studio:weekly-reading:v1:${kind}:${learnerId}:${activityId}`;
-    const active = () => !stopped && !pausedRef.current && visible && focused && !suspended && performance.now()-lastActivity < 60000;
+    const storagePrefix = `studio:weekly-reading:v4:${kind}:${learnerId}:${activityId}`;
+    const active = () => !limitReached && !stopped && !pausedRef.current && visible && focused && !suspended && performance.now()-lastActivity < 60000;
     const display = () => {
-      if (!disposed && session) setSeconds(confirmedSeconds + (blocked || stopped ? 0 : Math.floor(pendingOwnedTimingMilliseconds(session)/1000)));
+      if (!disposed && session) setSeconds(Math.min(visitLimit, confirmedSeconds + (blocked || stopped ? 0 : Math.floor(pendingOwnedTimingMilliseconds(session)/1000))));
     };
     const failed = (failure: unknown) => {
       if (disposed) return;
+      if ((failure as { code?: string })?.code === 'reading_date_required') {
+        stopped = true; setRunning(false); setDeclaredAt(null); setDateDismissed(false); setRetry(value => value+1); return;
+      }
       if (isClosedTimingMonth(failure)) {
         stopped = true; eligible = false; setRunning(false); setClosedMonth(true);
         setSeconds(confirmedSeconds);
@@ -52,7 +75,7 @@ export function StudioWeeklyReadingTimer({ kind, learnerId, moduleId, weekId, pa
         setError(failure instanceof Error ? failure.message : 'Reading time could not be saved. Your draft is kept.');
       }
     };
-    const received = (receipt: TimingReceipt | undefined) => {
+    const received = (receipt: ReadingReceipt | undefined) => {
       if (!disposed && !stopped && receipt && receipt.verifiedSeconds >= verifiedSeconds && receipt.elapsedMilliseconds >= receiptElapsed) {
         receiptElapsed = receipt.elapsedMilliseconds;
         verifiedSeconds = receipt.verifiedSeconds;
@@ -66,13 +89,19 @@ export function StudioWeeklyReadingTimer({ kind, learnerId, moduleId, weekId, pa
         const transport = Math.max(0, roundTrip-(receipt.serverProcessingMilliseconds ?? 0));
         leaseDeadline = receivedAt+Math.max(0, (receipt.leaseRemainingMilliseconds ?? 90000)-transport);
         renewAt = Math.max(receivedAt+1000, Math.min(sentAt+60000, leaseDeadline-Math.max(35000, roundTrip+5000)));
+        confirmedSeconds = receipt.visitSeconds ?? 0;
+        const weeklyObserved = receipt.weeklyObservedSeconds ?? receipt.weeklySeconds ?? 0;
+        limitReached = weeklyObserved >= WEEKLY_LIMIT;
+        setWeeklyLimitReached(limitReached);
+        visitLimit = Math.max(0, WEEKLY_LIMIT-weeklyObserved+confirmedSeconds);
+        if (limitReached) renewAt = receivedAt+60000;
+        setPendingRequired(receipt.pendingRequiredActivity === true);
         const wasEligible = eligible;
         eligible = connected && active() && performance.now() < leaseDeadline;
         if (eligible && !wasEligible) lastTick = performance.now();
         setRunning(eligible && !blocked);
-        confirmedSeconds = receipt.weeklySeconds ?? 0;
         display(); setName(receipt.activityName || 'Weekly reading'); setError('');
-        savedRef.current?.();
+        if (receipt.bridgeSaved) savedRef.current?.();
       }
     };
     const save = async (enabled: boolean) => {
@@ -98,9 +127,9 @@ export function StudioWeeklyReadingTimer({ kind, learnerId, moduleId, weekId, pa
         setError('The verified timing lease has expired. Your draft is retained; reconnecting.');
       }
       if (checkpoint && wasEligible && !active()) void save(false);
-      if (checkpoint && connected && active() && !saving && now >= renewAt) {
+      if (checkpoint && connected && (active() || limitReached && visible && focused && !pausedRef.current) && !saving && now >= renewAt) {
         renewAt = Infinity;
-        saving = save(true).finally(() => { saving = null; });
+        saving = save(active()).finally(() => { saving = null; });
       }
     };
     const interact = () => { lastActivity = performance.now(); };
@@ -127,40 +156,54 @@ export function StudioWeeklyReadingTimer({ kind, learnerId, moduleId, weekId, pa
     };
     const hide = () => {
       tick(false); suspended = true; eligible = false;
-      if (session && !stopped) void flushOwnedTimingOnUnload(session).then(received).catch(failure => {
+      if (session && !stopped) void finishOwnedTimingVisit(session).then(received).catch(failure => {
         failed(failure);
         // Unacknowledged intervals remain available for recovery on the next visit.
         console.warn('Reading checkpoint deferred:', failure.message);
       });
     };
-    const show = () => { if (!suspended) return; suspended = false; focused = false; focus(); };
+    const show = () => {
+      if (!suspended) return;
+      visitSession.current = null; setSeconds(0); setDeclaredAt(null); setDateDismissed(false); setDatePrompt(null);
+      setRetry(value => value+1);
+    };
     const connect = async () => {
       const endpoint = `/learner_api/studio-reading/${kind}/${encodeURIComponent(learnerId)}/`;
-      const csrfResponse = await fetch(endpoint, { credentials: 'include' });
+      const csrfResponse = await fetch(`${endpoint}?activityId=${encodeURIComponent(activityId)}`, { credentials: 'include' });
       const csrf = await csrfResponse.json();
       if (!csrfResponse.ok) throw new Error(csrf.error || 'Reading time could not connect.');
       if (disposed) return;
-      const stored = localStorage.getItem(storageKey);
-      if (stored) session = { ...JSON.parse(stored), csrfToken: csrf.csrfToken };
-      else {
+      setClosedDate(csrf.dateRequired === true);
+      if (csrf.dateRequired && !declaredAt) {
+        setError('Today is not a valid recording day. Change the recording date or page time will not be counted.');
+        if (!dateDismissed) setDatePrompt(csrf);
+        return;
+      }
+      session = visitSession.current;
+      if (!session || session.activityId !== activityId || session.learnerKind !== kind || String(session.learnerId) !== learnerId
+        || session.readingPolicy !== 4 || session.readingDay !== csrf.recordingDay || (session.readingRequestedAt ?? null) !== declaredAt) {
         const response = await serializeTimingRequest(kind, learnerId, () => fetch(endpoint, { method: 'POST', credentials: 'include',
           headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf.csrfToken },
-          body: JSON.stringify({ activityId, timingProtocol: 1 }) }));
+          body: JSON.stringify({ activityId, timingProtocol: 1, declaredCompletedAt: declaredAt }) }));
         const data = await response.json();
-        if (!response.ok) throw new Error(data.error || 'Reading time could not start.');
-        session = data;
-        localStorage.setItem(storageKey, JSON.stringify(session));
+        if (!response.ok) {
+          if (data.code === 'reading_date_required') { setDatePrompt(data); setDateError(data.error); return; }
+          throw new Error(data.error || 'Reading time could not start.');
+        }
+        session = { ...data, readingRequestedAt: declaredAt };
+        visitSession.current = session;
+        localStorage.setItem(`${storagePrefix}:${session!.sessionId}`, JSON.stringify(session));
       }
-      if (!session || session.timingProtocol !== 1 || session.activityId !== activityId) throw new Error('Your reading draft needs review. It has been retained.');
+      if (!session || session.readingPolicy !== 4 || session.timingProtocol !== 1 || session.activityId !== activityId) throw new Error('Your reading draft needs review. It has been retained.');
       const receipt = await flushOwnedTiming(session, !disposed && active());
       anchorOwnedTiming(session, receipt?.elapsedMilliseconds ?? 0);
       if (!disposed) {
-        connected = true;
+        connected = true; setDatePrompt(null); setDateError('');
         received(receipt);
         lastTick = performance.now(); eligible = active() && lastTick < leaseDeadline; setRunning(eligible && !blocked);
       }
     };
-    void connect().catch(failed);
+    void connect().catch(failed).finally(() => { if (!disposed) setDateSaving(false); });
     const timer = window.setInterval(tick, 1000);
     document.addEventListener('visibilitychange', visibility);
     document.addEventListener('pointerdown', interact); document.addEventListener('keydown', interact); window.addEventListener('scroll', interact, { passive: true });
@@ -173,13 +216,27 @@ export function StudioWeeklyReadingTimer({ kind, learnerId, moduleId, weekId, pa
       document.removeEventListener('pointerdown', interact); document.removeEventListener('keydown', interact); window.removeEventListener('scroll', interact);
       window.removeEventListener('blur', blur); window.removeEventListener('focus', focus); window.removeEventListener('pagehide', hide); window.removeEventListener('pageshow', show);
     };
-  }, [kind, learnerId, moduleId, weekId, retry]);
+  }, [kind, learnerId, moduleId, weekId, retry, declaredAt, dateDismissed]);
   const clock = [Math.floor(seconds/3600), Math.floor(seconds/60)%60, seconds%60].map(v => String(v).padStart(2, '0')).join(':');
   const Icon = running ? Clock : Pause;
+  const canChangeDate = closedDate && !declaredAt && !closedMonth;
   return <section aria-label="Page time" className="relative flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/15 bg-sage px-4 py-3 text-foreground">
-    <div><p className="flex items-center gap-2 text-sm font-semibold text-primary"><Icon size={16} aria-hidden="true" />Page time<span className="text-xs font-normal">{running ? 'Running' : 'Paused'}</span></p>
+    <div className="min-w-0 flex-1 basis-full"><p className="flex items-center gap-2 text-sm font-semibold text-primary"><Icon size={16} aria-hidden="true" />Page time<span className="text-xs font-normal">{weeklyLimitReached || seconds >= WEEKLY_LIMIT ? 'Weekly limit reached' : running ? 'Running' : 'Paused'}</span></p>
       <p className="text-xs text-muted-foreground">{name}</p>
-      {error && <p role="alert" className="text-xs">{error} {!closedMonth && <button onClick={() => setRetry(v => v+1)}>Retry</button>}</p>}</div>
-    <span role="timer" aria-label="Recorded reading time" aria-live="off" title="Includes active time awaiting server verification." className="font-mono text-2xl font-semibold tabular-nums tracking-tight text-primary">{clock}</span>
+      {pendingRequired && <p className="text-xs text-muted-foreground">Pending: complete a new required activity during this visit before this time counts.</p>}
+      {error && <p role="alert" className="text-xs">{error} {!closedMonth && !canChangeDate && <button onClick={() => { setDateDismissed(false); setRetry(v => v+1); }}>Retry</button>}</p>}</div>
+    {datePrompt && <CompletionTimeDialog reason={datePrompt.validation?.reason ?? ''} holidayName={datePrompt.validation?.holidayName ?? ''}
+      holidays={datePrompt.holidays ?? []} submitting={dateSaving}
+      serverError={dateError || `${datePrompt.validation?.message ?? 'Review the recording date.'} Change the recording date or page time will not be counted.`}
+      onClose={() => { setDatePrompt(null); setDeclaredAt(null); setDateDismissed(true); }}
+      onSubmit={value => { setDateSaving(true); setDateError(''); setDeclaredAt(value); setRetry(v => v+1); }} />}
+    <div className="flex w-full flex-wrap items-center justify-between gap-3">
+      <span role="timer" aria-label="Recorded reading time" aria-live="off" title="Includes active time awaiting server verification." className="font-mono text-2xl font-semibold tabular-nums tracking-tight text-primary">{clock}</span>
+      {canChangeDate && <button type="button" aria-haspopup="dialog" disabled={dateSaving}
+        onClick={() => { setDateError(''); setDateDismissed(false); setRetry(v => v+1); }}
+        className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-primary/25 bg-background px-3 py-2 text-sm font-semibold text-primary transition-colors hover:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50">
+        <CalendarDays size={16} aria-hidden="true" />Change recording date
+      </button>}
+    </div>
   </section>;
 }

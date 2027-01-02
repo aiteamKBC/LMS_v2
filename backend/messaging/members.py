@@ -42,6 +42,19 @@ def _clean(value):
     return str(value or '').strip()
 
 
+def open_to(account):
+    """Whether the chat is open to this sign-in yet. See MESSAGING_TESTERS."""
+    return '*' in settings.MESSAGING_TESTERS or _clean(account.email).lower() in settings.MESSAGING_TESTERS
+
+
+def _open_accounts(**filters):
+    """Active accounts the chat is open to. During a trial nobody else is found by any lookup."""
+    accounts = LoginAccount.objects.filter(is_active=True, **filters)
+    if '*' in settings.MESSAGING_TESTERS:
+        return accounts
+    return accounts.annotate(email_key=Lower(Trim('email'))).filter(email_key__in=settings.MESSAGING_TESTERS)
+
+
 class Directory:
     def __init__(self):
         self._learners, self._coaches, self._groups, self._names = {}, {}, {}, {}
@@ -56,8 +69,8 @@ class Directory:
                     'enrolment_id', 'full_name', 'group_id', 'cohort_id', 'coach_email'):
                 profiles.setdefault(row['enrolment_id'], []).append(row)
             sources = set(EnrolmentUser.all_learners.filter(pk__in=missing).values_list('pk', flat=True))
-            accounts = dict(LoginAccount.objects.filter(
-                subject_type='learner', role='learner', is_active=True, subject_id__in=missing,
+            accounts = dict(_open_accounts(
+                subject_type='learner', role='learner', subject_id__in=missing,
             ).values_list('subject_id', 'pk'))
             for value in missing:
                 rows = profiles.get(value, [])
@@ -82,8 +95,8 @@ class Directory:
             staff = [row for row in StaffUser.objects.annotate(email_key=Lower(Trim('email')))
                      .filter(email_key__in=missing).only('pk', 'email', 'access', 'access_extra')
                      if COACH in accesses_for_staff(row)]
-            accounts = {row['subject_id']: row for row in LoginAccount.objects.filter(
-                subject_type='staff', is_active=True, subject_id__in=[row.pk for row in staff],
+            accounts = {row['subject_id']: row for row in _open_accounts(
+                subject_type='staff', subject_id__in=[row.pk for row in staff],
             ).values('pk', 'subject_id', 'display_name')} if staff else {}
             found = {}
             for row in staff:
@@ -201,6 +214,8 @@ def signed_in(request):
 def authenticate(request, directory):
     """The signed-in learner or coach. Identity comes only from the login session."""
     account = signed_in(request)
+    if not open_to(account):
+        raise AccessError('Messaging is not enabled yet.', 503)
     if account.subject_type == 'learner' and account.role == 'learner':
         person = directory.learner(account.subject_id)
         if person.account_id == account.pk:
@@ -213,9 +228,13 @@ def authenticate(request, directory):
     raise AccessError()
 
 
-def authenticate_reviewer(request, directory):
+def is_reviewer(account):
     """Named staff only. Being an administrator is not enough to read reports."""
+    return account.subject_type == 'staff' and _clean(account.email).lower() in settings.MESSAGING_REPORT_REVIEWERS
+
+
+def authenticate_reviewer(request, directory):
     account = signed_in(request)
-    if account.subject_type != 'staff' or _clean(account.email).lower() not in settings.MESSAGING_REPORT_REVIEWERS:
+    if not is_reviewer(account):
         raise AccessError('You are not a reviewer of reported messages.')
     return account

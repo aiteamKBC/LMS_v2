@@ -299,6 +299,7 @@ it.each(['staff', 'admin'].flatMap(role => ['video', 'podcast'].map(type => ({ r
   expect(fixture.video).not.toHaveBeenCalled(); expect(fixture.component).not.toHaveBeenCalled();
   expect(localStorage.getItem(key)).toBe(before);
   expect(screen.queryByRole('button', { name: /Finish (video|listening)/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Add manual time' })).toBeNull();
 });
 
 it.each(['unassigned', 'closed', 'other-learner'].flatMap(refusal => ['video', 'podcast'].map(type => ({ refusal, type }))))('does not expose $type media for $refusal access', async ({ refusal, type }) => {
@@ -311,6 +312,46 @@ it.each(['unassigned', 'closed', 'other-learner'].flatMap(refusal => ['video', '
   expect(page.container.querySelector('video,audio,iframe')).toBeNull();
   expect(fixture.start).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Play recording' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Add manual time' })).toBeNull();
+});
+
+it.each([false, true])('opens manual video time directly and preserves the completion flow (reflection %s)', async reflection => {
+  fixture.reflection = reflection;
+  await ready();
+  const manual = screen.getByRole('button', { name: 'Add manual time' });
+  const finish = screen.getByRole('button', { name: 'Finish video' });
+  expect(manual.compareDocumentPosition(finish) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(manual);
+  const hours = await screen.findByLabelText('Hours spent');
+  expect(hours).toHaveFocus();
+  expect(screen.getByRole('button', { name: reflection ? 'Continue' : 'Confirm' })).toBeDisabled();
+  expect(fixture.video).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Minutes spent'), { target: { value: '5' } });
+  fireEvent.click(screen.getByRole('button', { name: reflection ? 'Continue' : 'Confirm' }));
+  expect(fixture.video).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm time' }));
+  if (reflection) {
+    expect(await screen.findByRole('button', { name: /Add reflection/i })).toBeVisible();
+    expect(fixture.video).not.toHaveBeenCalled();
+  } else {
+    await waitFor(() => expect(fixture.video).toHaveBeenCalledOnce());
+    expect(fixture.video.mock.calls[0][3]).toMatchObject({ timeTakenSeconds: 300, timeEntrySource: 'input' });
+  }
+});
+
+it('keeps manual entry cancellation unsaved and retains the draft when reopened', async () => {
+  await ready();
+  fireEvent.click(screen.getByRole('button', { name: 'Finish video' }));
+  expect(screen.queryByLabelText('Hours spent')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Add manual time' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Add manual time' }));
+  fireEvent.change(await screen.findByLabelText('Minutes spent'), { target: { value: '7' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(fixture.video).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Add manual time' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Add manual time' }));
+  expect(await screen.findByLabelText('Minutes spent')).toHaveValue('07');
 });
 
 it('offers the existing reflection choice and form without a Tab View handoff', async () => {
@@ -352,6 +393,7 @@ it('retains the canonical external audio provider fallback without fabricating p
   expect(screen.getByRole('link', { name: 'Open in a new tab' })).toHaveAttribute('href', fixture.source);
   expect(screen.getByLabelText('Activity time')).toHaveTextContent('00:00:00');
   expect(screen.queryByRole('button', { name: 'Play recording' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Add manual time' })).toBeNull();
 });
 
 it.each(['audio', 'podcast'])('uses the Reading Room controls on one %s player while retaining its activity timer', async type => {

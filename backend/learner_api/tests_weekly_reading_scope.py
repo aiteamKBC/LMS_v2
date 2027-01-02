@@ -56,3 +56,11 @@ class WeeklyReadingScopeTests(TestCase):
         with self.assertRaises(ServiceError):
             weekly_reading.scope(self.request, 'commercial', 201, 'week:M1:W2')
         self.read.assert_not_called()
+
+    def test_new_visit_snapshots_only_already_completed_required_ids(self):
+        self.payload['selectedWeek']['activities'] = [
+            dict(id='R1', expectedHours=1,status='completed'), dict(id='O1',expectedHours=0,status='completed'),
+            dict(id='R2',expectedHours=1,status='not-started')]
+        context = weekly_reading.scope(self.request,'commercial',201,'week:M1:W2',visit=True)
+        self.assertEqual(context['bridgePolicy'],4)
+        self.assertEqual(context['completedAtEntry'],['R1'])

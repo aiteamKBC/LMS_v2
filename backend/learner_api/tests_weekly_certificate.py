@@ -18,8 +18,8 @@ class WeeklyCertificateTests(SimpleTestCase):
             dict(id='A', status='completed', expectedHours=1),
             dict(id='B', status='not-started', expectedHours=1),
             dict(id='OPTIONAL', status='not-started', expectedHours=0),
-            dict(id='OVERVIEW', status='not-started', expectedHours=1),
-            dict(id='CASE', status='not-started', expectedHours=1),
+            dict(id='OVERVIEW', status='completed', expectedHours=1),
+            dict(id='CASE', status='completed', expectedHours=1),
         ])
         self.config = dict(moduleId='M1', points=[
             dict(title='Point 1', componentIds=['A', 'OPTIONAL']),
@@ -37,13 +37,60 @@ class WeeklyCertificateTests(SimpleTestCase):
     def eligibility(self, kind='commercial'):
         return certificates._module_eligibility(kind, 7, 'week:M1:W2', self.template)
 
+    def test_required_overview_counts_but_poster_and_optional_overview_do_not(self):
+        for kind in ('commercial', 'apprenticeship'):
+            for points in (None, [], [dict(title='Live & Overview', componentIds=['OVERVIEW', 'POSTER'])]):
+                with self.subTest(kind=kind, points=points):
+                    self.config_read.return_value = {} if points is None else {'W2': dict(moduleId='M1', points=points)}
+                    self.selected['activities'] = [
+                        dict(id='READ', expectedHours=1, status='completed'),
+                        dict(id='OVERVIEW', expectedHours=1, status='not-started', studio={'weeklyRole': 'chapter_overview'}),
+                        dict(id='POSTER', expectedHours=1, status='not-started', sourceContentType='poster'),
+                    ]
+                    result = self.eligibility(kind)
+                    self.assertEqual((result['trackableDone'], result['trackableTotal']), (1, 2))
+                    self.assertFalse(result['eligible'])
+                    self.selected['activities'][1]['status'] = 'completed'
+                    self.assertTrue(self.eligibility(kind)['eligible'])
+                    self.selected['activities'][1].update(status='not-started', expectedHours=0)
+                    result = self.eligibility(kind)
+                    self.assertTrue(result['eligible'])
+                    self.assertEqual(result['trackableTotal'], 1)
+
+    def test_required_case_study_blocks_with_authored_fallback_or_risk_sections(self):
+        for kind in ('commercial', 'apprenticeship'):
+            for module in {'M1'} | STAKEHOLDER_MODULES | RISK_MODULES:
+                for title in (None, "Week's Case Study", 'Weekly case study', 'Week\u2019s Case Study: Decisions'):
+                    with self.subTest(kind=kind, module=module, title=title):
+                        self.week['moduleId'] = module
+                        self.payload['modules'][0]['id'] = module
+                        self.selected['activities'] = [
+                            dict(id='READ', type='reading', expectedHours=1, status='completed'),
+                            dict(id='CASE', type='case_study', sourceContentType='case_reading', expectedHours=1, status='not-started',
+                                 studio={'sectionKind': 'case-study', 'sectionId': 'case-1', 'sectionTitle': 'Decisions'}),
+                            dict(id='OPTIONAL', expectedHours=0, status='not-started'),
+                            dict(id='POSTER', sourceContentType='poster', expectedHours=1, status='not-started'),
+                            dict(id='OVERVIEW', expectedHours=1, status='completed', studio={'weeklyRole': 'chapter_overview'}),
+                        ]
+                        points = [dict(title='Live & Overview', componentIds=['OVERVIEW', 'POSTER'])]
+                        if title:
+                            points.append(dict(title=title, componentIds=['CASE', 'OPTIONAL', 'POSTER', 'OVERVIEW', 'FOREIGN']))
+                        self.config_read.return_value = {'W2': dict(moduleId=module, points=points)}
+                        before = deepcopy(self.selected)
+                        result = certificates._module_eligibility(kind, 7, f'week:{module}:W2', self.template)
+                        self.assertEqual((result['trackableDone'], result['trackableTotal']), (2, 3))
+                        self.assertFalse(result['eligible'])
+                        self.assertEqual(self.selected, before)
+                        self.selected['activities'][1]['status'] = 'completed'
+                        self.assertTrue(certificates._module_eligibility(kind, 7, f'week:{module}:W2', self.template)['eligible'])
+
     def test_every_required_point_activity_blocks_until_complete_for_both_learner_kinds(self):
         for kind in ('commercial', 'apprenticeship'):
             self.selected['activities'][1]['status'] = 'not-started'
             result = self.eligibility(kind)
             self.assertFalse(result['eligible'])
             self.assertEqual(result['minimumProgress'], 100)
-            self.assertEqual((result['trackableDone'], result['trackableTotal']), (1, 2))
+            self.assertEqual((result['trackableDone'], result['trackableTotal']), (3, 4))
             self.selected['activities'][1]['status'] = 'completed'
             result = self.eligibility(kind)
             self.assertTrue(result['eligible'])
@@ -57,6 +104,65 @@ class WeeklyCertificateTests(SimpleTestCase):
             self.config_read.return_value = {'W2': config}
             self.assertFalse(self.eligibility()['eligible'])
 
+    def test_other_assigned_required_work_counts_with_saved_empty_or_missing_groups(self):
+        for kind in ('commercial', 'apprenticeship'):
+            for groups in (None, [], [dict(title=' Other Assigned Activities ', componentIds=['READ', 'OPTIONAL', 'FOREIGN'])]):
+                with self.subTest(kind=kind, groups=groups):
+                    self.config_read.return_value = {} if groups is None else {'W2': dict(moduleId='M1', points=groups)}
+                    self.selected['activities'] = [dict(id='READ', type='reading', expectedHours=1, status='not-started'),
+                                                   dict(id='OPTIONAL', type='quiz', expectedHours=0, status='not-started')]
+                    before = deepcopy(self.selected)
+                    result = self.eligibility(kind)
+                    self.assertFalse(result['eligible'])
+                    self.assertEqual((result['trackableDone'], result['trackableTotal']), (0, 1))
+                    self.assertEqual(self.selected, before)
+                    self.selected['activities'][0]['status'] = 'completed'
+                    result = self.eligibility(kind)
+                    self.assertTrue(result['eligible'])
+                    self.assertEqual((result['trackableDone'], result['trackableTotal'], result['progressPercent']), (1, 1, 100))
+
+    def test_other_work_and_points_must_both_complete_without_counting_excluded_resources(self):
+        self.selected['activities'][1]['status'] = 'completed'
+        self.selected['activities'].extend([
+            dict(id='OTHER', type='reading', expectedHours=1, status='not-started'),
+            dict(id='GUIDE', expectedHours=1, status='not-started', studio={'navigationOnly': True}),
+            dict(id='POSTER', expectedHours=1, status='not-started', sourceContentType='poster'),
+            dict(id='WEEKLY', expectedHours=1, status='not-started', sourceContentType='chapter_reading'),
+            dict(id='SLIDES', type='powerpoint', expectedHours=1, status='not-started'),
+            dict(id='CASE_ROLE', expectedHours=1, status='not-started', sourceContentType='case_reading'),
+        ])
+        self.config['points'].append(dict(title='Other assigned activities', componentIds=['OTHER', 'A', 'FOREIGN']))
+        result = self.eligibility()
+        self.assertEqual((result['trackableDone'], result['trackableTotal']), (4, 9))
+        self.assertFalse(result['eligible'])
+        for row in self.selected['activities'][5:]:
+            if row['id'] == 'POSTER':
+                continue
+            self.assertFalse(self.eligibility()['eligible'])
+            row['status'] = 'completed'
+        self.assertTrue(self.eligibility()['eligible'])
+        self.selected['activities'][1]['status'] = 'not-started'
+        self.assertFalse(self.eligibility()['eligible'])
+
+    def test_all_required_editorial_resources_count_except_poster(self):
+        for module in STAKEHOLDER_MODULES | RISK_MODULES:
+            with self.subTest(module=module):
+                rows = [dict(id='READ', type='reading', expectedHours=1, status='completed'),
+                        dict(id='LIVE', type='live_session', expectedHours=1, status='not-started'),
+                        *[dict(id=role, expectedHours=1, status='not-started', studio={'weeklyRole': role})
+                          for role in ('chapter_overview', 'poster', 'chapter_reading', 'song', 'podcast', 'teaching_slides')]]
+                result = weekly.point_progress(dict(activities=rows, summary={}), dict(moduleId=module, points=[]))
+                self.assertEqual((result['trackableDone'], result['trackableTotal']), (1, 7))
+
+    def test_foreign_configuration_and_optional_only_other_work_remain_ineligible(self):
+        self.selected['activities'] = [dict(id='READ', expectedHours=1, status='completed')]
+        self.config_read.return_value = {'W2': dict(moduleId='M2', points=[])}
+        self.assertFalse(self.eligibility()['eligible'])
+        self.config_read.return_value = {}
+        for hours in (None, 0, -1, float('nan'), float('inf'), True, '1'):
+            self.selected['activities'][0]['expectedHours'] = hours
+            self.assertFalse(self.eligibility()['eligible'])
+
     def test_editorial_container_names_match_studio_for_every_module_and_week(self):
         self.selected['activities'][1]['status'] = 'completed'
         for module in STAKEHOLDER_MODULES | RISK_MODULES:
@@ -67,14 +173,14 @@ class WeeklyCertificateTests(SimpleTestCase):
                     config['points'][2]['title'] = ' Live & Week Overview '
                     config['points'][3]['title'] = f'Week\u2019s Case Study: Case {number}'
                     result = weekly.point_progress(self.selected, config)
-                    self.assertEqual((result['trackableDone'], result['trackableTotal']), (2, 2))
+                    self.assertEqual((result['trackableDone'], result['trackableTotal']), (4, 4))
 
     def test_editorial_aliases_do_not_reclassify_an_unrelated_modules_lesson(self):
         self.selected['activities'][1]['status'] = 'completed'
         self.config['points'][2]['title'] = 'Live & Week Overview'
         self.config['points'][3]['title'] = "Week's Case Study: A lesson"
         result = weekly.point_progress(self.selected, self.config)
-        self.assertEqual((result['trackableDone'], result['trackableTotal']), (2, 4))
+        self.assertEqual((result['trackableDone'], result['trackableTotal']), (4, 4))
 
     def test_required_activity_completion_flows_into_eligibility_without_optional_banks(self):
         from coach_api.weekly_learning import activity_completion, progress_index
@@ -103,6 +209,25 @@ class WeeklyCertificateTests(SimpleTestCase):
             self.assertTrue(self.eligibility()['eligible'])
 
     def test_status_and_issuance_recheck_real_eligibility_and_preserve_required_gate(self):
+        self.assert_status_and_issuance('commercial')
+
+    def test_other_assigned_status_and_issuance_recheck_completion_for_both_learner_kinds(self):
+        for kind in ('commercial', 'apprenticeship'):
+            for points in (None, [], [dict(title='Other assigned activities', componentIds=['A', 'B', 'OPTIONAL'])]):
+                with self.subTest(kind=kind, points=points):
+                    self.selected['activities'] = self.selected['activities'][:3]
+                    self.selected['activities'][1]['status'] = 'not-started'
+                    self.config_read.return_value = {} if points is None else {'W2': dict(moduleId='M1', points=points)}
+                    self.assert_status_and_issuance(kind, total=2)
+
+    def test_case_study_status_and_issuance_recheck_completion(self):
+        for kind in ('commercial', 'apprenticeship'):
+            with self.subTest(kind=kind):
+                self.selected['activities'][1]['status'] = 'not-started'
+                self.config['points'][1]['title'] = 'Weekly case study'
+                self.assert_status_and_issuance(kind)
+
+    def assert_status_and_issuance(self, kind, total=4):
         cursor = MagicMock()
         db = MagicMock()
         db.cursor.return_value.__enter__.return_value = cursor
@@ -119,25 +244,25 @@ class WeeklyCertificateTests(SimpleTestCase):
              patch.object(certificates, '_published_template', return_value=template), \
              patch.object(certificates, '_issued_certificate', return_value=None), \
              patch.object(certificates, '_learner_identity', return_value={'id': '7', 'name': 'Synthetic', 'programme': 'Synthetic'}):
-            status = certificates.learner_module_certificate_status(request('get'), kind='commercial', pk=7, module_ref='week:M1:W2')
+            status = certificates.learner_module_certificate_status(request('get'), kind=kind, pk=7, module_ref='week:M1:W2')
             self.assertEqual(status.status_code, 200)
             self.assertFalse(json.loads(status.content)['eligibility']['eligible'])
             self.selected['activities'][1]['status'] = 'completed'
-            status = certificates.learner_module_certificate_status(request('get'), kind='commercial', pk=7, module_ref='week:M1:W2')
+            status = certificates.learner_module_certificate_status(request('get'), kind=kind, pk=7, module_ref='week:M1:W2')
             self.assertTrue(json.loads(status.content)['eligibility']['eligible'])
             # A stale successful GET must never authorize a later invalid POST.
             self.selected['activities'][1]['status'] = 'not-started'
-            denied = certificates.issue_learner_module_certificate(request('post'), kind='commercial', pk=7, module_ref='week:M1:W2')
+            denied = certificates.issue_learner_module_certificate(request('post'), kind=kind, pk=7, module_ref='week:M1:W2')
             self.assertEqual(denied.status_code, 409)
             cursor.execute.assert_not_called()
             self.selected['activities'][1]['status'] = 'completed'
-            issued = certificates.issue_learner_module_certificate(request('post'), kind='commercial', pk=7, module_ref='week:M1:W2')
+            issued = certificates.issue_learner_module_certificate(request('post'), kind=kind, pk=7, module_ref='week:M1:W2')
             self.assertEqual(issued.status_code, 200)
             self.assertTrue(json.loads(issued.content)['issued'])
             inserts = [call for call in cursor.execute.call_args_list if 'INSERT INTO "Learner".learner_certificates' in call.args[0]]
             self.assertEqual(len(inserts), 1)
             snapshot = json.loads(inserts[0].args[1][8])
-            self.assertEqual((snapshot['trackableDone'], snapshot['trackableTotal'], snapshot['minimumProgress']), (2, 2, 100))
+            self.assertEqual((snapshot['trackableDone'], snapshot['trackableTotal'], snapshot['minimumProgress']), (total, total, 100))
 
     def test_selected_week_is_loaded_once_by_physical_identity_not_default_week(self):
         result = self.eligibility()

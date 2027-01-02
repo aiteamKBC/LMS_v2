@@ -1,5 +1,5 @@
 import type { SidebarNavItem } from '@/components/feature/Sidebar';
-import { CHAT_ENABLED, COACH_MESSAGING_ENABLED, GROUP_CHECKS_ENABLED, LEARNER_FEEDBACK_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from '@/lib/featureFlags';
+import { CHAT_ENABLED, COACH_MESSAGING_ENABLED, GROUP_CHECKS_ENABLED, LEARNER_FEEDBACK_ENABLED, LEARNER_MESSAGING_ENABLED, LEARNER_POST_LECTURE_FEEDBACK_ENABLED } from '@/lib/featureFlags';
 import { inclusionLoginUrl } from '@/features/inclusion/navigation';
 
 const inclusionLoginHref = inclusionLoginUrl();
@@ -830,7 +830,8 @@ export const safeguardingNavItems: SidebarNavItem[] = [
 // The chat-backed "Messages" pages. When CHAT_ENABLED is false these entry
 // points are stripped from every role's sidebar (audit A10 — chat disabled).
 // Note: /safeguarding/communication is a separate feature and is NOT listed.
-const CHAT_NAV_HREFS = new Set(['/messages', '/learner/messages']);
+// /learner/messages is the new chat when LEARNER_MESSAGING_ENABLED.
+const CHAT_NAV_HREFS = new Set(LEARNER_MESSAGING_ENABLED ? ['/messages'] : ['/messages', '/learner/messages']);
 
 function stripChatNavItems(items: SidebarNavItem[]): SidebarNavItem[] {
   if (CHAT_ENABLED) return items;
