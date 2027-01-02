@@ -261,6 +261,25 @@ class VoiceSpeakTests(unittest.TestCase):
         self.assertNotIn('url', again[2])
         self.assertCountEqual(calls.generated, expected)
 
+    def test_audio_finish_lines_are_fixed_clips_with_the_app_wording(self):
+        scope, storage, calls = load()
+        clips = [{'phrase': 'finish_offer'}, {'phrase': 'finish_kept'}, {'phrase': 'finish_reflection_later'}]
+        expected = [
+            "That's finished. Would you like to add a reflection? Say yes to record it, or no to carry on.",
+            "It's outside working hours, so I've kept it for you. Finish it in the app during working hours.",
+            "I couldn't record your reflection, so I've kept this one for you. "
+            "Finish it in the app when you're ready.",
+        ]
+        first = scope['speak_clips'](request(clips))['clips']
+        self.assertEqual([clip.get('text') for clip in first], expected)
+        for clip in first:
+            self.assertTrue(clip['url'])
+            self.assertIn(scope['clip_key'](clip['text']), storage)
+
+        again = scope['speak_clips'](request(clips, account=8, name='Test Learner'))['clips']
+        self.assertEqual([clip['new'] for clip in again], [False, False, False])
+        self.assertCountEqual(calls.generated, expected)
+
     def test_skipped_question_clips_use_the_right_wording_and_are_reused(self):
         scope, _, calls = load()
         clips = [
