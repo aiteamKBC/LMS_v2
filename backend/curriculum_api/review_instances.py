@@ -45,6 +45,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -421,6 +422,14 @@ def list_enabled_review_templates(programme_id):
     )
 
 
+@dataclass(frozen=True)
+class GatewayReviewWindow:
+    cycle_end: date | None
+    milestone_date: date | None
+    learner_end_date: date | None
+    requested_end: date | None
+
+
 def resolve_programme_review_occurrences(
     programme_id,
     learner_id,
@@ -431,6 +440,8 @@ def resolve_programme_review_occurrences(
     *,
     template_cache=None,
     learner_scope=None,
+    learner_review_window_end=None,
+    gateway_window: GatewayReviewWindow | None = None,
 ):
     """Every Curriculum Review occurrence due for one learner in a window,
     across ALL of their programme's enabled Review templates.
@@ -464,9 +475,23 @@ def resolve_programme_review_occurrences(
     occurrences = []
     for template_row in applicable_templates:
         type_row = type_index.get(curriculum_views.clean_str(template_row.get('review_type_id')))
+        type_code = curriculum_views.clean_str((type_row or {}).get('code'))
+        # The learner's own end date bounds recurring MCMs and Progress Reviews.
+        # Other templates and coach-added reviews use the original window.
+        template_end = window_end
+        if learner_review_window_end is not None and type_code in (
+            review_types.REVIEW_TYPE_CODE_MCM, review_types.REVIEW_TYPE_CODE_PROGRESS_REVIEW,
+        ):
+            template_end = learner_review_window_end
+        gateway = gateway_window if type_code == review_types.REVIEW_TYPE_CODE_GATEWAY else None
+        if gateway:
+            template_end = gateway.milestone_date or gateway.cycle_end
+        if template_end is None:
+            continue
         for occurrence in resolve_learner_occurrences(
-            template_row, learner_id, learner_status, learner_start_date, window_start, window_end,
+            template_row, learner_id, learner_status, learner_start_date, window_start, template_end,
             overrides_by_date=overrides_by_review.get(template_row.get('id'), {}),
+            gateway_window=gateway,
         ):
             # The Review's classification travels with every occurrence, so
             # Coach and the learner calendar can bucket it without ever
@@ -480,7 +505,7 @@ def resolve_programme_review_occurrences(
             # the event's own title stays review_templates.name, so renaming a
             # template renames the card without moving its bucket.
             occurrence['reviewTypeId'] = curriculum_views.clean_str(template_row.get('review_type_id'))
-            occurrence['reviewTypeCode'] = curriculum_views.clean_str((type_row or {}).get('code'))
+            occurrence['reviewTypeCode'] = type_code
             occurrence['reviewTypeName'] = curriculum_views.clean_str((type_row or {}).get('name'))
             occurrence['reviewTypeIsSystem'] = bool((type_row or {}).get('is_system'))
             occurrence['occurrenceSource'] = OCCURRENCE_SOURCE_GENERATED
@@ -492,11 +517,11 @@ def resolve_programme_review_occurrences(
     # programme recurrence, other learners, or occurrence numbering in any
     # way. See resolve_learner_manual_occurrences: each is tagged
     # occurrenceSource='manual' and never carries an occurrenceNumber.
-    for occurrence in resolve_learner_manual_occurrences(
-        programme_id, learner_id, window_start=window_start, window_end=window_end,
-        templates_by_id=templates_by_id, type_index=type_index,
-    ):
-        occurrences.append(occurrence)
+    if window_end is not None and window_start <= window_end:
+        occurrences.extend(resolve_learner_manual_occurrences(
+            programme_id, learner_id, window_start=window_start, window_end=window_end,
+            templates_by_id=templates_by_id, type_index=type_index,
+        ))
 
     occurrences.sort(key=lambda item: item['targetDate'])
     return occurrences
@@ -867,7 +892,7 @@ def template_recurrence_config(row):
 
 def resolve_learner_occurrences(
     template_row, learner_id, learner_status, learner_start_date, window_start, window_end,
-    *, overrides_by_date=None,
+    *, overrides_by_date=None, gateway_window: GatewayReviewWindow | None = None,
 ):
     """RAW occurrences of one Review template for one learner, anchored to
     their own start date -- never the template's own schedule_anchor_date,
@@ -907,9 +932,25 @@ def resolve_learner_occurrences(
         step_days = interval * (7 if unit == 'weeks' else 1)
         virtual_anchor = learner_start_date + timedelta(days=step_days)
 
+    occurrence_limit = recurrence['occurrenceLimit']
+    if gateway_window:
+        target_date = gateway_window.milestone_date
+        if target_date is None:
+            target_date = virtual_anchor
+            if gateway_window.cycle_end and virtual_anchor > gateway_window.cycle_end:
+                target_date = gateway_window.learner_end_date
+        if (target_date is None or (occurrence_limit is not None and occurrence_limit <= 0)
+                or curriculum_views.format_date(virtual_anchor) in overrides_by_date):
+            return []
+        # The Gateway always uses occurrence #1, including after a target
+        # date change, so any saved appointment keeps the same review key.
+        virtual_anchor = target_date
+        occurrence_limit = 1
+        window_end = gateway_window.requested_end or target_date
+
     steps = review_schedule.generate_occurrence_steps(
         virtual_anchor, interval, unit,
-        window_start, window_end, occurrence_limit=recurrence['occurrenceLimit'],
+        window_start, window_end, occurrence_limit=occurrence_limit,
     )
 
     occurrences = []
