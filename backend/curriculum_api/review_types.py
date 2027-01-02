@@ -55,6 +55,7 @@ REVIEW_TYPES_TABLE = 'review_types'
 # review_type_id for the same type, and the backfill is deterministic.
 REVIEW_TYPE_CODE_MCM = 'mcm'
 REVIEW_TYPE_CODE_PROGRESS_REVIEW = 'progress_review'
+REVIEW_TYPE_CODE_GATEWAY = 'gateway_review'
 
 SYSTEM_REVIEW_TYPES = (
     {'id': 'REVT-MCM', 'name': 'Monthly Coaching Meeting', 'code': REVIEW_TYPE_CODE_MCM},

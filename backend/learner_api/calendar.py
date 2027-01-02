@@ -335,11 +335,12 @@ def _generated_cycle_events(learner, mirror, stored_by_key, *, month=None):
         resolve_curriculum_review_occurrences,
         resolve_review_anchor_date,
         log_review_anchor_skip,
+        resolve_learner_review_end_date,
         resolve_schedule_window,
         review_event_type_for_type_code,
         review_type_event_fields,
     )
-    from curriculum_api.review_instances import review_calendar_event_key
+    from curriculum_api.review_instances import GatewayReviewWindow, review_calendar_event_key
 
     if mirror is None or source_for_learner(learner, mirror).kind != "curriculum":
         return []
@@ -356,14 +357,26 @@ def _generated_cycle_events(learner, mirror, stored_by_key, *, month=None):
         log_review_anchor_skip(mirror, reason, programme_id=programme_id, template_cache={})
         return []
     start_date, end_date = resolve_schedule_window(mirror.id, {}, source_rows, mirror)
-    if not start_date or not end_date or end_date <= start_date:
+    review_end_date = resolve_learner_review_end_date(learner)
+    gateway_date = getattr(mirror, 'gateway_review_date', None)
+    if start_date and end_date and end_date <= start_date:
+        end_date = None
+    if not start_date or not (end_date or review_end_date or gateway_date):
         return []
+    cycle_end = review_end_date or end_date
+    learner_end_date = review_end_date
+    month_end = None
     if month:
         from calendar import monthrange
         first = date.fromisoformat(month + '-01')
-        last = first.replace(day=monthrange(first.year, first.month)[1])
-        start_date, end_date = max(start_date, first), min(end_date, last)
-        if end_date < start_date:
+        month_end = first.replace(day=monthrange(first.year, first.month)[1])
+        start_date = max(start_date, first)
+        if end_date:
+            end_date = min(end_date, month_end)
+        if review_end_date:
+            review_end_date = min(review_end_date, month_end)
+        gateway_end = min(gateway_date, month_end) if gateway_date else None
+        if all(bound is None or bound < start_date for bound in (end_date, review_end_date, gateway_end)):
             return []
     generated = []
     for occurrence in resolve_curriculum_review_occurrences(
@@ -378,6 +391,11 @@ def _generated_cycle_events(learner, mirror, stored_by_key, *, month=None):
         learner_start_date=anchor,
         window_start=start_date,
         window_end=end_date,
+        learner_review_window_end=review_end_date,
+        gateway_window=GatewayReviewWindow(
+            cycle_end=cycle_end, milestone_date=gateway_date,
+            learner_end_date=learner_end_date, requested_end=month_end,
+        ),
         template_cache={},
         learner_scope={
             'cohort_id': getattr(mirror, 'cohort_id', None),

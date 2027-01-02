@@ -584,9 +584,11 @@ def resolve_curriculum_review_occurrences(
     learner_status: str | None,
     learner_start_date: date,
     window_start: date,
-    window_end: date,
+    window_end: date | None,
     template_cache: dict[str, list[dict]],
     learner_scope: dict | None = None,
+    learner_review_window_end: date | None = None,
+    gateway_window: curriculum_review_instances.GatewayReviewWindow | None = None,
 ) -> list[dict]:
     """RAW occurrences of every enabled Review template on this learner's
     programme -- or [] if the programme has none configured, they are all
@@ -608,6 +610,8 @@ def resolve_curriculum_review_occurrences(
             window_end,
             template_cache=template_cache,
             learner_scope=learner_scope,
+            learner_review_window_end=learner_review_window_end,
+            gateway_window=gateway_window,
         )
     except Exception as exc:  # Curriculum being unreachable must not blank the calendar entirely.
         logger.warning("Could not resolve Curriculum reviews for programme %s: %s", programme_id, exc)
@@ -2589,6 +2593,11 @@ def resolve_schedule_window(
     if isinstance(end_date, datetime):
         end_date = end_date.date()
     return start_date, end_date
+
+
+def resolve_learner_review_end_date(source) -> date | None:
+    end_date = parse_date_value(getattr(source, "learner_end_date", None))
+    return end_date.date() if isinstance(end_date, datetime) else end_date
 
 
 def caseload_schedule_values(row) -> tuple[object, object, object]:
@@ -11443,7 +11452,12 @@ def resolve_coach_review_events(
         learner_start_date, learner_end_date = resolve_schedule_window(
             learner.id, commercial_rows, enrolment_rows, learner,
         )
-        if not learner_start_date or not learner_end_date or learner_end_date <= learner_start_date:
+        schedule_source = commercial_rows.get(learner.id) or enrolment_rows.get(learner.id)
+        review_end_date = resolve_learner_review_end_date(schedule_source)
+        gateway_date = getattr(learner, "gateway_review_date", None)
+        if learner_start_date and learner_end_date and learner_end_date <= learner_start_date:
+            learner_end_date = None
+        if not learner_start_date or not (learner_end_date or review_end_date or gateway_date):
             issues.append({"learnerId": str(learner.id), "code": "review_schedule_unavailable"})
             continue
 
@@ -11452,7 +11466,15 @@ def resolve_coach_review_events(
         counts["learnersWithDates"] += 1
         learner_status = clean_text(getattr(learner, "programme_status", None) or getattr(learner, "status", None))
         window_start = start_date or learner_start_date
-        window_end = end_date or learner_end_date
+        window_end = (end_date or learner_end_date) if learner_end_date else None
+        gateway_window = curriculum_review_instances.GatewayReviewWindow(
+            cycle_end=review_end_date or learner_end_date,
+            milestone_date=gateway_date,
+            learner_end_date=review_end_date,
+            requested_end=end_date,
+        )
+        if review_end_date and end_date:
+            review_end_date = min(review_end_date, end_date)
         for occurrence in resolve_curriculum_review_occurrences(
             programme_id=programme_id,
             learner_id=learner.id,
@@ -11460,6 +11482,8 @@ def resolve_coach_review_events(
             learner_start_date=review_anchor,
             window_start=window_start,
             window_end=window_end,
+            learner_review_window_end=review_end_date,
+            gateway_window=gateway_window,
             template_cache=review_template_cache,
             learner_scope={
                 "cohort_id": getattr(learner, "cohort_id", None),
