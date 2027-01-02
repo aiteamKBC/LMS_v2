@@ -121,6 +121,18 @@ PHRASES = {
     "reflection_go": "Go ahead, I'm listening. Pause for a few seconds when you've finished.",
     "reflection_again": "I couldn't use that. Please say your reflection once more.",
     "reflection_got": "Thank you, your reflection is ready.",
+    "finish_offer": (
+        "That's finished. Would you like to add a reflection? "
+        "Say yes to record it, or no to carry on."
+    ),
+    "finish_kept": (
+        "It's outside working hours, so I've kept it for you. "
+        "Finish it in the app during working hours."
+    ),
+    "finish_reflection_later": (
+        "I couldn't record your reflection, so I've kept this one for you. "
+        "Finish it in the app when you're ready."
+    ),
     "reflection_later": (
         "I couldn't record your reflection. Your answers are saved: finish the quiz on the quiz page later."
     ),
