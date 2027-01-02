@@ -34,6 +34,8 @@ from curriculum_api.review_management.domain.target_planning import TARGETS_KEY,
 
 
 class ReviewInstancesTestCase(TestCase):
+    databases = {'default', 'enrolment'}
+
     def setUp(self):
         # Engine fixtures represent Native learners; identity lives outside
         # this suite's isolated Curriculum database. Exercise the real source
@@ -126,10 +128,20 @@ class ReviewInstancesTestCase(TestCase):
             'visibleTo': {'advisor': True, 'employer': True, 'participant': True, 'referrer': True},
             'notifications': {'employer': False, 'participant': False},
             'sections': sections if sections is not None else [
-                {'title': 'General', 'fields': [{'title': 'Notes', 'fieldType': 'text', 'required': True}]},
+                {'title': 'General', 'fields': [{'title': 'Notes', 'fieldType': 'text', 'required': True,
+                 'configuration': {'semanticKey': 'meeting_summary'}}]},
             ],
         }
         payload.update(overrides)
+        if sections is not None and type_code in ('mcm', 'progress_review'):
+            # Active native templates require an explicit summary mapping on dev.
+            # Keep the test's custom questions and their validation unchanged.
+            payload['sections'] = [*payload['sections'], {
+                'title': 'Meeting summary', 'fields': [{
+                    'title': 'Summary', 'fieldType': 'text', 'required': False,
+                    'configuration': {'semanticKey': 'meeting_summary'},
+                }],
+            }]
         review_id, errors = review_api_commands.create_review(programme_id, payload, actor='test')
         self.assertIsNone(errors, errors)
         return review_id
@@ -146,13 +158,25 @@ class ReviewInstancesTestCase(TestCase):
         from coach_api.models import CoachCalendarEvent
         from coach_api.review_sources import ReviewCreationBlocked
         from coach_api.test_review_source_separation import booking
+        from learner_api.models import LearnerProfile, PlacementCoach
+
+        owner = PlacementCoach.objects.using('default').create(
+            id='review-engine-coach', name='Synthetic coach', email='coach@example.invalid', status='active',
+        )
+        LearnerProfile.objects.using('default').create(
+            id=21, full_name='Synthetic learner', email='historic@example.invalid',
+            lifecycle_status='active', learner_type='commercial', coach_id=owner.pk,
+        )
 
         review_id = self._create_review('PROG-A', name='Monthly Coaching', interval=1, unit='months')
         template = self._template_row(review_id)
         args = dict(learner_id=21, learner_kind='', programme_id='PROG-A',
                     occurrence_number=1, target_date=date(2026, 11, 18))
         instance = review_application_instance_creation.ensure_review_instance(template, **args)
-        record = booking('review:21:synthetic:1', review_instance_id=instance['id'], review_template_id=review_id)
+        record = booking('review:21:synthetic:1', review_instance_id=instance['id'], review_template_id=review_id,
+                         owner_coach_id=owner.pk)
+        # Keep the canonical owner on the booking's transaction/connection.
+        record._meta.get_field('owner_coach').set_cached_value(record, owner)
         record.save(force_insert=True)
         before = CoachCalendarEvent.objects.filter(pk=record.pk).values().get()
         saved_instance = review_infrastructure_instance_rows.get_review_instance(instance['id'])
@@ -590,9 +614,11 @@ class ReviewInstancesTestCase(TestCase):
         self.assertTrue(ok)
 
         # Curriculum renames the question after completion.
-        review_api_commands.update_review(review_id, {
-            'sections': [{'title': 'General', 'fields': [{'title': 'Renamed after completion', 'fieldType': 'text', 'required': True}]}],
+        _updated, errors = review_api_commands.update_review(review_id, {
+            'sections': [{'title': 'General', 'fields': [{'title': 'Renamed after completion', 'fieldType': 'text', 'required': True,
+                          'configuration': {'semanticKey': 'meeting_summary'}}]}],
         }, actor='curriculum-admin')
+        self.assertIsNone(errors, errors)
 
         completed_instance = review_infrastructure_instance_rows.get_review_instance(instance['id'])
         frozen_definition = review_application_instance_definitions.review_instance_form_definition(completed_instance)

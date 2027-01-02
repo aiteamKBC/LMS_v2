@@ -70,6 +70,11 @@ def resolve_schedule_window(
     return start_date, end_date
 
 
+def resolve_learner_review_end_date(source) -> date | None:
+    end_date = parse_date_value(getattr(source, "learner_end_date", None))
+    return end_date.date() if isinstance(end_date, datetime) else end_date
+
+
 def resolve_review_anchor_date(
     learner_id: int,
     commercial_rows: dict[int, CommercialUser],

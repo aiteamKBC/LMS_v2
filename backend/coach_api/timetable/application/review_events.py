@@ -9,6 +9,7 @@ from coach_api.timetable.application.review_anchors import (  # noqa: F401 - com
     log_review_anchor_skip,
     resolve_review_anchor_date,
     resolve_schedule_window,
+    resolve_learner_review_end_date,
 )
 from coach_api.timetable.application.aptem_review_events import (  # noqa: F401 - compatibility exports
     fetch_aptem_mcm_profile_ids,

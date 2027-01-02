@@ -225,6 +225,7 @@ class NativeReviewBoundaryTests(SimpleTestCase):
         request = self.factory.post("/", data=json.dumps(payload), content_type="application/json")
         model = MagicMock()
         model.all_learners.filter.return_value.first.return_value = self.enrolment
+        model.all_learners.filter.return_value.defer.return_value.first.return_value = self.enrolment
         with patch.dict(calendar.SOURCE_MODELS, {"commercial": model, "apprenticeship": model}), \
              patch.object(calendar, "_calendar_profile", return_value=self.person):
             return unwrap(calendar.learner_calendar_book)(request, "commercial", 121)

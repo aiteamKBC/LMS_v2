@@ -5,6 +5,7 @@ from curriculum_api.catalogue.domain.values import clean_str
 import re
 
 
+REVIEW_TYPE_CODE_GATEWAY = 'gateway_review'
 REVIEW_TYPE_CODE_MCM = 'mcm'
 
 

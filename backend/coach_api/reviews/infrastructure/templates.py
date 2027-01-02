@@ -107,9 +107,11 @@ def resolve_curriculum_review_occurrences(
     learner_status: str | None,
     learner_start_date: date,
     window_start: date,
-    window_end: date,
+    window_end: date | None,
     template_cache: dict[str, list[dict]],
     learner_scope: dict | None = None,
+    learner_review_window_end: date | None = None,
+    gateway_window: review_application_learner_occurrences.GatewayReviewWindow | None = None,
 ) -> list[dict]:
     """RAW occurrences of every enabled Review template on this learner's
     programme -- or [] if the programme has none configured, they are all
@@ -131,6 +133,8 @@ def resolve_curriculum_review_occurrences(
             window_end,
             template_cache=template_cache,
             learner_scope=learner_scope,
+            learner_review_window_end=learner_review_window_end,
+            gateway_window=gateway_window,
         )
     except Exception as exc:  # Curriculum being unreachable must not blank the calendar entirely.
         logger.warning("Could not resolve Curriculum reviews for programme %s: %s", programme_id, exc)
